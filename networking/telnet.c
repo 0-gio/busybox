@@ -8,7 +8,7 @@
  * Created: Thu Apr  7 13:29:41 1994 too
  * Last modified: Fri Jun  9 14:34:24 2000 too
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
  *
  * HISTORY
  * Revision 3.1  1994/04/17  11:31:54  too
@@ -21,45 +21,14 @@
  *
  */
 
-//usage:#if ENABLE_FEATURE_TELNET_AUTOLOGIN
-//usage:#define telnet_trivial_usage
-//usage:       "[-a] [-l USER] HOST [PORT]"
-//usage:#define telnet_full_usage "\n\n"
-//usage:       "Connect to telnet server\n"
-//usage:     "\n	-a	Automatic login with $USER variable"
-//usage:     "\n	-l USER	Automatic login as USER"
-//usage:
-//usage:#else
-//usage:#define telnet_trivial_usage
-//usage:       "HOST [PORT]"
-//usage:#define telnet_full_usage "\n\n"
-//usage:       "Connect to telnet server"
-//usage:#endif
-
 #include <arpa/telnet.h>
 #include <netinet/in.h>
 #include "libbb.h"
-#include "common_bufsiz.h"
-
-#ifdef __BIONIC__
-/* should be in arpa/telnet.h */
-# define IAC         255  /* interpret as command: */
-# define DONT        254  /* you are not to use option */
-# define DO          253  /* please, you use option */
-# define WONT        252  /* I won't use option */
-# define WILL        251  /* I will use option */
-# define SB          250  /* interpret as subnegotiation */
-# define SE          240  /* end sub negotiation */
-# define TELOPT_ECHO   1  /* echo */
-# define TELOPT_SGA    3  /* suppress go ahead */
-# define TELOPT_TTYPE 24  /* terminal type */
-# define TELOPT_NAWS  31  /* window size */
-#endif
 
 #ifdef DOTRACE
-# define TRACE(x, y) do { if (x) printf y; } while (0)
+#define TRACE(x, y) do { if (x) printf y; } while (0)
 #else
-# define TRACE(x, y)
+#define TRACE(x, y)
 #endif
 
 enum {
@@ -73,13 +42,11 @@ enum {
 	UF_ECHO = 0x01,
 	UF_SGA = 0x02,
 
-	TS_NORMAL = 0,
-	TS_COPY = 1,
+	TS_0 = 1,
 	TS_IAC = 2,
 	TS_OPT = 3,
 	TS_SUB1 = 4,
 	TS_SUB2 = 5,
-	TS_CR = 6,
 };
 
 typedef unsigned char byte;
@@ -109,25 +76,28 @@ struct globals {
 	struct termios termios_def;
 	struct termios termios_raw;
 } FIX_ALIASING;
-#define G (*(struct globals*)bb_common_bufsiz1)
+#define G (*(struct globals*)&bb_common_bufsiz1)
 #define INIT_G() do { \
-	setup_common_bufsiz(); \
-	BUILD_BUG_ON(sizeof(G) > COMMON_BUFSIZE); \
+	struct G_sizecheck { \
+		char G_sizecheck[sizeof(G) > COMMON_BUFSIZE ? -1 : 1]; \
+	}; \
 } while (0)
 
-
+/* Function prototypes */
 static void rawmode(void);
 static void cookmode(void);
 static void do_linemode(void);
 static void will_charmode(void);
 static void telopt(byte c);
-static void subneg(byte c);
+static int subneg(byte c);
 
 static void iac_flush(void)
 {
-	full_write(netfd, G.iacbuf, G.iaclen);
+	write(netfd, G.iacbuf, G.iaclen);
 	G.iaclen = 0;
 }
+
+#define write_str(fd, str) write(fd, str, sizeof(str) - 1)
 
 static void doexit(int ev) NORETURN;
 static void doexit(int ev)
@@ -143,7 +113,7 @@ static void con_escape(void)
 	if (bb_got_signal) /* came from line mode... go raw */
 		rawmode();
 
-	full_write1_str("\r\nConsole escape. Commands are:\r\n\n"
+	write_str(1, "\r\nConsole escape. Commands are:\r\n\n"
 			" l	go to line mode\r\n"
 			" c	go to character mode\r\n"
 			" z	suspend telnet\r\n"
@@ -174,45 +144,51 @@ static void con_escape(void)
 		doexit(EXIT_SUCCESS);
 	}
 
-	full_write1_str("continuing...\r\n");
+	write_str(1, "continuing...\r\n");
 
 	if (bb_got_signal)
 		cookmode();
  ret:
 	bb_got_signal = 0;
+
 }
 
 static void handle_net_output(int len)
 {
-	byte outbuf[2 * DATABUFSIZE];
-	byte *dst = outbuf;
-	byte *src = (byte*)G.buf;
-	byte *end = src + len;
+	/* here we could do smart tricks how to handle 0xFF:s in output
+	 * stream like writing twice every sequence of FF:s (thus doing
+	 * many write()s. But I think interactive telnet application does
+	 * not need to be 100% 8-bit clean, so changing every 0xff:s to
+	 * 0x7f:s
+	 *
+	 * 2002-mar-21, Przemyslaw Czerpak (druzus@polbox.com)
+	 * I don't agree.
+	 * first - I cannot use programs like sz/rz
+	 * second - the 0x0D is sent as one character and if the next
+	 *	char is 0x0A then it's eaten by a server side.
+	 * third - why do you have to make 'many write()s'?
+	 *	I don't understand.
+	 * So I implemented it. It's really useful for me. I hope that
+	 * other people will find it interesting too.
+	 */
 
-	while (src < end) {
-		byte c = *src++;
-		if (c == 0x1d) {
+	int i, j;
+	byte *p = (byte*)G.buf;
+	byte outbuf[4*DATABUFSIZE];
+
+	for (i = len, j = 0; i > 0; i--, p++) {
+		if (*p == 0x1d) {
 			con_escape();
 			return;
 		}
-		*dst = c;
-		if (c == IAC)
-			*++dst = c; /* IAC -> IAC IAC */
-		else
-		if (c == '\r' || c == '\n') {
-			/* Enter key sends '\r' in raw mode and '\n' in cooked one.
-			 *
-			 * See RFC 1123 3.3.1 Telnet End-of-Line Convention.
-			 * Using CR LF instead of other allowed possibilities
-			 * like CR NUL - easier to talk to HTTP/SMTP servers.
-			 */
-			*dst = '\r'; /* Enter -> CR LF */
-			*++dst = '\n';
-		}
-		dst++;
+		outbuf[j++] = *p;
+		if (*p == 0xff)
+			outbuf[j++] = 0xff;
+		else if (*p == 0x0d)
+			outbuf[j++] = 0x00;
 	}
-	if (dst - outbuf != 0)
-		full_write(netfd, outbuf, dst - outbuf);
+	if (j > 0)
+		write(netfd, outbuf, j);
 }
 
 static void handle_net_input(int len)
@@ -223,44 +199,25 @@ static void handle_net_input(int len)
 	for (i = 0; i < len; i++) {
 		byte c = G.buf[i];
 
-		if (G.telstate == TS_NORMAL) { /* most typical state */
+		if (G.telstate == 0) { /* most of the time state == 0 */
 			if (c == IAC) {
 				cstart = i;
 				G.telstate = TS_IAC;
 			}
-			else if (c == '\r') {
-				cstart = i + 1;
-				G.telstate = TS_CR;
-			}
-			/* No IACs were seen so far, no need to copy
-			 * bytes within G.buf: */
 			continue;
 		}
-
 		switch (G.telstate) {
-		case TS_CR:
-			/* Prev char was CR. If cur one is NUL, ignore it.
-			 * See RFC 1123 section 3.3.1 for discussion of telnet EOL handling.
-			 */
-			G.telstate = TS_COPY;
-			if (c == '\0')
-				break;
-			/* else: fall through - need to handle CR IAC ... properly */
-
-		case TS_COPY: /* Prev char was ordinary */
-			/* Similar to NORMAL, but in TS_COPY we need to copy bytes */
+		case TS_0:
 			if (c == IAC)
 				G.telstate = TS_IAC;
 			else
 				G.buf[cstart++] = c;
-			if (c == '\r')
-				G.telstate = TS_CR;
 			break;
 
-		case TS_IAC: /* Prev char was IAC */
-			if (c == IAC) { /* IAC IAC -> one IAC */
+		case TS_IAC:
+			if (c == IAC) { /* IAC IAC -> 0xFF */
 				G.buf[cstart++] = c;
-				G.telstate = TS_COPY;
+				G.telstate = TS_0;
 				break;
 			}
 			/* else */
@@ -272,38 +229,34 @@ static void handle_net_input(int len)
 			case DONT:
 			case WILL:
 			case WONT:
-				G.telwish = c;
+				G.telwish =  c;
 				G.telstate = TS_OPT;
 				break;
-			/* DATA MARK must be added later */
 			default:
-				G.telstate = TS_COPY;
+				G.telstate = TS_0;	/* DATA MARK must be added later */
 			}
 			break;
-
-		case TS_OPT: /* Prev chars were IAC WILL/WONT/DO/DONT */
+		case TS_OPT: /* WILL, WONT, DO, DONT */
 			telopt(c);
-			G.telstate = TS_COPY;
+			G.telstate = TS_0;
 			break;
-
 		case TS_SUB1: /* Subnegotiation */
 		case TS_SUB2: /* Subnegotiation */
-			subneg(c); /* can change G.telstate */
+			if (subneg(c))
+				G.telstate = TS_0;
 			break;
 		}
 	}
-
-	if (G.telstate != TS_NORMAL) {
-		/* We had some IACs, or CR */
+	if (G.telstate) {
 		if (G.iaclen)
 			iac_flush();
-		if (G.telstate == TS_COPY) /* we aren't in the middle of IAC */
-			G.telstate = TS_NORMAL;
+		if (G.telstate == TS_0)
+			G.telstate = 0;
 		len = cstart;
 	}
 
 	if (len)
-		full_write(STDOUT_FILENO, G.buf, len);
+		write(STDOUT_FILENO, G.buf, len);
 }
 
 static void put_iac(int c)
@@ -381,31 +334,30 @@ static void put_iac_naws(byte c, int x, int y)
 	put_iac(SB);
 	put_iac(c);
 
-	/* "... & 0xff" implicitly done below */
-	put_iac(x >> 8);
-	put_iac(x);
-	put_iac(y >> 8);
-	put_iac(y);
+	put_iac((x >> 8) & 0xff);
+	put_iac(x & 0xff);
+	put_iac((y >> 8) & 0xff);
+	put_iac(y & 0xff);
 
 	put_iac(IAC);
 	put_iac(SE);
 }
 #endif
 
+static char const escapecharis[] ALIGN1 = "\r\nEscape character is ";
+
 static void setConMode(void)
 {
 	if (G.telflags & UF_ECHO) {
 		if (G.charmode == CHM_TRY) {
 			G.charmode = CHM_ON;
-			printf("\r\nEntering %s mode"
-				"\r\nEscape character is '^%c'.\r\n", "character", ']');
+			printf("\r\nEntering character mode%s'^]'.\r\n", escapecharis);
 			rawmode();
 		}
 	} else {
 		if (G.charmode != CHM_OFF) {
 			G.charmode = CHM_OFF;
-			printf("\r\nEntering %s mode"
-				"\r\nEscape character is '^%c'.\r\n", "line", 'C');
+			printf("\r\nEntering line mode%s'^C'.\r\n", escapecharis);
 			cookmode();
 		}
 	}
@@ -544,7 +496,7 @@ static void telopt(byte c)
 }
 
 /* subnegotiation -- ignore all (except TTYPE,NAWS) */
-static void subneg(byte c)
+static int subneg(byte c)
 {
 	switch (G.telstate) {
 	case TS_SUB1:
@@ -562,13 +514,12 @@ static void subneg(byte c)
 #endif
 		break;
 	case TS_SUB2:
-		if (c == SE) {
-			G.telstate = TS_COPY;
-			return;
-		}
+		if (c == SE)
+			return TRUE;
 		G.telstate = TS_SUB1;
-		break;
+		/* break; */
 	}
+	return FALSE;
 }
 
 static void rawmode(void)
@@ -583,13 +534,21 @@ static void cookmode(void)
 		tcsetattr(0, TCSADRAIN, &G.termios_def);
 }
 
+/* poll gives smaller (-70 bytes) code */
+#define USE_POLL 1
+
 int telnet_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int telnet_main(int argc UNUSED_PARAM, char **argv)
 {
 	char *host;
 	int port;
 	int len;
+#ifdef USE_POLL
 	struct pollfd ufds[2];
+#else
+	fd_set readfds;
+	int maxfd;
+#endif
 
 	INIT_G();
 
@@ -623,43 +582,67 @@ int telnet_main(int argc UNUSED_PARAM, char **argv)
 
 	xmove_fd(create_and_connect_stream_or_die(host, port), netfd);
 
-	setsockopt_keepalive(netfd);
+	setsockopt(netfd, SOL_SOCKET, SO_KEEPALIVE, &const_int_1, sizeof(const_int_1));
 
 	signal(SIGINT, record_signo);
 
-	ufds[0].fd = STDIN_FILENO;
-	ufds[0].events = POLLIN;
-	ufds[1].fd = netfd;
-	ufds[1].events = POLLIN;
+#ifdef USE_POLL
+	ufds[0].fd = 0; ufds[1].fd = netfd;
+	ufds[0].events = ufds[1].events = POLLIN;
+#else
+	FD_ZERO(&readfds);
+	FD_SET(STDIN_FILENO, &readfds);
+	FD_SET(netfd, &readfds);
+	maxfd = netfd + 1;
+#endif
 
 	while (1) {
-		if (poll(ufds, 2, -1) < 0) {
+#ifndef USE_POLL
+		fd_set rfds = readfds;
+
+		switch (select(maxfd, &rfds, NULL, NULL, NULL))
+#else
+		switch (poll(ufds, 2, -1))
+#endif
+		{
+		case 0:
+			/* timeout */
+		case -1:
 			/* error, ignore and/or log something, bay go to loop */
 			if (bb_got_signal)
 				con_escape();
 			else
 				sleep(1);
-			continue;
-		}
+			break;
+		default:
 
-// FIXME: reads can block. Need full bidirectional buffering.
-
-		if (ufds[0].revents) {
-			len = safe_read(STDIN_FILENO, G.buf, DATABUFSIZE);
-			if (len <= 0)
-				doexit(EXIT_SUCCESS);
-			TRACE(0, ("Read con: %d\n", len));
-			handle_net_output(len);
-		}
-
-		if (ufds[1].revents) {
-			len = safe_read(netfd, G.buf, DATABUFSIZE);
-			if (len <= 0) {
-				full_write1_str("Connection closed by foreign host\r\n");
-				doexit(EXIT_FAILURE);
+#ifdef USE_POLL
+			if (ufds[0].revents)
+#else
+			if (FD_ISSET(STDIN_FILENO, &rfds))
+#endif
+			{
+				len = safe_read(STDIN_FILENO, G.buf, DATABUFSIZE);
+				if (len <= 0)
+					doexit(EXIT_SUCCESS);
+				TRACE(0, ("Read con: %d\n", len));
+				handle_net_output(len);
 			}
-			TRACE(0, ("Read netfd (%d): %d\n", netfd, len));
-			handle_net_input(len);
+
+#ifdef USE_POLL
+			if (ufds[1].revents)
+#else
+			if (FD_ISSET(netfd, &rfds))
+#endif
+			{
+				len = safe_read(netfd, G.buf, DATABUFSIZE);
+				if (len <= 0) {
+					full_write1_str("Connection closed by foreign host\r\n");
+					doexit(EXIT_FAILURE);
+				}
+				TRACE(0, ("Read netfd (%d): %d\n", netfd, len));
+				handle_net_input(len);
+			}
 		}
 	} /* while (1) */
 }

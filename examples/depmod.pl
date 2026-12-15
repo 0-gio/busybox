@@ -142,10 +142,9 @@ foreach my $module (keys %$dep) {
     $mod->{$module} = {};
     foreach (@{$dep->{$module}}) {
         if( $exp->{$_} ) {
-            my $name = $exp->{$_}[0];
-            warn "resolved symbol $_ in file $name\n" if $verbose;
-            next if $name =~ /vmlinux/;
-            $mod->{$module}{$name} = 1;
+            warn "resolved symbol $_ in file $exp->{$_}\n" if $verbose;
+            next if $exp->{$_} =~ /vmlinux/;
+            $mod->{$module}{$exp->{$_}} = 1;
         } else {
             warn "unresolved symbol $_ in file $module\n";
         }
@@ -174,9 +173,6 @@ sub add_mod_deps
 
 	$depth .= " ";
 	warn "${depth}loading deps of module: $this_module\n" if $verbose;
-	if (length($depth) > 50) {
-		die "too much recursion (circular dependencies in modules?)";
-	}
 
 	foreach my $md (keys %{$mod->{$this_module}}) {
 		add_mod_deps ($depth, $mod, $mod2, $module, $md);
@@ -200,13 +196,13 @@ if ($stdout == 0) {
     open(STDOUT, ">$basedir/modules.dep")
                              or die "cannot open $basedir/modules.dep: $!";
 }
-my $kseries = $basedir =~ m,/2\.4\.[^/]*, ? '2.4' : 'others';
+my $kseries = $basedir =~ m,/2\.6\.[^/]*, ? '2.6' : '2.4';
 
 foreach my $module ( keys %$mod ) {
     if($kseries eq '2.4') {
 	    print "$module:\t";
 	    my @sorted = sort bydep keys %{$mod->{$module}};
-	    print join(" \\\n\t",@sorted);
+	    print join(" ",@sorted);
 	    print "\n\n";
     } else {
 	    my $shortmod = $module;
@@ -233,7 +229,7 @@ sub build_ref_tables
             / ${symprefix}__ksymtab_(.*)$/ and do {
                 my $sym = ${symprefix} . $1;
                 warn "sym = $sym\n" if $verbose;
-                unshift @{$exp->{$sym}}, $name;
+                $exp->{$sym} = $name;
             };
         }
 	} else {
@@ -241,7 +237,7 @@ sub build_ref_tables
         foreach ( @$sym_ar ) {
             / [ABCDGRSTW] (.*)$/ and do {
                 warn "syma = $1\n" if $verbose;
-                push @{$exp->{$1}}, $name;
+                $exp->{$1} = $name;
             };
         }
 	}

@@ -1,7 +1,9 @@
 # Makefile for busybox
 #
-# Licensed under GPLv2, see file LICENSE in this source tree.
+# Licensed under the GPL v2, see the file LICENSE in this tarball.
 
 lib-y :=
 
-INSERT
+lib-$(CONFIG_LPD) += lpd.o
+lib-$(CONFIG_LPR) += lpr.o
+lib-$(CONFIG_LPQ) += lpr.o
