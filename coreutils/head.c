@@ -4,7 +4,7 @@
  *
  * Copyright (C) 2003  Manuel Novoa III  <mjn3@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 /* BB_AUDIT SUSv3 compliant */
@@ -13,8 +13,6 @@
 
 #include "libbb.h"
 
-/* This is a NOEXEC applet. Be very careful! */
-
 static const char head_opts[] ALIGN1 =
 	"n:"
 #if ENABLE_FEATURE_FANCY_HEAD
@@ -22,14 +20,16 @@ static const char head_opts[] ALIGN1 =
 #endif
 	;
 
+#if ENABLE_FEATURE_FANCY_HEAD
 static const struct suffix_mult head_suffixes[] = {
 	{ "b", 512 },
 	{ "k", 1024 },
 	{ "m", 1024*1024 },
-	{ "", 0 }
+	{ }
 };
+#endif
 
-#define header_fmt_str "\n==> %s <==\n"
+static const char header_fmt_str[] ALIGN1 = "\n==> %s <==\n";
 
 int head_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int head_main(int argc, char **argv)
@@ -40,6 +40,7 @@ int head_main(int argc, char **argv)
 	int count_bytes = 0;
 	int header_threshhold = 1;
 #endif
+
 	FILE *fp;
 	const char *fmt;
 	char *p;
@@ -49,7 +50,7 @@ int head_main(int argc, char **argv)
 
 #if ENABLE_INCLUDE_SUSv2 || ENABLE_FEATURE_FANCY_HEAD
 	/* Allow legacy syntax of an initial numeric option without -n. */
-	if (argv[1] && argv[1][0] == '-'
+	if (argc > 1 && argv[1][0] == '-'
 	 && isdigit(argv[1][1])
 	) {
 		--argc;
@@ -78,26 +79,31 @@ int head_main(int argc, char **argv)
 #if ENABLE_INCLUDE_SUSv2 || ENABLE_FEATURE_FANCY_HEAD
  GET_COUNT:
 #endif
+
+#if !ENABLE_FEATURE_FANCY_HEAD
+			count = xatoul(p);
+#else
 			count = xatoul_sfx(p, head_suffixes);
+#endif
 			break;
 		default:
 			bb_show_usage();
 		}
 	}
 
-	argc -= optind;
 	argv += optind;
-	if (!*argv)
+	if (!*argv) {
 		*--argv = (char*)"-";
+	}
 
 	fmt = header_fmt_str + 1;
 #if ENABLE_FEATURE_FANCY_HEAD
-	if (argc <= header_threshhold) {
+	if (argc - optind <= header_threshhold) {
 		header_threshhold = 0;
 	}
 #else
-	if (argc <= 1) {
-		fmt += 11; /* "" */
+	if (argc <= optind + 1) {
+		fmt += 11;
 	}
 	/* Now define some things here to avoid #ifdefs in the code below.
 	 * These should optimize out of the if conditions below. */
@@ -122,12 +128,10 @@ int head_main(int argc, char **argv)
 				putchar(c);
 			}
 			if (fclose_if_not_stdin(fp)) {
-				bb_simple_perror_msg(*argv);
+				bb_simple_perror_msg(*argv);	/* Avoid multibyte problems. */
 				retval = EXIT_FAILURE;
 			}
 			die_if_ferror_stdout();
-		} else {
-			retval = EXIT_FAILURE;
 		}
 		fmt = header_fmt_str;
 	} while (*++argv);

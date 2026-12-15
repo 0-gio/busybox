@@ -21,7 +21,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-int main(int argc, char **argv)
+int
+main(argc, argv)
+int	argc;
+char	**argv;
 {
 	argv++;
 
@@ -32,5 +35,5 @@ int main(int argc, char **argv)
 	}
 
 	putchar('\n');
-	exit(EXIT_SUCCESS);
+	exit(0);
 }

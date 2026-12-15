@@ -4,7 +4,7 @@
  * Rick Sladkey <jrs@world.std.com>
  * In the public domain.
  *
- * 1999-02-22 Arkadiusz Mickiewicz <misiek@pld.ORG.PL>
+ * 1999-02-22 Arkadiusz Mi¶kiewicz <misiek@pld.ORG.PL>
  * - added Native Language Support
  *
  * 2001-01-18 John Fremlin <vii@penguinpowered.com>
@@ -17,33 +17,17 @@
 #include "libbb.h"
 
 int setsid_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int setsid_main(int argc UNUSED_PARAM, char **argv)
+int setsid_main(int argc, char **argv)
 {
-	if (!argv[1])
+	if (argc < 2)
 		bb_show_usage();
 
-	/* setsid() is allowed only when we are not a process group leader.
-	 * Otherwise our PID serves as PGID of some existing process group
-	 * and cannot be used as PGID of a new process group. */
-	if (setsid() < 0) {
-		pid_t pid = fork_or_rexec(argv);
-		if (pid != 0) {
-			/* parent */
-			/* TODO:
-			 * we can waitpid(pid, &status, 0) and then even
-			 * emulate exitcode, making the behavior consistent
-			 * in both forked and non forked cases.
-			 * However, the code is larger and upstream
-			 * does not do such trick.
-			 */
-			exit(EXIT_SUCCESS);
-		}
+	/* Comment why is this necessary? */
+	if (getpgrp() == getpid())
+		forkexit_or_rexec(argv);
 
-		/* child */
-		/* now there should be no error: */
-		setsid();
-	}
+	setsid();  /* no error possible */
 
-	argv++;
-	BB_EXECVP_or_die(argv);
+	BB_EXECVP(argv[1], argv + 1);
+	bb_simple_perror_msg_and_die(argv[1]);
 }

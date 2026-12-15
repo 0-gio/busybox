@@ -4,7 +4,7 @@
  *
  * Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under the GPL version 2, see the file LICENSE in this tarball.
  */
 
 /* This version of uptime doesn't display the number of users on the system,
@@ -26,7 +26,7 @@
 
 
 int uptime_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int uptime_main(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
+int uptime_main(int argc, char **argv)
 {
 	int updays, uphours, upminutes;
 	struct sysinfo info;

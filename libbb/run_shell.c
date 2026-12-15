@@ -36,12 +36,14 @@
 #if ENABLE_SELINUX
 static security_context_t current_sid;
 
-void FAST_FUNC renew_current_security_context(void)
+void
+renew_current_security_context(void)
 {
 	freecon(current_sid);  /* Release old context  */
 	getcon(&current_sid);  /* update */
 }
-void FAST_FUNC set_current_security_context(security_context_t sid)
+void
+set_current_security_context(security_context_t sid)
 {
 	freecon(current_sid);  /* Release old context  */
 	current_sid = sid;
@@ -49,14 +51,15 @@ void FAST_FUNC set_current_security_context(security_context_t sid)
 
 #endif
 
-/* Run SHELL, or DEFAULT_SHELL if SHELL is "" or NULL.
- * If COMMAND is nonzero, pass it to the shell with the -c option.
- * If ADDITIONAL_ARGS is nonzero, pass it to the shell as more
- * arguments.  */
-void FAST_FUNC run_shell(const char *shell, int loginshell, const char *command, const char **additional_args)
+/* Run SHELL, or DEFAULT_SHELL if SHELL is empty.
+   If COMMAND is nonzero, pass it to the shell with the -c option.
+   If ADDITIONAL_ARGS is nonzero, pass it to the shell as more
+   arguments.  */
+
+void run_shell(const char *shell, int loginshell, const char *command, const char **additional_args)
 {
 	const char **args;
-	int argno;
+	int argno = 1;
 	int additional_args_cnt = 0;
 
 	for (args = additional_args; args && *args; args++)
@@ -64,13 +67,11 @@ void FAST_FUNC run_shell(const char *shell, int loginshell, const char *command,
 
 	args = xmalloc(sizeof(char*) * (4 + additional_args_cnt));
 
-	if (!shell || !shell[0])
-		shell = DEFAULT_SHELL;
+	args[0] = bb_get_last_path_component_nostrip(xstrdup(shell));
 
-	args[0] = bb_get_last_path_component_nostrip(shell);
 	if (loginshell)
 		args[0] = xasprintf("-%s", args[0]);
-	argno = 1;
+
 	if (command) {
 		args[argno++] = "-c";
 		args[argno++] = command;
@@ -80,7 +81,6 @@ void FAST_FUNC run_shell(const char *shell, int loginshell, const char *command,
 			args[argno++] = *additional_args;
 	}
 	args[argno] = NULL;
-
 #if ENABLE_SELINUX
 	if (current_sid)
 		setexeccon(current_sid);
@@ -88,5 +88,5 @@ void FAST_FUNC run_shell(const char *shell, int loginshell, const char *command,
 		freecon(current_sid);
 #endif
 	execv(shell, (char **) args);
-	bb_perror_msg_and_die("can't execute '%s'", shell);
+	bb_perror_msg_and_die("cannot run %s", shell);
 }

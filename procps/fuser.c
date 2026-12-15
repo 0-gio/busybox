@@ -4,167 +4,231 @@
  *
  * Copyright 2004 Tony J. White
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * May be distributed under the conditions of the
+ * GNU Library General Public License
  */
 
 #include "libbb.h"
 
-#define MAX_LINE 255
+#define FUSER_PROC_DIR "/proc"
+#define FUSER_MAX_LINE 255
 
-#define OPTION_STRING "mks64"
-enum {
-	OPT_MOUNT  = (1 << 0),
-	OPT_KILL   = (1 << 1),
-	OPT_SILENT = (1 << 2),
-	OPT_IP6    = (1 << 3),
-	OPT_IP4    = (1 << 4),
-};
+#define FUSER_OPT_MOUNT  1
+#define FUSER_OPT_KILL   2
+#define FUSER_OPT_SILENT 4
+#define FUSER_OPT_IP6    8
+#define FUSER_OPT_IP4    16
 
 typedef struct inode_list {
-	struct inode_list *next;
 	ino_t inode;
 	dev_t dev;
+	struct inode_list *next;
 } inode_list;
 
 typedef struct pid_list {
-	struct pid_list *next;
 	pid_t pid;
+	struct pid_list *next;
 } pid_list;
 
-
-struct globals {
-	pid_list *pid_list_head;
-	inode_list *inode_list_head;
-};
-#define G (*(struct globals*)&bb_common_bufsiz1)
-#define INIT_G() do { } while (0)
-
-
-static void add_pid(const pid_t pid)
+static int fuser_option(char *option)
 {
-	pid_list **curr = &G.pid_list_head;
+	int opt = 0;
 
-	while (*curr) {
-		if ((*curr)->pid == pid)
-			return;
-		curr = &(*curr)->next;
+	if (!option[0])
+		return 0;
+	if (option[0] != '-')
+		return 0;
+	++option;
+	while (*option != '\0') {
+		if (*option == 'm') opt |= FUSER_OPT_MOUNT;
+		else if (*option == 'k') opt |= FUSER_OPT_KILL;
+		else if (*option == 's') opt |= FUSER_OPT_SILENT;
+		else if (*option == '6') opt |= FUSER_OPT_IP6;
+		else if (*option == '4') opt |= FUSER_OPT_IP4;
+		else
+			bb_error_msg_and_die("unsupported option '%c'", *option);
+		++option;
 	}
-
-	*curr = xzalloc(sizeof(pid_list));
-	(*curr)->pid = pid;
+	return opt;
 }
 
-static void add_inode(const struct stat *st)
+static int fuser_file_to_dev_inode(const char *filename,
+	 dev_t *dev, ino_t *inode)
 {
-	inode_list **curr = &G.inode_list_head;
-
-	while (*curr) {
-		if ((*curr)->dev == st->st_dev
-		 && (*curr)->inode == st->st_ino
-		) {
-			return;
-		}
-		curr = &(*curr)->next;
-	}
-
-	*curr = xzalloc(sizeof(inode_list));
-	(*curr)->dev = st->st_dev;
-	(*curr)->inode = st->st_ino;
+	struct stat f_stat;
+	if ((stat(filename, &f_stat)) < 0)
+		return 0;
+	*inode = f_stat.st_ino;
+	*dev = f_stat.st_dev;
+	return 1;
 }
 
-static void scan_proc_net(const char *path, unsigned port)
+static int fuser_find_socket_dev(dev_t *dev)
 {
-	char line[MAX_LINE + 1];
-	long long uint64_inode;
-	unsigned tmp_port;
-	FILE *f;
-	struct stat st;
-	int fd;
+	int fd = socket(PF_INET, SOCK_DGRAM,0);
+	struct stat buf;
 
-	/* find socket dev */
-	st.st_dev = 0;
-	fd = socket(AF_INET, SOCK_DGRAM, 0);
-	if (fd >= 0) {
-		fstat(fd, &st);
+	if (fd >= 0 && (fstat(fd, &buf)) == 0) {
+		*dev = buf.st_dev;
 		close(fd);
-	}
-
-	f = fopen_for_read(path);
-	if (!f)
-		return;
-
-	while (fgets(line, MAX_LINE, f)) {
-		char addr[68];
-		if (sscanf(line, "%*d: %64[0-9A-Fa-f]:%x %*x:%*x %*x %*x:%*x "
-				"%*x:%*x %*x %*d %*d %llu",
-				addr, &tmp_port, &uint64_inode) == 3
-		) {
-			int len = strlen(addr);
-			if (len == 8 && (option_mask32 & OPT_IP6))
-				continue;
-			if (len > 8 && (option_mask32 & OPT_IP4))
-				continue;
-			if (tmp_port == port) {
-				st.st_ino = uint64_inode;
-				add_inode(&st);
-			}
-		}
-	}
-	fclose(f);
-}
-
-static int search_dev_inode(const struct stat *st)
-{
-	inode_list *ilist = G.inode_list_head;
-
-	while (ilist) {
-		if (ilist->dev == st->st_dev) {
-			if (option_mask32 & OPT_MOUNT)
-				return 1;
-			if (ilist->inode == st->st_ino)
-				return 1;
-		}
-		ilist = ilist->next;
+		return 1;
 	}
 	return 0;
 }
 
-static void scan_pid_maps(const char *fname, pid_t pid)
+static int fuser_parse_net_arg(const char *filename,
+	const char **proto, int *port)
+{
+	char path[sizeof(FUSER_PROC_DIR)+12], tproto[5];
+
+	if ((sscanf(filename, "%d/%4s", port, tproto)) != 2)
+		return 0;
+	sprintf(path, FUSER_PROC_DIR "/net/%s", tproto);
+	if ((access(path, R_OK)) != 0)
+		return 0;
+	*proto = xstrdup(tproto);
+	return 1;
+}
+
+static int fuser_add_pid(pid_list *plist, pid_t pid)
+{
+	pid_list *curr = NULL, *last = NULL;
+
+	if (plist->pid == 0)
+		plist->pid = pid;
+	curr = plist;
+	while (curr != NULL) {
+		if (curr->pid == pid)
+			return 1;
+		last = curr;
+		curr = curr->next;
+	}
+	curr = xzalloc(sizeof(pid_list));
+	last->next = curr;
+	curr->pid = pid;
+	/*curr->next = NULL;*/
+	return 1;
+}
+
+static int fuser_add_inode(inode_list *ilist, dev_t dev, ino_t inode)
+{
+	inode_list *curr = NULL, *last = NULL;
+
+	if (!ilist->inode && !ilist->dev) {
+		ilist->dev = dev;
+		ilist->inode = inode;
+	}
+	curr = ilist;
+	while (curr != NULL) {
+		if (curr->inode == inode && curr->dev == dev)
+			return 1;
+		last = curr;
+		curr = curr->next;
+	}
+	curr = xzalloc(sizeof(inode_list));
+	last->next = curr;
+	curr->dev = dev;
+	curr->inode = inode;
+	/*curr->next = NULL;*/
+	return 1;
+}
+
+static int fuser_scan_proc_net(int opts, const char *proto,
+	int port, inode_list *ilist)
+{
+	char path[sizeof(FUSER_PROC_DIR)+12], line[FUSER_MAX_LINE+1];
+	char addr[128];
+	ino_t tmp_inode;
+	dev_t tmp_dev;
+	long long uint64_inode;
+	int tmp_port;
+	FILE *f;
+
+	if (!fuser_find_socket_dev(&tmp_dev))
+		tmp_dev = 0;
+	sprintf(path, FUSER_PROC_DIR "/net/%s", proto);
+
+	f = fopen(path, "r");
+	if (!f)
+		return 0;
+	while (fgets(line, FUSER_MAX_LINE, f)) {
+		if (sscanf(line, "%*d: %64[0-9A-Fa-f]:%x %*x:%*x %*x %*x:%*x "
+				"%*x:%*x %*x %*d %*d %llu",
+				addr, &tmp_port, &uint64_inode) == 3
+		) {
+			if (strlen(addr) == 8 && (opts & FUSER_OPT_IP6))
+				continue;
+			if (strlen(addr) > 8 && (opts & FUSER_OPT_IP4))
+				continue;
+			if (tmp_port == port) {
+				tmp_inode = uint64_inode;
+				fuser_add_inode(ilist, tmp_dev, tmp_inode);
+			}
+		}
+	}
+	fclose(f);
+	return 1;
+}
+
+static int fuser_search_dev_inode(int opts, inode_list *ilist,
+	dev_t dev, ino_t inode)
+{
+	inode_list *curr;
+	curr = ilist;
+
+	while (curr) {
+		if ((opts & FUSER_OPT_MOUNT) && curr->dev == dev)
+			return 1;
+		if (curr->inode == inode && curr->dev == dev)
+			return 1;
+		curr = curr->next;
+	}
+	return 0;
+}
+
+static int fuser_scan_pid_maps(int opts, const char *fname, pid_t pid,
+	inode_list *ilist, pid_list *plist)
 {
 	FILE *file;
-	char line[MAX_LINE + 1];
+	char line[FUSER_MAX_LINE + 1];
 	int major, minor;
+	ino_t inode;
 	long long uint64_inode;
-	struct stat st;
+	dev_t dev;
 
-	file = fopen_for_read(fname);
+	file = fopen(fname, "r");
 	if (!file)
-		return;
-
-	while (fgets(line, MAX_LINE, file)) {
+		return 0;
+	while (fgets(line, FUSER_MAX_LINE, file)) {
 		if (sscanf(line, "%*s %*s %*s %x:%x %llu", &major, &minor, &uint64_inode) != 3)
 			continue;
-		st.st_ino = uint64_inode;
-		if (major == 0 && minor == 0 && st.st_ino == 0)
+		inode = uint64_inode;
+		if (major == 0 && minor == 0 && inode == 0)
 			continue;
-		st.st_dev = makedev(major, minor);
-		if (search_dev_inode(&st))
-			add_pid(pid);
+		dev = makedev(major, minor);
+		if (fuser_search_dev_inode(opts, ilist, dev, inode)) {
+			fuser_add_pid(plist, pid);
+		}
 	}
 	fclose(file);
+	return 1;
 }
 
-static void scan_link(const char *lname, pid_t pid)
+static int fuser_scan_link(int opts, const char *lname, pid_t pid,
+	inode_list *ilist, pid_list *plist)
 {
-	struct stat st;
+	ino_t inode;
+	dev_t dev;
 
-	if (stat(lname, &st) >= 0) {
-		if (search_dev_inode(&st))
-			add_pid(pid);
-	}
+	if (!fuser_file_to_dev_inode(lname, &dev, &inode))
+		return 0;
+	if (fuser_search_dev_inode(opts, ilist, dev, inode))
+		fuser_add_pid(plist, pid);
+	return 1;
 }
 
-static void scan_dir_links(const char *dname, pid_t pid)
+static int fuser_scan_dir_links(int opts, const char *dname, pid_t pid,
+	inode_list *ilist, pid_list *plist)
 {
 	DIR *d;
 	struct dirent *de;
@@ -172,146 +236,152 @@ static void scan_dir_links(const char *dname, pid_t pid)
 
 	d = opendir(dname);
 	if (!d)
-		return;
-
+		return 0;
 	while ((de = readdir(d)) != NULL) {
 		lname = concat_subpath_file(dname, de->d_name);
 		if (lname == NULL)
 			continue;
-		scan_link(lname, pid);
+		fuser_scan_link(opts, lname, pid, ilist, plist);
 		free(lname);
 	}
 	closedir(d);
+	return 1;
 }
 
-/* NB: does chdir internally */
-static void scan_proc_pids(void)
+static int fuser_scan_proc_pids(int opts, inode_list *ilist, pid_list *plist)
 {
 	DIR *d;
 	struct dirent *de;
 	pid_t pid;
+	char *dname;
 
-	xchdir("/proc");
-	d = opendir("/proc");
+	d = opendir(FUSER_PROC_DIR);
 	if (!d)
-		return;
-
+		return 0;
 	while ((de = readdir(d)) != NULL) {
-		pid = (pid_t)bb_strtou(de->d_name, NULL, 10);
-		if (errno)
+		pid = (pid_t)atoi(de->d_name);
+		if (!pid)
 			continue;
-		if (chdir(de->d_name) < 0)
+		dname = concat_subpath_file(FUSER_PROC_DIR, de->d_name);
+		if (chdir(dname) < 0) {
+			free(dname);
 			continue;
-		scan_link("cwd", pid);
-		scan_link("exe", pid);
-		scan_link("root", pid);
-
-		scan_dir_links("fd", pid);
-		scan_dir_links("lib", pid);
-		scan_dir_links("mmap", pid);
-
-		scan_pid_maps("maps", pid);
-		xchdir("/proc");
+		}
+		free(dname);
+		fuser_scan_link(opts, "cwd", pid, ilist, plist);
+		fuser_scan_link(opts, "exe", pid, ilist, plist);
+		fuser_scan_link(opts, "root", pid, ilist, plist);
+		fuser_scan_dir_links(opts, "fd", pid, ilist, plist);
+		fuser_scan_dir_links(opts, "lib", pid, ilist, plist);
+		fuser_scan_dir_links(opts, "mmap", pid, ilist, plist);
+		fuser_scan_pid_maps(opts, "maps", pid, ilist, plist);
+		chdir("..");
 	}
 	closedir(d);
+	return 1;
+}
+
+static int fuser_print_pid_list(pid_list *plist)
+{
+	pid_list *curr = plist;
+
+	if (plist == NULL)
+		return 0;
+	while (curr != NULL) {
+		if (curr->pid > 0)
+			printf("%d ", curr->pid);
+		curr = curr->next;
+	}
+	bb_putchar('\n');
+	return 1;
+}
+
+static int fuser_kill_pid_list(pid_list *plist, int sig)
+{
+	pid_list *curr = plist;
+	pid_t mypid = getpid();
+	int success = 1;
+
+	if (plist == NULL)
+		return 0;
+	while (curr != NULL) {
+		if (curr->pid > 0 && curr->pid != mypid) {
+			if (kill(curr->pid, sig) != 0) {
+				bb_perror_msg("kill pid '%d'", curr->pid);
+				success = 0;
+			}
+		}
+		curr = curr->next;
+	}
+	return success;
 }
 
 int fuser_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int fuser_main(int argc UNUSED_PARAM, char **argv)
+int fuser_main(int argc, char **argv)
 {
-	pid_list *plist;
-	pid_t mypid;
-	char **pp;
-	struct stat st;
-	unsigned port;
-	int opt;
-	int exitcode;
-	int killsig;
-/*
-fuser [OPTIONS] FILE or PORT/PROTO
-Find processes which use FILEs or PORTs
-        -m      Find processes which use same fs as FILEs
-        -4      Search only IPv4 space
-        -6      Search only IPv6 space
-        -s      Don't display PIDs
-        -k      Kill found processes
-        -SIGNAL Signal to send (default: KILL)
-*/
-	/* Handle -SIGNAL. Oh my... */
-	killsig = SIGKILL; /* yes, the default is not SIGTERM */
-	pp = argv;
-	while (*++pp) {
-		char *arg = *pp;
-		if (arg[0] != '-')
-			continue;
-		if (arg[1] == '-' && arg[2] == '\0') /* "--" */
-			break;
-		if ((arg[1] == '4' || arg[1] == '6') && arg[2] == '\0')
-			continue; /* it's "-4" or "-6" */
-		opt = get_signum(&arg[1]);
-		if (opt < 0)
-			continue;
-		/* "-SIGNAL" option found. Remove it and bail out */
-		killsig = opt;
-		do {
-			pp[0] = arg = pp[1];
-			pp++;
-		} while (arg);
-		break;
-	}
+	/*static -- huh???*/ int opt = 0; /* FUSER_OPT_ */
 
-	opt_complementary = "-1"; /* at least one param */
-	opt = getopt32(argv, OPTION_STRING);
-	argv += optind;
+	int port, i, optn;
+	int* fni; /* file name indexes of argv */
+	int fnic = 0;  /* file name index count */
+	const char *proto;
+	dev_t dev;
+	ino_t inode;
+	pid_list *pids;
+	inode_list *inodes;
+	int killsig = SIGTERM;
+	int success = 1;
 
-	pp = argv;
-	while (*pp) {
-		/* parse net arg */
-		char path[20], tproto[5];
-		if (sscanf(*pp, "%u/%4s", &port, tproto) != 2)
-			goto file;
-		sprintf(path, "/proc/net/%s", tproto);
-		if (access(path, R_OK) == 0) { /* PORT/PROTO */
-			scan_proc_net(path, port);
-		} else { /* FILE */
- file:
-			xstat(*pp, &st);
-			add_inode(&st);
+	if (argc < 2)
+		bb_show_usage();
+
+	fni = xmalloc(sizeof(int));
+	for (i = 1; i < argc; i++) {
+		optn = fuser_option(argv[i]);
+		if (optn)
+			opt |= optn;
+		else if (argv[i][0] == '-') {
+			killsig = get_signum(argv[i]+1);
+			if (killsig < 0)
+				killsig = SIGTERM;
+		} else {
+			fni = xrealloc(fni, sizeof(int) * (fnic+2));
+			fni[fnic++] = i;
 		}
-		pp++;
 	}
 
-	scan_proc_pids(); /* changes dir to "/proc" */
+	if (!fnic)
+		return 1;
 
-	mypid = getpid();
-	plist = G.pid_list_head;
-	while (1) {
-		if (!plist)
-			return EXIT_FAILURE;
-		if (plist->pid != mypid)
-			break;
-		plist = plist->next;
-	}
-
-	exitcode = EXIT_SUCCESS;
-	do {
-		if (plist->pid != mypid) {
-			if (opt & OPT_KILL) {
-				if (kill(plist->pid, killsig) != 0) {
-					bb_perror_msg("kill pid %u", (unsigned)plist->pid);
-					exitcode = EXIT_FAILURE;
-				}
+	inodes = xmalloc(sizeof(inode_list));
+	for (i = 0; i < fnic; i++) {
+		if (fuser_parse_net_arg(argv[fni[i]], &proto, &port)) {
+			fuser_scan_proc_net(opt, proto, port, inodes);
+		} else {
+			if (!fuser_file_to_dev_inode(argv[fni[i]], &dev, &inode)) {
+				if (ENABLE_FEATURE_CLEAN_UP)
+					free(inodes);
+				bb_perror_msg_and_die("cannot open '%s'", argv[fni[i]]);
 			}
-			if (!(opt & OPT_SILENT)) {
-				printf("%u ", (unsigned)plist->pid);
-			}
+			fuser_add_inode(inodes, dev, inode);
 		}
-		plist = plist->next;
-	} while (plist);
-
-	if (!(opt & (OPT_SILENT))) {
-		bb_putchar('\n');
 	}
-
-	return exitcode;
+	pids = xmalloc(sizeof(pid_list));
+	success = fuser_scan_proc_pids(opt, inodes, pids);
+	/* if the first pid in the list is 0, none have been found */
+	if (pids->pid == 0)
+		success = 0;
+	if (success) {
+		if (opt & FUSER_OPT_KILL) {
+			success = fuser_kill_pid_list(pids, killsig);
+		} else if (!(opt & FUSER_OPT_SILENT)) {
+			success = fuser_print_pid_list(pids);
+		}
+	}
+	if (ENABLE_FEATURE_CLEAN_UP) {
+		free(pids);
+		free(inodes);
+	}
+	/* return 0 on (success == 1) 1 otherwise */
+	return (success != 1);
 }

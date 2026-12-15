@@ -4,7 +4,7 @@
  *
  * Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 /* BB_AUDIT SUSv3 N/A -- Matches GNU behavior. */
@@ -12,16 +12,20 @@
 #include "libbb.h"
 
 int chroot_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int chroot_main(int argc UNUSED_PARAM, char **argv)
+int chroot_main(int argc, char **argv)
 {
-	++argv;
-	if (!*argv)
+	if (argc < 2) {
 		bb_show_usage();
-	xchroot(*argv);
+	}
+
+	++argv;
+	if (chroot(*argv)) {
+		bb_perror_msg_and_die("cannot change root directory to %s", *argv);
+	}
 	xchdir("/");
 
 	++argv;
-	if (!*argv) { /* no 2nd param (PROG), use shell */
+	if (argc == 2) {
 		argv -= 2;
 		argv[0] = getenv("SHELL");
 		if (!argv[0]) {
@@ -30,5 +34,6 @@ int chroot_main(int argc UNUSED_PARAM, char **argv)
 		argv[1] = (char *) "-i";
 	}
 
-	BB_EXECVP_or_die(argv);
+	BB_EXECVP(*argv, argv);
+	bb_perror_msg_and_die("cannot execute %s", *argv);
 }

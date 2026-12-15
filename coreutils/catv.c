@@ -4,7 +4,7 @@
  *
  * Copyright (C) 2006 Rob Landley <rob@landley.net>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 /* See "Cat -v considered harmful" at
@@ -13,7 +13,7 @@
 #include "libbb.h"
 
 int catv_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int catv_main(int argc UNUSED_PARAM, char **argv)
+int catv_main(int argc, char **argv)
 {
 	int retval = EXIT_SUCCESS;
 	int fd;
@@ -27,14 +27,18 @@ int catv_main(int argc UNUSED_PARAM, char **argv)
 	argv += optind;
 
 	/* Read from stdin if there's nothing else to do. */
-	if (!argv[0])
-		*--argv = (char*)"-";
+	fd = 0;
+	if (!argv[0]) {
+		argv--;
+		goto jump_in;
+	}
 	do {
-		fd = open_or_warn_stdin(*argv);
+		fd = open_or_warn(*argv, O_RDONLY);
 		if (fd < 0) {
 			retval = EXIT_FAILURE;
 			continue;
 		}
+ jump_in:
 		for (;;) {
 			int i, res;
 

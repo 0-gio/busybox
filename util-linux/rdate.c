@@ -5,14 +5,14 @@
  *
  * by Sterling Huxley <sterling@europa.com>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPL v2 or later, see file License for details.
 */
 
 #include "libbb.h"
 
 enum { RFC_868_BIAS = 2208988800UL };
 
-static void socket_timeout(int sig UNUSED_PARAM)
+static void socket_timeout(int sig)
 {
 	bb_error_msg_and_die("timeout connecting to time server");
 }
@@ -43,7 +43,7 @@ static time_t askremotedate(const char *host)
 }
 
 int rdate_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int rdate_main(int argc UNUSED_PARAM, char **argv)
+int rdate_main(int argc, char **argv)
 {
 	time_t remote_time;
 	unsigned long flags;
@@ -61,7 +61,7 @@ int rdate_main(int argc UNUSED_PARAM, char **argv)
 			bb_error_msg("current time matches remote time");
 		else
 			if (stime(&remote_time) < 0)
-				bb_perror_msg_and_die("can't set time of day");
+				bb_perror_msg_and_die("cannot set time of day");
 	}
 
 	if ((flags & 1) == 0)

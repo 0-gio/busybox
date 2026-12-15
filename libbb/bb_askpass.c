@@ -5,21 +5,19 @@
  *
  * Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
+
+#include <termios.h>
 
 #include "libbb.h"
 
 /* do nothing signal handler */
-static void askpass_timeout(int UNUSED_PARAM ignore)
+static void askpass_timeout(int ATTRIBUTE_UNUSED ignore)
 {
 }
 
-char* FAST_FUNC bb_ask_stdin(const char *prompt)
-{
-	return bb_ask(STDIN_FILENO, 0, prompt);
-}
-char* FAST_FUNC bb_ask(const int fd, int timeout, const char *prompt)
+char *bb_askpass(int timeout, const char *prompt)
 {
 	/* Was static char[BIGNUM] */
 	enum { sizeof_passwd = 128 };
@@ -30,55 +28,50 @@ char* FAST_FUNC bb_ask(const int fd, int timeout, const char *prompt)
 	struct sigaction sa, oldsa;
 	struct termios tio, oldtio;
 
-	tcgetattr(fd, &oldtio);
-	tcflush(fd, TCIFLUSH);
+	if (!passwd)
+		passwd = xmalloc(sizeof_passwd);
+	memset(passwd, 0, sizeof_passwd);
+
+	tcgetattr(STDIN_FILENO, &oldtio);
+	tcflush(STDIN_FILENO, TCIFLUSH);
 	tio = oldtio;
-#ifndef IUCLC
-# define IUCLC 0
-#endif
 	tio.c_iflag &= ~(IUCLC|IXON|IXOFF|IXANY);
 	tio.c_lflag &= ~(ECHO|ECHOE|ECHOK|ECHONL|TOSTOP);
-	tcsetattr(fd, TCSANOW, &tio);
+	tcsetattr(STDIN_FILENO, TCSANOW, &tio);
 
 	memset(&sa, 0, sizeof(sa));
 	/* sa.sa_flags = 0; - no SA_RESTART! */
-	/* SIGINT and SIGALRM will interrupt reads below */
+	/* SIGINT and SIGALRM will interrupt read below */
 	sa.sa_handler = askpass_timeout;
 	sigaction(SIGINT, &sa, &oldsa);
 	if (timeout) {
-		sigaction_set(SIGALRM, &sa);
+		sigaction(SIGALRM, &sa, NULL);
 		alarm(timeout);
 	}
 
 	fputs(prompt, stdout);
-	fflush_all();
-
-	if (!passwd)
-		passwd = xmalloc(sizeof_passwd);
-	ret = passwd;
-	i = 0;
-	while (1) {
-		int r = read(fd, &ret[i], 1);
-		if (r < 0) {
-			/* read is interrupted by timeout or ^C */
-			ret = NULL;
-			break;
-		}
-		if (r == 0 /* EOF */
-		 || ret[i] == '\r' || ret[i] == '\n' /* EOL */
-		 || ++i == sizeof_passwd-1 /* line limit */
-		) {
-			ret[i] = '\0';
-			break;
-		}
+	fflush(stdout);
+	ret = NULL;
+	/* On timeout or Ctrl-C, read will hopefully be interrupted,
+	 * and we return NULL */
+	if (read(STDIN_FILENO, passwd, sizeof_passwd - 1) > 0) {
+		ret = passwd;
+		i = 0;
+		/* Last byte is guaranteed to be 0
+		   (read did not overwrite it) */
+		do {
+			if (passwd[i] == '\r' || passwd[i] == '\n')
+				passwd[i] = '\0';
+		} while (passwd[i++]);
 	}
 
 	if (timeout) {
 		alarm(0);
 	}
-	sigaction_set(SIGINT, &oldsa);
-	tcsetattr(fd, TCSANOW, &oldtio);
+	sigaction(SIGINT, &oldsa, NULL);
+
+	tcsetattr(STDIN_FILENO, TCSANOW, &oldtio);
 	bb_putchar('\n');
-	fflush_all();
+	fflush(stdout);
 	return ret;
 }

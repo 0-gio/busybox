@@ -31,9 +31,9 @@ struct minix2_inode {
 };
 
 /*
- * minix superblock data on disk
+ * minix super-block data on disk
  */
-struct minix_superblock {
+struct minix_super_block {
 	uint16_t s_ninodes;
 	uint16_t s_nzones;
 	uint16_t s_imap_blocks;
@@ -48,7 +48,7 @@ struct minix_superblock {
 
 struct minix_dir_entry {
 	uint16_t inode;
-	char name[];
+	char name[0];
 };
 
 /* Believe it or not, but mount.h has this one #defined */

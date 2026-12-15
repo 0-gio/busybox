@@ -45,10 +45,10 @@ static void list_attributes(const char *name)
 
 	if (option_mask32 & OPT_PF_LONG) {
 		printf("%-28s ", name);
-		print_e2flags(stdout, fsflags, PFOPT_LONG);
+		print_flags(stdout, fsflags, PFOPT_LONG);
 		bb_putchar('\n');
 	} else {
-		print_e2flags(stdout, fsflags, 0);
+		print_flags(stdout, fsflags, 0);
 		printf(" %s\n", name);
 	}
 
@@ -57,9 +57,8 @@ static void list_attributes(const char *name)
 	bb_perror_msg("reading %s", name);
 }
 
-static int FAST_FUNC lsattr_dir_proc(const char *dir_name,
-		struct dirent *de,
-		void *private UNUSED_PARAM)
+static int lsattr_dir_proc(const char *dir_name, struct dirent *de,
+			   void *private)
 {
 	struct stat st;
 	char *path;
@@ -97,14 +96,16 @@ static void lsattr_args(const char *name)
 }
 
 int lsattr_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int lsattr_main(int argc UNUSED_PARAM, char **argv)
+int lsattr_main(int argc, char **argv)
 {
 	getopt32(argv, "Radlv");
 	argv += optind;
 
 	if (!*argv)
-		*--argv = (char*)".";
-	do lsattr_args(*argv++); while (*argv);
+		lsattr_args(".");
+	else {
+		do lsattr_args(*argv++); while (*argv);
+	}
 
 	return EXIT_SUCCESS;
 }

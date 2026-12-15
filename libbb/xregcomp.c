@@ -5,13 +5,13 @@
  * Copyright (C) many different people.
  * If you wrote this, please acknowledge your work.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 #include "libbb.h"
 #include "xregex.h"
 
-char* FAST_FUNC regcomp_or_errmsg(regex_t *preg, const char *regex, int cflags)
+char* regcomp_or_errmsg(regex_t *preg, const char *regex, int cflags)
 {
 	int ret = regcomp(preg, regex, cflags);
 	if (ret) {
@@ -23,10 +23,10 @@ char* FAST_FUNC regcomp_or_errmsg(regex_t *preg, const char *regex, int cflags)
 	return NULL;
 }
 
-void FAST_FUNC xregcomp(regex_t *preg, const char *regex, int cflags)
+void xregcomp(regex_t *preg, const char *regex, int cflags)
 {
 	char *errmsg = regcomp_or_errmsg(preg, regex, cflags);
 	if (errmsg) {
-		bb_error_msg_and_die("bad regex '%s': %s", regex, errmsg);
+		bb_error_msg_and_die("xregcomp: %s", errmsg);
 	}
 }

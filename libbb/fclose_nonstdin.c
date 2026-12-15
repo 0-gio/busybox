@@ -4,7 +4,7 @@
  *
  * Copyright (C) 2003  Manuel Novoa III  <mjn3@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 /* A number of standard utilities can accept multiple command line args
@@ -14,12 +14,10 @@
 
 #include "libbb.h"
 
-int FAST_FUNC fclose_if_not_stdin(FILE *f)
+int fclose_if_not_stdin(FILE *f)
 {
-	/* Some more paranoid applets want ferror() check too */
-	int r = ferror(f); /* NB: does NOT set errno! */
-	if (r) errno = EIO; /* so we'll help it */
-	if (f != stdin)
-		return (r | fclose(f)); /* fclose does set errno on error */
-	return r;
+	if (f != stdin) {
+		return fclose(f);
+	}
+	return 0;
 }

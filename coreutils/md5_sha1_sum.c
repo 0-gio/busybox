@@ -3,24 +3,16 @@
  *  Copyright (C) 2003 Glenn L. McGrath
  *  Copyright (C) 2003-2004 Erik Andersen
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
  */
 
 #include "libbb.h"
 
-/* This is a NOEXEC applet. Be very careful! */
+typedef enum { HASH_SHA1, HASH_MD5 } hash_algo_t;
 
-enum {
-	/* 4th letter of applet_name is... */
-	HASH_MD5 = 's', /* "md5>s<um" */
-	HASH_SHA1 = '1',
-	HASH_SHA256 = '2',
-	HASH_SHA512 = '5',
-};
-
-#define FLAG_SILENT  1
-#define FLAG_CHECK   2
-#define FLAG_WARN    4
+#define FLAG_SILENT	1
+#define FLAG_CHECK	2
+#define FLAG_WARN	4
 
 /* This might be useful elsewhere */
 static unsigned char *hash_bin_to_hex(unsigned char *hash_value,
@@ -29,62 +21,50 @@ static unsigned char *hash_bin_to_hex(unsigned char *hash_value,
 	/* xzalloc zero-terminates */
 	char *hex_value = xzalloc((hash_length * 2) + 1);
 	bin2hex(hex_value, (char*)hash_value, hash_length);
-	return (unsigned char *)hex_value;
+	return hex_value;
 }
 
-static uint8_t *hash_file(const char *filename)
+static uint8_t *hash_file(const char *filename, hash_algo_t hash_algo)
 {
 	int src_fd, hash_len, count;
 	union _ctx_ {
-		sha512_ctx_t sha512;
-		sha256_ctx_t sha256;
 		sha1_ctx_t sha1;
 		md5_ctx_t md5;
 	} context;
 	uint8_t *hash_value = NULL;
 	RESERVE_CONFIG_UBUFFER(in_buf, 4096);
-	void FAST_FUNC (*update)(void*, const void*, size_t);
-	void FAST_FUNC (*final)(void*, void*);
-	char hash_algo;
+	void (*update)(const void*, size_t, void*);
+	void (*final)(void*, void*);
 
-	src_fd = open_or_warn_stdin(filename);
-	if (src_fd < 0) {
-		return NULL;
+	src_fd = STDIN_FILENO;
+	if (NOT_LONE_DASH(filename)) {
+		src_fd = open_or_warn(filename, O_RDONLY);
+		if (src_fd < 0) {
+			return NULL;
+		}
 	}
-
-	hash_algo = applet_name[3];
 
 	/* figure specific hash algorithims */
-	if (ENABLE_MD5SUM && hash_algo == HASH_MD5) {
+	if (ENABLE_MD5SUM && hash_algo==HASH_MD5) {
 		md5_begin(&context.md5);
-		update = (void*)md5_hash;
-		final = (void*)md5_end;
+		update = (void (*)(const void*, size_t, void*))md5_hash;
+		final = (void (*)(void*, void*))md5_end;
 		hash_len = 16;
-	} else if (ENABLE_SHA1SUM && hash_algo == HASH_SHA1) {
+	} else if (ENABLE_SHA1SUM && hash_algo==HASH_SHA1) {
 		sha1_begin(&context.sha1);
-		update = (void*)sha1_hash;
-		final = (void*)sha1_end;
+		update = (void (*)(const void*, size_t, void*))sha1_hash;
+		final = (void (*)(void*, void*))sha1_end;
 		hash_len = 20;
-	} else if (ENABLE_SHA256SUM && hash_algo == HASH_SHA256) {
-		sha256_begin(&context.sha256);
-		update = (void*)sha256_hash;
-		final = (void*)sha256_end;
-		hash_len = 32;
-	} else if (ENABLE_SHA512SUM && hash_algo == HASH_SHA512) {
-		sha512_begin(&context.sha512);
-		update = (void*)sha512_hash;
-		final = (void*)sha512_end;
-		hash_len = 64;
 	} else {
-		xfunc_die(); /* can't reach this */
+		bb_error_msg_and_die("algorithm not supported");
 	}
 
-	while ((count = safe_read(src_fd, in_buf, 4096)) > 0) {
-		update(&context, in_buf, count);
+	while (0 < (count = safe_read(src_fd, in_buf, 4096))) {
+		update(in_buf, count, &context);
 	}
 
 	if (count == 0) {
-		final(&context, in_buf);
+		final(in_buf, &context);
 		hash_value = hash_bin_to_hex(in_buf, hash_len);
 	}
 
@@ -98,46 +78,51 @@ static uint8_t *hash_file(const char *filename)
 }
 
 int md5_sha1_sum_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int md5_sha1_sum_main(int argc UNUSED_PARAM, char **argv)
+int md5_sha1_sum_main(int argc, char **argv)
 {
 	int return_value = EXIT_SUCCESS;
+	uint8_t *hash_value;
 	unsigned flags;
+	hash_algo_t hash_algo = ENABLE_MD5SUM
+		? (ENABLE_SHA1SUM ? (applet_name[0] == 'm' ? HASH_MD5 : HASH_SHA1) : HASH_MD5)
+		: HASH_SHA1;
 
-	if (ENABLE_FEATURE_MD5_SHA1_SUM_CHECK) {
-		/* -b "binary", -t "text" are ignored (shaNNNsum compat) */
-		flags = getopt32(argv, "scwbt");
-		argv += optind;
-		//argc -= optind;
-	} else {
-		argv += 1;
-		//argc -= 1;
-	}
-	if (!*argv)
-		*--argv = (char*)"-";
+	if (ENABLE_FEATURE_MD5_SHA1_SUM_CHECK)
+		flags = getopt32(argv, "scw");
+	else optind = 1;
 
 	if (ENABLE_FEATURE_MD5_SHA1_SUM_CHECK && !(flags & FLAG_CHECK)) {
 		if (flags & FLAG_SILENT) {
-			bb_error_msg_and_die("-%c is meaningful only with -c", 's');
+			bb_error_msg_and_die
+				("-%c is meaningful only when verifying checksums", 's');
+		} else if (flags & FLAG_WARN) {
+			bb_error_msg_and_die
+				("-%c is meaningful only when verifying checksums", 'w');
 		}
-		if (flags & FLAG_WARN) {
-			bb_error_msg_and_die("-%c is meaningful only with -c", 'w');
-		}
+	}
+
+	if (argc == optind) {
+		argv[argc++] = (char*)"-";
 	}
 
 	if (ENABLE_FEATURE_MD5_SHA1_SUM_CHECK && (flags & FLAG_CHECK)) {
 		FILE *pre_computed_stream;
 		int count_total = 0;
 		int count_failed = 0;
+		char *file_ptr = argv[optind];
 		char *line;
 
-		if (argv[1]) {
-			bb_error_msg_and_die("only one argument may be specified with -c");
+		if (optind + 1 != argc) {
+			bb_error_msg_and_die
+				("only one argument may be specified when using -c");
 		}
 
-		pre_computed_stream = xfopen_stdin(argv[0]);
+		pre_computed_stream = stdin;
+		if (NOT_LONE_DASH(file_ptr)) {
+			pre_computed_stream = xfopen(file_ptr, "r");
+		}
 
-		while ((line = xmalloc_fgetline(pre_computed_stream)) != NULL) {
-			uint8_t *hash_value;
+		while ((line = xmalloc_getline(pre_computed_stream)) != NULL) {
 			char *filename_ptr;
 
 			count_total++;
@@ -158,7 +143,7 @@ int md5_sha1_sum_main(int argc UNUSED_PARAM, char **argv)
 			*filename_ptr = '\0';
 			filename_ptr += 2;
 
-			hash_value = hash_file(filename_ptr);
+			hash_value = hash_file(filename_ptr, hash_algo);
 
 			if (hash_value && (strcmp((char*)hash_value, line) == 0)) {
 				if (!(flags & FLAG_SILENT))
@@ -179,19 +164,21 @@ int md5_sha1_sum_main(int argc UNUSED_PARAM, char **argv)
 		}
 		/*
 		if (fclose_if_not_stdin(pre_computed_stream) == EOF) {
-			bb_perror_msg_and_die("can't close file %s", file_ptr);
+			bb_perror_msg_and_die("cannot close file %s", file_ptr);
 		}
 		*/
 	} else {
-		do {
-			uint8_t *hash_value = hash_file(*argv);
+		while (optind < argc) {
+			char *file_ptr = argv[optind++];
+
+			hash_value = hash_file(file_ptr, hash_algo);
 			if (hash_value == NULL) {
 				return_value = EXIT_FAILURE;
 			} else {
-				printf("%s  %s\n", hash_value, *argv);
+				printf("%s  %s\n", hash_value, file_ptr);
 				free(hash_value);
 			}
-		} while (*++argv);
+		}
 	}
 	return return_value;
 }

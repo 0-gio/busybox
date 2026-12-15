@@ -4,13 +4,14 @@
  *
  * Copyright (C) 2003  Manuel Novoa III  <mjn3@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 /* BB_AUDIT SUSv3 compliant */
 /* http://www.opengroup.org/onlinepubs/007904975/utilities/tee.html */
 
 #include "libbb.h"
+#include <signal.h>
 
 int tee_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int tee_main(int argc, char **argv)
@@ -35,33 +36,28 @@ int tee_main(int argc, char **argv)
 	mode += (retval & 2);	/* Since 'a' is the 2nd option... */
 
 	if (retval & 1) {
-		signal(SIGINT, SIG_IGN); /* TODO - switch to sigaction. (why?) */
+		signal(SIGINT, SIG_IGN); /* TODO - switch to sigaction. */
 	}
 	retval = EXIT_SUCCESS;
 	/* gnu tee ignores SIGPIPE in case one of the output files is a pipe
 	 * that doesn't consume all its input.  Good idea... */
-	signal(SIGPIPE, SIG_IGN);
+	signal(SIGPIPE, SIG_IGN);	/* TODO - switch to sigaction. */
 
-	/* Allocate an array of FILE *'s, with one extra for a sentinel. */
+	/* Allocate an array of FILE *'s, with one extra for a sentinal. */
 	fp = files = xzalloc(sizeof(FILE *) * (argc + 2));
 	np = names = argv - 1;
 
 	files[0] = stdout;
 	goto GOT_NEW_FILE;
 	do {
-		*fp = stdout;
-		if (NOT_LONE_DASH(*argv)) {
-			*fp = fopen_or_warn(*argv, mode);
-			if (*fp == NULL) {
-				retval = EXIT_FAILURE;
-				argv++;
-				continue;
-			}
+		*fp = fopen_or_warn(*argv, mode);
+		if (*fp == NULL) {
+			retval = EXIT_FAILURE;
+			continue;
 		}
 		*np = *argv++;
  GOT_NEW_FILE:
-		setbuf(*fp, NULL);	/* tee must not buffer output. */
-		fp++;
+		setbuf(*fp++, NULL);	/* tee must not buffer output. */
 		np++;
 	} while (*argv);
 	/* names[0] will be filled later */
@@ -70,8 +66,8 @@ int tee_main(int argc, char **argv)
 	while ((c = safe_read(STDIN_FILENO, buf, sizeof(buf))) > 0) {
 		fp = files;
 		do
-			fwrite(buf, 1, c, *fp);
-		while (*++fp);
+			fwrite(buf, 1, c, *fp++);
+		while (*fp);
 	}
 	if (c < 0) {		/* Make sure read errors are signaled. */
 		retval = EXIT_FAILURE;
@@ -81,8 +77,8 @@ int tee_main(int argc, char **argv)
 	while ((c = getchar()) != EOF) {
 		fp = files;
 		do
-			putc(c, *fp);
-		while (*++fp);
+			putc(c, *fp++);
+		while (*fp);
 	}
 #endif
 
