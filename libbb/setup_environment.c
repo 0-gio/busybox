@@ -15,7 +15,7 @@
  *    may be used to endorse or promote products derived from this software
  *    without specific prior written permission.
  *
- * THIS SOFTWARE IS PROVIDED BY JULIE HAUGH AND CONTRIBUTORS ``AS IS'' AND
+ * THIS SOFTWARE IS PROVIDED BY JULIE HAUGH AND CONTRIBUTORS ''AS IS'' AND
  * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
  * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
  * ARE DISCLAIMED.  IN NO EVENT SHALL JULIE HAUGH OR CONTRIBUTORS BE LIABLE
@@ -27,39 +27,42 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
 #include "libbb.h"
 
-void setup_environment(const char *shell, int loginshell, int changeenv, const struct passwd *pw)
+void FAST_FUNC setup_environment(const char *shell, int flags, const struct passwd *pw)
 {
-	if (loginshell) {
+	if (!shell || !shell[0])
+		shell = DEFAULT_SHELL;
+
+	/* Change the current working directory to be the home directory
+	 * of the user */
+	if (flags & SETUP_ENV_CHDIR) {
+		if (chdir_or_warn(pw->pw_dir) != 0) {
+			xchdir((flags & SETUP_ENV_TO_TMP) ? "/tmp" : "/");
+		}
+	}
+
+	if (flags & SETUP_ENV_CLEARENV) {
 		const char *term;
 
-		/* Change the current working directory to be the home directory
-		 * of the user */
-		if (chdir(pw->pw_dir)) {
-			xchdir("/");
-			fputs("warning: cannot change to home directory\n", stderr);
-		}
-
 		/* Leave TERM unchanged. Set HOME, SHELL, USER, LOGNAME, PATH.
-		   Unset all other environment variables.  */
+		 * Unset all other environment variables.  */
 		term = getenv("TERM");
 		clearenv();
 		if (term)
 			xsetenv("TERM", term);
 		xsetenv("PATH", (pw->pw_uid ? bb_default_path : bb_default_root_path));
 		goto shortcut;
-		// No, gcc (4.2.1) is not clever enougn to do it itself.
+		// No, gcc (4.2.1) is not clever enough to do it itself.
 		//xsetenv("USER",    pw->pw_name);
 		//xsetenv("LOGNAME", pw->pw_name);
 		//xsetenv("HOME",    pw->pw_dir);
 		//xsetenv("SHELL",   shell);
-	}
-	else if (changeenv) {
-		/* Set HOME, SHELL, and if not becoming a super-user,
-		   USER and LOGNAME.  */
-		if (pw->pw_uid) {
+	} else
+	if (flags & (SETUP_ENV_CHANGEENV|SETUP_ENV_CHANGEENV_LOGNAME)) {
+		/* Set HOME, SHELL, and if not becoming a super-user
+		 * or if SETUP_ENV_CHANGEENV_LOGNAME, USER and LOGNAME.  */
+		if ((flags & SETUP_ENV_CHANGEENV_LOGNAME) || pw->pw_uid != 0) {
  shortcut:
 			xsetenv("USER",    pw->pw_name);
 			xsetenv("LOGNAME", pw->pw_name);

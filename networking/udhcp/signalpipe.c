@@ -1,6 +1,5 @@
 /* vi: set sw=4 ts=4: */
-/* signalpipe.c
- *
+/*
  * Signal pipe infrastructure. A reliable way of delivering signals.
  *
  * Russ Dill <Russ.Dill@asu.edu> December 2003
@@ -19,62 +18,77 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
-
 #include "common.h"
 
-
-static int signal_pipe[2];
+#define READ_FD  3
+#define WRITE_FD 4
 
 static void signal_handler(int sig)
 {
+	int sv = errno;
 	unsigned char ch = sig; /* use char, avoid dealing with partial writes */
-	if (write(signal_pipe[1], &ch, 1) != 1)
-		bb_perror_msg("cannot send signal");
+	if (write(WRITE_FD, &ch, 1) != 1)
+		bb_simple_perror_msg("can't send signal");
+	errno = sv;
 }
-
 
 /* Call this before doing anything else. Sets up the socket pair
  * and installs the signal handler */
-void udhcp_sp_setup(void)
+void FAST_FUNC udhcp_sp_setup(void)
 {
+	struct fd_pair signal_pipe;
+
+	/* All callers also want this, so... */
+	bb_sanitize_stdio();
+
 	/* was socketpair, but it needs AF_UNIX in kernel */
-	xpipe(signal_pipe);
-	close_on_exec_on(signal_pipe[0]);
-	close_on_exec_on(signal_pipe[1]);
-	ndelay_on(signal_pipe[1]);
-	signal(SIGUSR1, signal_handler);
-	signal(SIGUSR2, signal_handler);
-	signal(SIGTERM, signal_handler);
+	xpiped_pair(signal_pipe);
+
+	/* usually we get fds 3 and 4, but if we get higher ones... */
+	if (signal_pipe.rd != READ_FD)
+		xmove_fd(signal_pipe.rd, READ_FD);
+	if (signal_pipe.wr != WRITE_FD)
+		xmove_fd(signal_pipe.wr, WRITE_FD);
+
+	close_on_exec_on(READ_FD);
+	close_on_exec_on(WRITE_FD);
+	ndelay_on(READ_FD);
+	ndelay_on(WRITE_FD);
+
+	bb_signals(0
+		+ (1 << SIGUSR1)
+		+ (1 << SIGUSR2)
+		+ (1 << SIGTERM)
+		, signal_handler);
 }
 
-
-/* Quick little function to setup the rfds. Will return the
- * max_fd for use with select. Limited in that you can only pass
- * one extra fd */
-int udhcp_sp_fd_set(fd_set *rfds, int extra_fd)
+/* Quick little function to setup the pfds.
+ * Limited in that you can only pass one extra fd.
+ */
+void FAST_FUNC udhcp_sp_fd_set(struct pollfd *pfds, int extra_fd)
 {
-	FD_ZERO(rfds);
-	FD_SET(signal_pipe[0], rfds);
+	pfds[0].fd = READ_FD;
+	pfds[0].events = POLLIN;
+	pfds[1].fd = -1;
 	if (extra_fd >= 0) {
 		close_on_exec_on(extra_fd);
-		FD_SET(extra_fd, rfds);
+		pfds[1].fd = extra_fd;
+		pfds[1].events = POLLIN;
 	}
-	return signal_pipe[0] > extra_fd ? signal_pipe[0] : extra_fd;
+	/* this simplifies "is extra_fd ready?" tests elsewhere: */
+	pfds[1].revents = 0;
 }
-
 
 /* Read a signal from the signal pipe. Returns 0 if there is
  * no signal, -1 on error (and sets errno appropriately), and
  * your signal on success */
-int udhcp_sp_read(fd_set *rfds)
+int FAST_FUNC udhcp_sp_read(void)
 {
 	unsigned char sig;
 
-	if (!FD_ISSET(signal_pipe[0], rfds))
+	/* Can't block here, fd is in nonblocking mode */
+	if (safe_read(READ_FD, &sig, 1) != 1)
 		return 0;
-
-	if (read(signal_pipe[0], &sig, 1) != 1)
-		return -1;
 
 	return sig;
 }
