@@ -5,15 +5,32 @@
  * Copyright (C) many different people.  If you wrote this, please
  * acknowledge your work.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
 
-//#include <sys/ioctl.h>
+#include <stdio.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
 #include "libbb.h"
 
 
-/* From <linux/kd.h> */
-enum { KDGKBTYPE = 0x4B33 };  /* get keyboard type */
+
+/* From <linux/kd.h> */ 
+static const int KDGKBTYPE = 0x4B33;  /* get keyboard type */
 
 
 static int open_a_console(const char *fnam)
@@ -42,31 +59,41 @@ static int open_a_console(const char *fnam)
 
 int get_console_fd(void)
 {
-	static const char *const console_names[] = {
-		DEV_CONSOLE, CURRENT_VC, CURRENT_TTY
-	};
-
 	int fd;
+
+	static const char * const choise_console_names[] = {
+		CONSOLE_DEV, CURRENT_VC, CURRENT_TTY
+	};
 
 	for (fd = 2; fd >= 0; fd--) {
 		int fd4name;
-		int choice_fd;
+		int choise_fd;
 		char arg;
 
-		fd4name = open_a_console(console_names[fd]);
- chk_std:
-		choice_fd = (fd4name >= 0 ? fd4name : fd);
+		fd4name = open_a_console(choise_console_names[fd]);
+	chk_std:
+		choise_fd = fd4name >= 0 ? fd4name : fd;
 
 		arg = 0;
-		if (ioctl(choice_fd, KDGKBTYPE, &arg) == 0)
-			return choice_fd;
-		if (fd4name >= 0) {
+		if (ioctl(choise_fd, KDGKBTYPE, &arg) == 0)
+			return choise_fd;
+		if(fd4name >= 0) {
 			close(fd4name);
 			fd4name = -1;
 			goto chk_std;
 		}
 	}
 
-	bb_error_msg("can't open console");
+	bb_error_msg("Couldn't get a file descriptor referring to the console");
 	return fd;                      /* total failure */
 }
+
+
+/* END CODE */
+/*
+Local Variables:
+c-file-style: "linux"
+c-basic-offset: 4
+tab-width: 4
+End:
+*/

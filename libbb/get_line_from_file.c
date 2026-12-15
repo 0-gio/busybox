@@ -2,23 +2,37 @@
 /*
  * Utility routines.
  *
- * Copyright (C) 2005, 2006 Rob Landley <rob@landley.net>
- * Copyright (C) 2004 Erik Andersen <andersen@codepoet.org>
- * Copyright (C) 2001 Matt Krai
+ * Copyright (C) many different people.  
+ * If you wrote this, please acknowledge your work.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
 
+#include <stdio.h>
+#include <stdlib.h>
 #include "libbb.h"
 
-/* This function reads an entire line from a text file, up to a newline
- * or NUL byte, inclusive.  It returns a malloc'ed char * which must be
- * stored and free'ed by the caller.  If end is NULL '\n' isn't considered
- * end of line.  If end isn't NULL, length of the chunk read is stored in it.
- * Return NULL if EOF/error */
+/* get_line_from_file() - This function reads an entire line from a text file,
+ * up to a newline. It returns a malloc'ed char * which must be stored and
+ * free'ed  by the caller.  If 'c' is nonzero, the trailing '\n' (if any)
+ * is removed.  In event of a read error or EOF, NULL is returned. */
 
-char *bb_get_chunk_from_file(FILE *file, int *end)
+static char *private_get_line_from_file(FILE *file, int c)
 {
+#define GROWBY (80)		/* how large we will grow strings by */
+
 	int ch;
 	int idx = 0;
 	char *linebuf = NULL;
@@ -26,45 +40,44 @@ char *bb_get_chunk_from_file(FILE *file, int *end)
 
 	while ((ch = getc(file)) != EOF) {
 		/* grow the line buffer as necessary */
-		if (idx >= linebufsz) {
-			linebufsz += 80;
-			linebuf = xrealloc(linebuf, linebufsz);
+		if (idx > linebufsz-2) {
+			linebuf = xrealloc(linebuf, linebufsz += GROWBY);
 		}
-		linebuf[idx++] = (char) ch;
-		if (!ch || (end && ch == '\n'))
+		linebuf[idx++] = (char)ch;
+		if (ch == '\n' || ch == '\0') {
+			if (c) {
+				--idx;
+			}
 			break;
+		}
 	}
-	if (end)
-		*end = idx;
+
 	if (linebuf) {
-		// huh, does fgets discard prior data on error like this?
-		// I don't think so....
-		//if (ferror(file)) {
-		//	free(linebuf);
-		//	return NULL;
-		//}
-		linebuf = xrealloc(linebuf, idx+1);
-		linebuf[idx] = '\0';
+		if (ferror(file)) {
+			free(linebuf);
+			return NULL;
+		}
+		linebuf[idx] = 0;
 	}
 	return linebuf;
 }
 
-/* Get line, including trailing \n if any */
-char *xmalloc_fgets(FILE *file)
+extern char *bb_get_line_from_file(FILE *file)
 {
-	int i;
-
-	return bb_get_chunk_from_file(file, &i);
+	return private_get_line_from_file(file, 0);
 }
 
-/* Get line.  Remove trailing \n */
-char *xmalloc_getline(FILE *file)
+extern char *bb_get_chomped_line_from_file(FILE *file)
 {
-	int i;
-	char *c = bb_get_chunk_from_file(file, &i);
-
-	if (i && c[--i] == '\n')
-		c[i] = '\0';
-
-	return c;
+	return private_get_line_from_file(file, 1);
 }
+
+
+/* END CODE */
+/*
+Local Variables:
+c-file-style: "linux"
+c-basic-offset: 4
+tab-width: 4
+End:
+*/

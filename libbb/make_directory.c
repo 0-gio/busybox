@@ -4,7 +4,20 @@
  *
  * Copyright (C) 2003  Manuel Novoa III  <mjn3@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
 
 /* Mar 5, 2003    Manuel Novoa III
@@ -18,13 +31,13 @@
  * sure that (flags & FILEUTILS_RECUR) is non-zero.  Newly created
  * intermediate directories will have at least u+wx perms.
  *
- * To set specific permissions on 'path', pass the appropriate 'mode'
- * val.  Otherwise, pass -1 to get default permissions.
+ * To set specific permisions on 'path', pass the appropriate 'mode'
+ * val.  Otherwise, pass -1 to get default permisions.
  */
 
+#include <errno.h>
+#include <unistd.h>
 #include "libbb.h"
-
-/* This function is used from NOFORK applets. It must not allocate anything */
 
 int bb_make_directory (char *path, long mode, int flags)
 {
@@ -32,17 +45,9 @@ int bb_make_directory (char *path, long mode, int flags)
 	const char *fail_msg;
 	char *s = path;
 	char c;
-	struct stat st;
 
 	mask = umask(0);
-	if (mode == -1) {
-		umask(mask);
-		mode = (S_IXUSR | S_IXGRP | S_IXOTH |
-				S_IWUSR | S_IWGRP | S_IWOTH |
-				S_IRUSR | S_IRGRP | S_IROTH) & ~mask;
-	} else {
-		umask(mask & ~0300);
-	}
+	umask(mask & ~0300);
 
 	do {
 		c = 0;
@@ -65,9 +70,7 @@ int bb_make_directory (char *path, long mode, int flags)
 		if (mkdir(path, 0777) < 0) {
 			/* If we failed for any other reason than the directory
 			 * already exists, output a diagnostic and return -1.*/
-			if (errno != EEXIST
-				|| !(flags & FILEUTILS_RECUR)
-				|| (stat(path, &st) < 0 || !S_ISDIR(st.st_mode))) {
+			if (errno != EEXIST) {
 				fail_msg = "create";
 				umask(mask);
 				break;
@@ -98,6 +101,6 @@ int bb_make_directory (char *path, long mode, int flags)
 
 	} while (1);
 
-	bb_perror_msg("cannot %s directory '%s'", fail_msg, path);
+	bb_perror_msg ("Cannot %s directory `%s'", fail_msg, path);
 	return -1;
 }

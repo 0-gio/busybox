@@ -1,22 +1,21 @@
 /* vi: set sw=4 ts=4: */
-/*
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
- */
-
-#include "libbb.h"
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 #include <math.h>
+#include "busybox.h"
 
 /* Tiny RPN calculator, because "expr" didn't give me bitwise operations. */
 
-enum { STACK_SIZE = COMMON_BUFSIZE / sizeof(double) };
-
-#define stack ((double*)&bb_common_bufsiz1)
+static double stack[100];
 static unsigned int pointer;
 static unsigned char base;
 
 static void push(double a)
 {
-	if (pointer >= STACK_SIZE)
+	if (pointer >= (sizeof(stack) / sizeof(*stack)))
 		bb_error_msg_and_die("stack overflow");
 	stack[pointer++] = a;
 }
@@ -45,25 +44,11 @@ static void mul(void)
 	push(pop() * pop());
 }
 
-static void power(void)
-{
-	double topower = pop();
-
-	push(pow(pop(), topower));
-}
-
 static void divide(void)
 {
 	double divisor = pop();
 
 	push(pop() / divisor);
-}
-
-static void mod(void)
-{
-	unsigned int d = pop();
-
-	push((unsigned int) pop() % d);
 }
 
 static void and(void)
@@ -88,24 +73,24 @@ static void not(void)
 
 static void set_output_base(void)
 {
-	base = (unsigned char)pop();
+	base=(unsigned char)pop();	
 	if ((base != 10) && (base != 16)) {
-		bb_error_msg("error, base %d is not supported", base);
-		base = 10;
+		fprintf(stderr, "Error: base = %d is not supported.\n", base);
+		base=10;
 	}
 }
 
 static void print_base(double print)
 {
-	if (base == 16)
+	if (base == 16) 
 		printf("%x\n", (unsigned int)print);
 	else
-		printf("%g\n", print);
+	printf("%g\n", print);
 }
 
 static void print_stack_no_pop(void)
 {
-	unsigned int i = pointer;
+	unsigned int i=pointer;
 	while (i)
 		print_base(stack[--i]);
 }
@@ -115,8 +100,13 @@ static void print_no_pop(void)
 	print_base(stack[pointer-1]);
 }
 
+static void print(void)
+{
+	print_base(pop());
+}
+
 struct op {
-	const char name[4];
+	const char *name;
 	void (*function) (void);
 };
 
@@ -129,20 +119,14 @@ static const struct op operators[] = {
 	{"mul", mul},
 	{"/",   divide},
 	{"div", divide},
-	{"**",  power},
-	{"exp", power},
-	{"pow", power},
-	{"%",   mod},
-	{"mod", mod},
 	{"and", and},
 	{"or",  or},
 	{"not", not},
 	{"eor", eor},
-	{"xor", eor},
 	{"p", print_no_pop},
 	{"f", print_stack_no_pop},
 	{"o", set_output_base},
-	{"", 0}
+	{0,     0}
 };
 
 static void stack_machine(const char *argument)
@@ -151,8 +135,10 @@ static void stack_machine(const char *argument)
 	double d;
 	const struct op *o = operators;
 
-	if (argument == 0)
+	if (argument == 0) {
+		print();
 		return;
+	}
 
 	d = strtod(argument, &endPointer);
 
@@ -161,28 +147,28 @@ static void stack_machine(const char *argument)
 		return;
 	}
 
-	while (o->name[0]) {
+	while (o->name != 0) {
 		if (strcmp(o->name, argument) == 0) {
-			o->function();
+			(*(o->function)) ();
 			return;
 		}
 		o++;
 	}
-	bb_error_msg_and_die("%s: syntax error", argument);
+	bb_error_msg_and_die("%s: syntax error.", argument);
 }
 
 /* return pointer to next token in buffer and set *buffer to one char
- * past the end of the above mentioned token
+ * past the end of the above mentioned token 
  */
 static char *get_token(char **buffer)
 {
-	char *start = NULL;
-	char *current;
+	char *start   = NULL;
+	char *current = *buffer;
 
-	current = skip_whitespace(*buffer);
+	while (isspace(*current)) { current++; }
 	if (*current != 0) {
 		start = current;
-		current = skip_non_whitespace(current);
+		while (!isspace(*current) && *current != 0) { current++; }
 		*buffer = current;
 	}
 	return start;
@@ -197,7 +183,6 @@ static int number_of_tokens(char *buffer)
 	return i;
 }
 
-int dc_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int dc_main(int argc, char **argv)
 {
 	/* take stuff from stdin if no args are given */
@@ -206,7 +191,7 @@ int dc_main(int argc, char **argv)
 		char *line   = NULL;
 		char *cursor = NULL;
 		char *token  = NULL;
-		while ((line = xmalloc_getline(stdin))) {
+		while ((line = bb_get_chomped_line_from_file(stdin))) {
 			cursor = line;
 			len = number_of_tokens(line);
 			for (i = 0; i < len; i++) {
@@ -217,7 +202,7 @@ int dc_main(int argc, char **argv)
 			free(line);
 		}
 	} else {
-		if (*argv[1] == '-')
+		if (*argv[1]=='-')
 			bb_show_usage();
 		while (argc >= 2) {
 			stack_machine(argv[1]);
@@ -225,5 +210,6 @@ int dc_main(int argc, char **argv)
 			argc--;
 		}
 	}
+	stack_machine(0);
 	return EXIT_SUCCESS;
 }

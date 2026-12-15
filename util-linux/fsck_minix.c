@@ -2,13 +2,12 @@
 /*
  * fsck.c - a file system consistency checker for Linux.
  *
- * (C) 1991, 1992 Linus Torvalds.
- *
- * Licensed under GPLv2, see file LICENSE in this tarball for details.
+ * (C) 1991, 1992 Linus Torvalds. This file may be redistributed
+ * as per the GNU copyleft.
  */
 
 /*
- * 09.11.91  -  made the first rudimentary functions
+ * 09.11.91  -  made the first rudimetary functions
  *
  * 10.11.91  -  updated, does checking, no repairs yet.
  *		Sent out to the mailing-list for testing.
@@ -50,15 +49,15 @@
  * 01.07.96  - Fixed the v2 fs stuff to use the right #defines and such
  *	       for modern libcs (janl@math.uio.no, Nicolai Langfeldt)
  *
- * 02.07.96  - Added C bit fiddling routines from rmk@ecs.soton.ac.uk
+ * 02.07.96  - Added C bit fiddling routines from rmk@ecs.soton.ac.uk 
  *             (Russell King).  He made them for ARM.  It would seem
  *	       that the ARM is powerful enough to do this in C whereas
  *             i386 and m64k must use assembly to get it fast >:-)
- *	       This should make minix fsck system-independent.
+ *	       This should make minix fsck systemindependent.
  *	       (janl@math.uio.no, Nicolai Langfeldt)
  *
  * 04.11.96  - Added minor fixes from Andreas Schwab to avoid compiler
- *             warnings.  Added mc68k bitops from
+ *             warnings.  Added mc68k bitops from 
  *	       Joerg Dorchain <dorchain@mpi-sb.mpg.de>.
  *
  * 06.11.96  - Added v2 code submitted by Joerg Dorchain, but written by
@@ -74,7 +73,7 @@
  * unless you can be sure nobody is writing to it (and remember that the
  * kernel can write to it when it searches for files).
  *
- * Usage: fsck [-larvsm] device
+ * Usuage: fsck [-larvsm] device
  *	-l for a listing of all the filenames
  *	-a for automatic repairs (not implemented)
  *	-r for repairs (interactive) (not implemented)
@@ -84,222 +83,218 @@
  *	-f force filesystem check even if filesystem marked as valid
  *
  * The device may be a block device or a image of one, but this isn't
- * enforced (but it's not much fun on a character device :-).
+ * enforced (but it's not much fun on a character device :-). 
  */
 
+#include <stdio.h>
+#include <errno.h>
+#include <unistd.h>
+#include <string.h>
+#include <fcntl.h>
+#include <ctype.h>
+#include <stdlib.h>
+#include <termios.h>
 #include <mntent.h>
-#include "libbb.h"
-#include "minix.h"
+#include <sys/param.h>
+#include "busybox.h"
+
+static const int MINIX_ROOT_INO = 1;
+static const int MINIX_LINK_MAX = 250;
+static const int MINIX2_LINK_MAX = 65530;
+
+static const int MINIX_I_MAP_SLOTS = 8;
+static const int MINIX_Z_MAP_SLOTS = 64;
+static const int MINIX_SUPER_MAGIC = 0x137F;		/* original minix fs */
+static const int MINIX_SUPER_MAGIC2 = 0x138F;		/* minix fs, 30 char names */
+static const int MINIX2_SUPER_MAGIC = 0x2468;		/* minix V2 fs */
+static const int MINIX2_SUPER_MAGIC2 = 0x2478;		/* minix V2 fs, 30 char names */
+static const int MINIX_VALID_FS = 0x0001;		/* Clean fs. */
+static const int MINIX_ERROR_FS = 0x0002;		/* fs has errors. */
+
+#define MINIX_INODES_PER_BLOCK ((BLOCK_SIZE)/(sizeof (struct minix_inode)))
+#define MINIX2_INODES_PER_BLOCK ((BLOCK_SIZE)/(sizeof (struct minix2_inode)))
+
+static const int MINIX_V1 = 0x0001;		/* original minix fs */
+static const int MINIX_V2 = 0x0002;		/* minix V2 fs */
+
+#define INODE_VERSION(inode)	inode->i_sb->u.minix_sb.s_version
+
+/*
+ * This is the original minix inode layout on disk.
+ * Note the 8-bit gid and atime and ctime.
+ */
+struct minix_inode {
+	u_int16_t i_mode;
+	u_int16_t i_uid;
+	u_int32_t i_size;
+	u_int32_t i_time;
+	u_int8_t  i_gid;
+	u_int8_t  i_nlinks;
+	u_int16_t i_zone[9];
+};
+
+/*
+ * The new minix inode has all the time entries, as well as
+ * long block numbers and a third indirect block (7+1+1+1
+ * instead of 7+1+1). Also, some previously 8-bit values are
+ * now 16-bit. The inode is now 64 bytes instead of 32.
+ */
+struct minix2_inode {
+	u_int16_t i_mode;
+	u_int16_t i_nlinks;
+	u_int16_t i_uid;
+	u_int16_t i_gid;
+	u_int32_t i_size;
+	u_int32_t i_atime;
+	u_int32_t i_mtime;
+	u_int32_t i_ctime;
+	u_int32_t i_zone[10];
+};
+
+/*
+ * minix super-block data on disk
+ */
+struct minix_super_block {
+	u_int16_t s_ninodes;
+	u_int16_t s_nzones;
+	u_int16_t s_imap_blocks;
+	u_int16_t s_zmap_blocks;
+	u_int16_t s_firstdatazone;
+	u_int16_t s_log_zone_size;
+	u_int32_t s_max_size;
+	u_int16_t s_magic;
+	u_int16_t s_state;
+	u_int32_t s_zones;
+};
+
+struct minix_dir_entry {
+	u_int16_t inode;
+	char name[0];
+};
+
+#define BLOCK_SIZE_BITS 10
+#define BLOCK_SIZE (1<<BLOCK_SIZE_BITS)
+
+#define NAME_MAX         255   /* # chars in a file name */
+
+#define MINIX_INODES_PER_BLOCK ((BLOCK_SIZE)/(sizeof (struct minix_inode)))
 
 #ifndef BLKGETSIZE
 #define BLKGETSIZE _IO(0x12,96)    /* return device size */
 #endif
 
-enum {
-#ifdef UNUSED
-	MINIX1_LINK_MAX = 250,
-	MINIX2_LINK_MAX = 65530,
-	MINIX_I_MAP_SLOTS = 8,
-	MINIX_Z_MAP_SLOTS = 64,
-	MINIX_V1 = 0x0001,      /* original minix fs */
-	MINIX_V2 = 0x0002,      /* minix V2 fs */
-#endif
-	MINIX_NAME_MAX = 255,         /* # chars in a file name */
-};
-
-#if !ENABLE_FEATURE_MINIX2
-enum { version2 = 0 };
+#ifndef __linux__
+#define volatile
 #endif
 
-enum { MAX_DEPTH = 32 };
+static const int ROOT_INO = 1;
 
-struct globals {
-	int dev_fd;
-#if ENABLE_FEATURE_MINIX2
-	smallint version2;
-#endif
-	smallint repair, automatic, verbose, list, show, warn_mode, force;
-	smallint changed;  /* is filesystem modified? */
-	smallint errors_uncorrected;  /* flag if some error was not corrected */
-	smallint termios_set;
-	smallint dirsize;
-	smallint namelen;
-	char *device_name;
-	int directory, regular, blockdev, chardev, links, symlinks, total;
-	char *inode_buffer;
-
-	char *inode_map;
-	char *zone_map;
-
-	unsigned char *inode_count;
-	unsigned char *zone_count;
-
-	/* File-name data */
-	int name_depth;
-	char *name_component[MAX_DEPTH+1];
-
-	/* Bigger stuff */
-	struct termios sv_termios;
-	char super_block_buffer[BLOCK_SIZE];
-	char add_zone_ind_blk[BLOCK_SIZE];
-	char add_zone_dind_blk[BLOCK_SIZE];
-	USE_FEATURE_MINIX2(char add_zone_tind_blk[BLOCK_SIZE];)
-	char check_file_blk[BLOCK_SIZE];
-
-	/* File-name data */
-	char current_name[MAX_DEPTH * MINIX_NAME_MAX];
-};
-
-#define G (*ptr_to_globals)
-#define dev_fd             (G.dev_fd             )
-#if ENABLE_FEATURE_MINIX2
-#define version2           (G.version2           )
-#endif
-#define repair             (G.repair             )
-#define automatic          (G.automatic          )
-#define verbose            (G.verbose            )
-#define list               (G.list               )
-#define show               (G.show               )
-#define warn_mode          (G.warn_mode          )
-#define force              (G.force              )
-#define changed            (G.changed            )
-#define errors_uncorrected (G.errors_uncorrected )
-#define termios_set        (G.termios_set        )
-#define dirsize            (G.dirsize            )
-#define namelen            (G.namelen            )
-#define device_name        (G.device_name        )
-#define directory          (G.directory          )
-#define regular            (G.regular            )
-#define blockdev           (G.blockdev           )
-#define chardev            (G.chardev            )
-#define links              (G.links              )
-#define symlinks           (G.symlinks           )
-#define total              (G.total              )
-#define inode_buffer       (G.inode_buffer       )
-#define inode_map          (G.inode_map          )
-#define zone_map           (G.zone_map           )
-#define inode_count        (G.inode_count        )
-#define zone_count         (G.zone_count         )
-#define name_depth         (G.name_depth         )
-#define name_component     (G.name_component     )
-#define sv_termios         (G.sv_termios         )
-#define super_block_buffer (G.super_block_buffer )
-#define add_zone_ind_blk   (G.add_zone_ind_blk   )
-#define add_zone_dind_blk  (G.add_zone_dind_blk  )
-#define add_zone_tind_blk  (G.add_zone_tind_blk  )
-#define check_file_blk     (G.check_file_blk     )
-#define current_name       (G.current_name       )
-#define INIT_G() do { \
-	PTR_TO_GLOBALS = xzalloc(sizeof(G)); \
-	dirsize = 16; \
-	namelen = 14; \
-	current_name[0] = '/'; \
-	/*current_name[1] = '\0';*/ \
-	name_component[0] = &current_name[0]; \
-} while (0)
-
-#define Inode1 (((struct minix1_inode *) inode_buffer)-1)
-#define Inode2 (((struct minix2_inode *) inode_buffer)-1)
-
-#define Super (*(struct minix_super_block *)(super_block_buffer))
-
-#if ENABLE_FEATURE_MINIX2
-# define ZONES    ((unsigned)(version2 ? Super.s_zones : Super.s_nzones))
+#define UPPER(size,n) ((size+((n)-1))/(n))
+#define INODE_SIZE (sizeof(struct minix_inode))
+#ifdef CONFIG_FEATURE_MINIX2
+#define INODE_SIZE2 (sizeof(struct minix2_inode))
+#define INODE_BLOCKS UPPER(INODES, (version2 ? MINIX2_INODES_PER_BLOCK \
+				    : MINIX_INODES_PER_BLOCK))
 #else
-# define ZONES    ((unsigned)(Super.s_nzones))
+#define INODE_BLOCKS UPPER(INODES, (MINIX_INODES_PER_BLOCK))
 #endif
-#define INODES    ((unsigned)Super.s_ninodes)
-#define IMAPS     ((unsigned)Super.s_imap_blocks)
-#define ZMAPS     ((unsigned)Super.s_zmap_blocks)
-#define FIRSTZONE ((unsigned)Super.s_firstdatazone)
-#define ZONESIZE  ((unsigned)Super.s_log_zone_size)
-#define MAXSIZE   ((unsigned)Super.s_max_size)
-#define MAGIC     (Super.s_magic)
-
-/* gcc likes this more (code is smaller) than macro variant */
-static ALWAYS_INLINE unsigned div_roundup(unsigned size, unsigned n)
-{
-	return (size + n-1) / n;
-}
-
-#if ENABLE_FEATURE_MINIX2
-#define INODE_BLOCKS div_roundup(INODES, (version2 ? MINIX2_INODES_PER_BLOCK \
-				    : MINIX1_INODES_PER_BLOCK))
-#else
-#define INODE_BLOCKS div_roundup(INODES, MINIX1_INODES_PER_BLOCK)
-#endif
-
 #define INODE_BUFFER_SIZE (INODE_BLOCKS * BLOCK_SIZE)
-#define NORM_FIRSTZONE    (2 + IMAPS + ZMAPS + INODE_BLOCKS)
 
-/* Before you ask "where they come from?": */
-/* setbit/clrbit are supplied by sys/param.h */
+#define BITS_PER_BLOCK (BLOCK_SIZE<<3)
 
-static int minix_bit(const char *a, unsigned i)
-{
-	return (a[i >> 3] & (1<<(i & 7)));
-}
+static char *program_version = "1.2 - 11/11/96";
+static char *device_name = NULL;
+static int IN;
+static int repair = 0, automatic = 0, verbose = 0, list = 0, show =
+	0, warn_mode = 0, force = 0;
+static int directory = 0, regular = 0, blockdev = 0, chardev = 0, links =
+	0, symlinks = 0, total = 0;
 
-static void minix_setbit(char *a, unsigned i)
-{
-	setbit(a, i);
-	changed = 1;
-}
-static void minix_clrbit(char *a, unsigned i)
-{
-	clrbit(a, i);
-	changed = 1;
-}
+static int changed = 0;			/* flags if the filesystem has been changed */
+static int errors_uncorrected = 0;	/* flag if some error was not corrected */
+static int dirsize = 16;
+static int namelen = 14;
+static int version2 = 0;
+static struct termios termios;
+static int termios_set = 0;
 
-/* Note: do not assume 0/1, it is 0/nonzero */
-#define zone_in_use(x)  (minix_bit(zone_map,(x)-FIRSTZONE+1))
-#define inode_in_use(x) (minix_bit(inode_map,(x)))
+/* File-name data */
+static const int MAX_DEPTH = 32;
+static int name_depth = 0;
+// static char name_list[MAX_DEPTH][BUFSIZ + 1];
+static char **name_list = NULL;
 
-#define mark_inode(x)   (minix_setbit(inode_map,(x)))
-#define unmark_inode(x) (minix_clrbit(inode_map,(x)))
+static char *inode_buffer = NULL;
 
-#define mark_zone(x)    (minix_setbit(zone_map,(x)-FIRSTZONE+1))
-#define unmark_zone(x)  (minix_clrbit(zone_map,(x)-FIRSTZONE+1))
+#define Inode (((struct minix_inode *) inode_buffer)-1)
+#define Inode2 (((struct minix2_inode *) inode_buffer)-1)
+static char super_block_buffer[BLOCK_SIZE];
 
+#define Super (*(struct minix_super_block *)super_block_buffer)
+#define INODES ((unsigned long)Super.s_ninodes)
+#ifdef CONFIG_FEATURE_MINIX2
+#define ZONES ((unsigned long)(version2 ? Super.s_zones : Super.s_nzones))
+#else
+#define ZONES ((unsigned long)(Super.s_nzones))
+#endif
+#define IMAPS ((unsigned long)Super.s_imap_blocks)
+#define ZMAPS ((unsigned long)Super.s_zmap_blocks)
+#define FIRSTZONE ((unsigned long)Super.s_firstdatazone)
+#define ZONESIZE ((unsigned long)Super.s_log_zone_size)
+#define MAXSIZE ((unsigned long)Super.s_max_size)
+#define MAGIC (Super.s_magic)
+#define NORM_FIRSTZONE (2+IMAPS+ZMAPS+INODE_BLOCKS)
 
-static void recursive_check(unsigned ino);
-#if ENABLE_FEATURE_MINIX2
-static void recursive_check2(unsigned ino);
+static char *inode_map;
+static char *zone_map;
+
+static unsigned char *inode_count = NULL;
+static unsigned char *zone_count = NULL;
+
+static void recursive_check(unsigned int ino);
+#ifdef CONFIG_FEATURE_MINIX2
+static void recursive_check2(unsigned int ino);
 #endif
 
-static void die(const char *str) ATTRIBUTE_NORETURN;
-static void die(const char *str)
+static inline int bit(char * a,unsigned int i)
+{
+	  return (a[i >> 3] & (1<<(i & 7))) != 0;
+}
+#define inode_in_use(x) (bit(inode_map,(x)))
+#define zone_in_use(x) (bit(zone_map,(x)-FIRSTZONE+1))
+
+#define mark_inode(x) (setbit(inode_map,(x)),changed=1)
+#define unmark_inode(x) (clrbit(inode_map,(x)),changed=1)
+
+#define mark_zone(x) (setbit(zone_map,(x)-FIRSTZONE+1),changed=1)
+#define unmark_zone(x) (clrbit(zone_map,(x)-FIRSTZONE+1),changed=1)
+
+static void leave(int) __attribute__ ((noreturn));
+static void leave(int status)
 {
 	if (termios_set)
-		tcsetattr(0, TCSANOW, &sv_termios);
-	bb_error_msg_and_die("%s", str);
+		tcsetattr(0, TCSANOW, &termios);
+	exit(status);
 }
 
-static void push_filename(const char *name)
+static void die(const char *str)
 {
-	//  /dir/dir/dir/file
-	//  ^   ^   ^
-	// [0] [1] [2] <-name_component[i]
-	if (name_depth < MAX_DEPTH) {
-		int len;
-		char *p = name_component[name_depth];
-		*p++ = '/';
-		len = sprintf(p, "%.*s", namelen, name);
-		name_component[name_depth + 1] = p + len;
-	}
-	name_depth++;
+	bb_error_msg("%s", str);
+	leave(8);
 }
 
-static void pop_filename(void)
+/*
+ * This simply goes through the file-name data and prints out the
+ * current file.
+ */
+static void print_current_name(void)
 {
-	name_depth--;
-	if (name_depth < MAX_DEPTH) {
-		*name_component[name_depth] = '\0';
-		if (!name_depth) {
-			current_name[0] = '/';
-			current_name[1] = '\0';
-		}
-	}
+	int i = 0;
+
+	while (i < name_depth)
+		printf("/%.*s", namelen, name_list[i++]);
+	if (i == 0)
+		printf("/");
 }
 
 static int ask(const char *string, int def)
@@ -307,12 +302,12 @@ static int ask(const char *string, int def)
 	int c;
 
 	if (!repair) {
-		bb_putchar('\n');
+		printf("\n");
 		errors_uncorrected = 1;
 		return 0;
 	}
 	if (automatic) {
-		bb_putchar('\n');
+		printf("\n");
 		if (!def)
 			errors_uncorrected = 1;
 		return def;
@@ -320,8 +315,7 @@ static int ask(const char *string, int def)
 	printf(def ? "%s (y/n)? " : "%s (n/y)? ", string);
 	for (;;) {
 		fflush(stdout);
-		c = getchar();
-		if (c == EOF) {
+		if ((c = getchar()) == EOF) {
 			if (!def)
 				errors_uncorrected = 1;
 			return def;
@@ -357,8 +351,7 @@ static void check_mount(void)
 	int cont;
 	int fd;
 
-	f = setmntent(MOUNTED, "r");
-	if (f == NULL)
+	if ((f = setmntent(MOUNTED, "r")) == NULL)
 		return;
 	while ((mnt = getmntent(f)) != NULL)
 		if (strcmp(device_name, mnt->mnt_fsname) == 0)
@@ -375,16 +368,19 @@ static void check_mount(void)
 	fd = open(MOUNTED, O_RDWR);
 	if (fd < 0 && errno == EROFS)
 		return;
-	close(fd);
+	else
+		close(fd);
 
-	printf("%s is mounted. ", device_name);
-	cont = 0;
+	printf("%s is mounted.	 ", device_name);
 	if (isatty(0) && isatty(1))
 		cont = ask("Do you really want to continue", 0);
+	else
+		cont = 0;
 	if (!cont) {
-		printf("Check aborted\n");
+		printf("check aborted.\n");
 		exit(0);
 	}
+	return;
 }
 
 /*
@@ -393,18 +389,18 @@ static void check_mount(void)
  * if an error was corrected, and returns the zone (0 for no zone
  * or a bad zone-number).
  */
-static int check_zone_nr2(uint32_t *nr, smallint *corrected)
+static int check_zone_nr(unsigned short *nr, int *corrected)
 {
-	const char *msg;
 	if (!*nr)
 		return 0;
 	if (*nr < FIRSTZONE)
-		msg = "< FIRSTZONE";
+		printf("Zone nr < FIRSTZONE in file `");
 	else if (*nr >= ZONES)
-		msg = ">= ZONES";
+		printf("Zone nr >= ZONES in file `");
 	else
 		return *nr;
-	printf("Zone nr %s in file '%s'. ", msg, current_name);
+	print_current_name();
+	printf("'.");
 	if (ask("Remove block", 1)) {
 		*nr = 0;
 		*corrected = 1;
@@ -412,40 +408,55 @@ static int check_zone_nr2(uint32_t *nr, smallint *corrected)
 	return 0;
 }
 
-static int check_zone_nr(uint16_t *nr, smallint *corrected)
+#ifdef CONFIG_FEATURE_MINIX2
+static int check_zone_nr2(unsigned int *nr, int *corrected)
 {
-	uint32_t nr32 = *nr;
-	int r = check_zone_nr2(&nr32, corrected);
-	*nr = (uint16_t)nr32;
-	return r;
+	if (!*nr)
+		return 0;
+	if (*nr < FIRSTZONE)
+		printf("Zone nr < FIRSTZONE in file `");
+	else if (*nr >= ZONES)
+		printf("Zone nr >= ZONES in file `");
+	else
+		return *nr;
+	print_current_name();
+	printf("'.");
+	if (ask("Remove block", 1)) {
+		*nr = 0;
+		*corrected = 1;
+	}
+	return 0;
 }
+#endif
 
 /*
  * read-block reads block nr into the buffer at addr.
  */
-static void read_block(unsigned nr, char *addr)
+static void read_block(unsigned int nr, char *addr)
 {
 	if (!nr) {
 		memset(addr, 0, BLOCK_SIZE);
 		return;
 	}
-	if (BLOCK_SIZE * nr != lseek(dev_fd, BLOCK_SIZE * nr, SEEK_SET)) {
-		printf("%s: cannot seek to block in file '%s'\n",
-				bb_msg_read_error, current_name);
-		errors_uncorrected = 1;
+	if (BLOCK_SIZE * nr != lseek(IN, BLOCK_SIZE * nr, SEEK_SET)) {
+		printf("Read error: unable to seek to block in file '");
+		print_current_name();
+		printf("'\n");
 		memset(addr, 0, BLOCK_SIZE);
-	} else if (BLOCK_SIZE != read(dev_fd, addr, BLOCK_SIZE)) {
-		printf("%s: bad block in file '%s'\n",
-				bb_msg_read_error, current_name);
 		errors_uncorrected = 1;
+	} else if (BLOCK_SIZE != read(IN, addr, BLOCK_SIZE)) {
+		printf("Read error: bad block in file '");
+		print_current_name();
+		printf("'\n");
 		memset(addr, 0, BLOCK_SIZE);
+		errors_uncorrected = 1;
 	}
 }
 
 /*
  * write_block writes block nr to disk.
  */
-static void write_block(unsigned nr, char *addr)
+static void write_block(unsigned int nr, char *addr)
 {
 	if (!nr)
 		return;
@@ -455,26 +466,26 @@ static void write_block(unsigned nr, char *addr)
 		errors_uncorrected = 1;
 		return;
 	}
-	if (BLOCK_SIZE * nr != lseek(dev_fd, BLOCK_SIZE * nr, SEEK_SET))
+	if (BLOCK_SIZE * nr != lseek(IN, BLOCK_SIZE * nr, SEEK_SET))
 		die("seek failed in write_block");
-	if (BLOCK_SIZE != write(dev_fd, addr, BLOCK_SIZE)) {
-		printf("%s: bad block in file '%s'\n",
-				bb_msg_write_error, current_name);
+	if (BLOCK_SIZE != write(IN, addr, BLOCK_SIZE)) {
+		printf("Write error: bad block in file '");
+		print_current_name();
+		printf("'\n");
 		errors_uncorrected = 1;
 	}
 }
 
 /*
- * map_block calculates the absolute block nr of a block in a file.
+ * map-block calculates the absolute block nr of a block in a file.
  * It sets 'changed' if the inode has needed changing, and re-writes
  * any indirect blocks with errors.
  */
-static int map_block(struct minix1_inode *inode, unsigned blknr)
+static int map_block(struct minix_inode *inode, unsigned int blknr)
 {
-	uint16_t ind[BLOCK_SIZE >> 1];
-	uint16_t dind[BLOCK_SIZE >> 1];
-	int block, result;
-	smallint blk_chg;
+	unsigned short ind[BLOCK_SIZE >> 1];
+	unsigned short dind[BLOCK_SIZE >> 1];
+	int blk_chg, block, result;
 
 	if (blknr < 7)
 		return check_zone_nr(inode->i_zone + blknr, &changed);
@@ -504,14 +515,13 @@ static int map_block(struct minix1_inode *inode, unsigned blknr)
 	return result;
 }
 
-#if ENABLE_FEATURE_MINIX2
-static int map_block2(struct minix2_inode *inode, unsigned blknr)
+#ifdef CONFIG_FEATURE_MINIX2
+static int map_block2(struct minix2_inode *inode, unsigned int blknr)
 {
-	uint32_t ind[BLOCK_SIZE >> 2];
-	uint32_t dind[BLOCK_SIZE >> 2];
-	uint32_t tind[BLOCK_SIZE >> 2];
-	int block, result;
-	smallint blk_chg;
+	unsigned int ind[BLOCK_SIZE >> 2];
+	unsigned int dind[BLOCK_SIZE >> 2];
+	unsigned int tind[BLOCK_SIZE >> 2];
+	int blk_chg, block, result;
 
 	if (blknr < 7)
 		return check_zone_nr2(inode->i_zone + blknr, &changed);
@@ -571,26 +581,30 @@ static void write_super_block(void)
 	 * are uncorrected errors.  The filesystem valid flag is
 	 * unconditionally set if we get this far.
 	 */
-	Super.s_state |= MINIX_VALID_FS | MINIX_ERROR_FS;
-	if (!errors_uncorrected)
+	Super.s_state |= MINIX_VALID_FS;
+	if (errors_uncorrected)
+		Super.s_state |= MINIX_ERROR_FS;
+	else
 		Super.s_state &= ~MINIX_ERROR_FS;
 
-	if (BLOCK_SIZE != lseek(dev_fd, BLOCK_SIZE, SEEK_SET))
+	if (BLOCK_SIZE != lseek(IN, BLOCK_SIZE, SEEK_SET))
 		die("seek failed in write_super_block");
-	if (BLOCK_SIZE != write(dev_fd, super_block_buffer, BLOCK_SIZE))
-		die("cannot write super-block");
+	if (BLOCK_SIZE != write(IN, super_block_buffer, BLOCK_SIZE))
+		die("unable to write super-block");
+
+	return;
 }
 
 static void write_tables(void)
 {
 	write_super_block();
 
-	if (IMAPS * BLOCK_SIZE != write(dev_fd, inode_map, IMAPS * BLOCK_SIZE))
-		die("cannot write inode map");
-	if (ZMAPS * BLOCK_SIZE != write(dev_fd, zone_map, ZMAPS * BLOCK_SIZE))
-		die("cannot write zone map");
-	if (INODE_BUFFER_SIZE != write(dev_fd, inode_buffer, INODE_BUFFER_SIZE))
-		die("cannot write inodes");
+	if (IMAPS * BLOCK_SIZE != write(IN, inode_map, IMAPS * BLOCK_SIZE))
+		die("Unable to write inode map");
+	if (ZMAPS * BLOCK_SIZE != write(IN, zone_map, ZMAPS * BLOCK_SIZE))
+		die("Unable to write zone map");
+	if (INODE_BUFFER_SIZE != write(IN, inode_buffer, INODE_BUFFER_SIZE))
+		die("Unable to write inodes");
 }
 
 static void get_dirsize(void)
@@ -599,12 +613,12 @@ static void get_dirsize(void)
 	char blk[BLOCK_SIZE];
 	int size;
 
-#if ENABLE_FEATURE_MINIX2
+#ifdef CONFIG_FEATURE_MINIX2
 	if (version2)
-		block = Inode2[MINIX_ROOT_INO].i_zone[0];
+		block = Inode2[ROOT_INO].i_zone[0];
 	else
 #endif
-		block = Inode1[MINIX_ROOT_INO].i_zone[0];
+		block = Inode[ROOT_INO].i_zone[0];
 	read_block(block, blk);
 	for (size = 16; size < BLOCK_SIZE; size <<= 1) {
 		if (strcmp(blk + size + 2, "..") == 0) {
@@ -618,21 +632,22 @@ static void get_dirsize(void)
 
 static void read_superblock(void)
 {
-	if (BLOCK_SIZE != lseek(dev_fd, BLOCK_SIZE, SEEK_SET))
+	if (BLOCK_SIZE != lseek(IN, BLOCK_SIZE, SEEK_SET))
 		die("seek failed");
-	if (BLOCK_SIZE != read(dev_fd, super_block_buffer, BLOCK_SIZE))
-		die("cannot read super block");
-	/* already initialized to:
-	namelen = 14;
-	dirsize = 16;
-	version2 = 0;
-	*/
-	if (MAGIC == MINIX1_SUPER_MAGIC) {
-	} else if (MAGIC == MINIX1_SUPER_MAGIC2) {
+	if (BLOCK_SIZE != read(IN, super_block_buffer, BLOCK_SIZE))
+		die("unable to read super block");
+	if (MAGIC == MINIX_SUPER_MAGIC) {
+		namelen = 14;
+		dirsize = 16;
+		version2 = 0;
+	} else if (MAGIC == MINIX_SUPER_MAGIC2) {
 		namelen = 30;
 		dirsize = 32;
-#if ENABLE_FEATURE_MINIX2
+		version2 = 0;
+#ifdef CONFIG_FEATURE_MINIX2
 	} else if (MAGIC == MINIX2_SUPER_MAGIC) {
+		namelen = 14;
+		dirsize = 16;
 		version2 = 1;
 	} else if (MAGIC == MINIX2_SUPER_MAGIC2) {
 		namelen = 30;
@@ -642,7 +657,7 @@ static void read_superblock(void)
 	} else
 		die("bad magic number in super-block");
 	if (ZONESIZE != 0 || BLOCK_SIZE != 1024)
-		die("only 1k blocks/zones supported");
+		die("Only 1k blocks/zones supported");
 	if (IMAPS * BLOCK_SIZE * 8 < INODES + 1)
 		die("bad s_imap_blocks field in super-block");
 	if (ZMAPS * BLOCK_SIZE * 8 < ZONES - FIRSTZONE + 1)
@@ -651,57 +666,53 @@ static void read_superblock(void)
 
 static void read_tables(void)
 {
-	inode_map = xzalloc(IMAPS * BLOCK_SIZE);
-	zone_map = xzalloc(ZMAPS * BLOCK_SIZE);
+	inode_map = xmalloc(IMAPS * BLOCK_SIZE);
+	zone_map = xmalloc(ZMAPS * BLOCK_SIZE);
+	memset(inode_map, 0, sizeof(inode_map));
+	memset(zone_map, 0, sizeof(zone_map));
 	inode_buffer = xmalloc(INODE_BUFFER_SIZE);
 	inode_count = xmalloc(INODES + 1);
 	zone_count = xmalloc(ZONES);
-	if (IMAPS * BLOCK_SIZE != read(dev_fd, inode_map, IMAPS * BLOCK_SIZE))
-		die("cannot read inode map");
-	if (ZMAPS * BLOCK_SIZE != read(dev_fd, zone_map, ZMAPS * BLOCK_SIZE))
-		die("cannot read zone map");
-	if (INODE_BUFFER_SIZE != read(dev_fd, inode_buffer, INODE_BUFFER_SIZE))
-		die("cannot read inodes");
+	if (IMAPS * BLOCK_SIZE != read(IN, inode_map, IMAPS * BLOCK_SIZE))
+		die("Unable to read inode map");
+	if (ZMAPS * BLOCK_SIZE != read(IN, zone_map, ZMAPS * BLOCK_SIZE))
+		die("Unable to read zone map");
+	if (INODE_BUFFER_SIZE != read(IN, inode_buffer, INODE_BUFFER_SIZE))
+		die("Unable to read inodes");
 	if (NORM_FIRSTZONE != FIRSTZONE) {
-		printf("warning: firstzone!=norm_firstzone\n");
+		printf("Warning: Firstzone != Norm_firstzone\n");
 		errors_uncorrected = 1;
 	}
 	get_dirsize();
 	if (show) {
-		printf("%u inodes\n"
-			"%u blocks\n"
-			"Firstdatazone=%u (%u)\n"
-			"Zonesize=%u\n"
-			"Maxsize=%u\n"
-			"Filesystem state=%u\n"
-			"namelen=%u\n\n",
-			INODES,
-			ZONES,
-			FIRSTZONE, NORM_FIRSTZONE,
-			BLOCK_SIZE << ZONESIZE,
-			MAXSIZE,
-			Super.s_state,
-			namelen);
+		printf("%ld inodes\n", INODES);
+		printf("%ld blocks\n", ZONES);
+		printf("Firstdatazone=%ld (%ld)\n", FIRSTZONE, NORM_FIRSTZONE);
+		printf("Zonesize=%d\n", BLOCK_SIZE << ZONESIZE);
+		printf("Maxsize=%ld\n", MAXSIZE);
+		printf("Filesystem state=%d\n", Super.s_state);
+		printf("namelen=%d\n\n", namelen);
 	}
 }
 
-static struct minix1_inode *get_inode(unsigned nr)
+static struct minix_inode *get_inode(unsigned int nr)
 {
-	struct minix1_inode *inode;
+	struct minix_inode *inode;
 
 	if (!nr || nr > INODES)
 		return NULL;
 	total++;
-	inode = Inode1 + nr;
+	inode = Inode + nr;
 	if (!inode_count[nr]) {
 		if (!inode_in_use(nr)) {
-			printf("Inode %d is marked as 'unused', but it is used "
-					"for file '%s'\n", nr, current_name);
+			printf("Inode %d marked not used, but used for file '", nr);
+			print_current_name();
+			printf("'\n");
 			if (repair) {
-				if (ask("Mark as 'in use'", 1))
+				if (ask("Mark in use", 1))
 					mark_inode(nr);
-				else
-					errors_uncorrected = 1;
+			} else {
+				errors_uncorrected = 1;
 			}
 		}
 		if (S_ISDIR(inode->i_mode))
@@ -717,21 +728,22 @@ static struct minix1_inode *get_inode(unsigned nr)
 		else if (S_ISSOCK(inode->i_mode));
 		else if (S_ISFIFO(inode->i_mode));
 		else {
-			printf("%s has mode %05o\n", current_name, inode->i_mode);
+			print_current_name();
+			printf(" has mode %05o\n", inode->i_mode);
 		}
 
 	} else
 		links++;
 	if (!++inode_count[nr]) {
-		printf("Warning: inode count too big\n");
+		printf("Warning: inode count too big.\n");
 		inode_count[nr]--;
 		errors_uncorrected = 1;
 	}
 	return inode;
 }
 
-#if ENABLE_FEATURE_MINIX2
-static struct minix2_inode *get_inode2(unsigned nr)
+#ifdef CONFIG_FEATURE_MINIX2
+static struct minix2_inode *get_inode2(unsigned int nr)
 {
 	struct minix2_inode *inode;
 
@@ -741,10 +753,11 @@ static struct minix2_inode *get_inode2(unsigned nr)
 	inode = Inode2 + nr;
 	if (!inode_count[nr]) {
 		if (!inode_in_use(nr)) {
-			printf("Inode %d is marked as 'unused', but it is used "
-					"for file '%s'\n", nr, current_name);
+			printf("Inode %d marked not used, but used for file '", nr);
+			print_current_name();
+			printf("'\n");
 			if (repair) {
-				if (ask("Mark as 'in use'", 1))
+				if (ask("Mark in use", 1))
 					mark_inode(nr);
 				else
 					errors_uncorrected = 1;
@@ -763,12 +776,13 @@ static struct minix2_inode *get_inode2(unsigned nr)
 		else if (S_ISSOCK(inode->i_mode));
 		else if (S_ISFIFO(inode->i_mode));
 		else {
-			printf("%s has mode %05o\n", current_name, inode->i_mode);
+			print_current_name();
+			printf(" has mode %05o\n", inode->i_mode);
 		}
 	} else
 		links++;
 	if (!++inode_count[nr]) {
-		printf("Warning: inode count too big\n");
+		printf("Warning: inode count too big.\n");
 		inode_count[nr]--;
 		errors_uncorrected = 1;
 	}
@@ -778,25 +792,23 @@ static struct minix2_inode *get_inode2(unsigned nr)
 
 static void check_root(void)
 {
-	struct minix1_inode *inode = Inode1 + MINIX_ROOT_INO;
+	struct minix_inode *inode = Inode + ROOT_INO;
 
 	if (!inode || !S_ISDIR(inode->i_mode))
 		die("root inode isn't a directory");
 }
 
-#if ENABLE_FEATURE_MINIX2
+#ifdef CONFIG_FEATURE_MINIX2
 static void check_root2(void)
 {
-	struct minix2_inode *inode = Inode2 + MINIX_ROOT_INO;
+	struct minix2_inode *inode = Inode2 + ROOT_INO;
 
 	if (!inode || !S_ISDIR(inode->i_mode))
 		die("root inode isn't a directory");
 }
-#else
-void check_root2(void);
 #endif
 
-static int add_zone(uint16_t *znr, smallint *corrected)
+static int add_zone(unsigned short *znr, int *corrected)
 {
 	int result;
 	int block;
@@ -806,18 +818,21 @@ static int add_zone(uint16_t *znr, smallint *corrected)
 	if (!block)
 		return 0;
 	if (zone_count[block]) {
-		printf("Already used block is reused in file '%s'. ",
-				current_name);
+		printf("Block has been used before. Now in file `");
+		print_current_name();
+		printf("'.");
 		if (ask("Clear", 1)) {
 			*znr = 0;
 			block = 0;
 			*corrected = 1;
-			return 0;
 		}
 	}
+	if (!block)
+		return 0;
 	if (!zone_in_use(block)) {
-		printf("Block %d in file '%s' is marked as 'unused'. ",
-				block, current_name);
+		printf("Block %d in file `", block);
+		print_current_name();
+		printf("' is marked not in use.");
 		if (ask("Correct", 1))
 			mark_zone(block);
 	}
@@ -826,8 +841,8 @@ static int add_zone(uint16_t *znr, smallint *corrected)
 	return block;
 }
 
-#if ENABLE_FEATURE_MINIX2
-static int add_zone2(uint32_t *znr, smallint *corrected)
+#ifdef CONFIG_FEATURE_MINIX2
+static int add_zone2(unsigned int *znr, int *corrected)
 {
 	int result;
 	int block;
@@ -837,18 +852,21 @@ static int add_zone2(uint32_t *znr, smallint *corrected)
 	if (!block)
 		return 0;
 	if (zone_count[block]) {
-		printf("Already used block is reused in file '%s'. ",
-				current_name);
+		printf("Block has been used before. Now in file `");
+		print_current_name();
+		printf("'.");
 		if (ask("Clear", 1)) {
 			*znr = 0;
 			block = 0;
 			*corrected = 1;
-			return 0;
 		}
 	}
+	if (!block)
+		return 0;
 	if (!zone_in_use(block)) {
-		printf("Block %d in file '%s' is marked as 'unused'. ",
-				block, current_name);
+		printf("Block %d in file `", block);
+		print_current_name();
+		printf("' is marked not in use.");
 		if (ask("Correct", 1))
 			mark_zone(block);
 	}
@@ -858,99 +876,99 @@ static int add_zone2(uint32_t *znr, smallint *corrected)
 }
 #endif
 
-static void add_zone_ind(uint16_t *znr, smallint *corrected)
+static void add_zone_ind(unsigned short *znr, int *corrected)
 {
-	int i;
+	static char blk[BLOCK_SIZE];
+	int i, chg_blk = 0;
 	int block;
-	smallint chg_blk = 0;
 
 	block = add_zone(znr, corrected);
 	if (!block)
 		return;
-	read_block(block, add_zone_ind_blk);
+	read_block(block, blk);
 	for (i = 0; i < (BLOCK_SIZE >> 1); i++)
-		add_zone(i + (uint16_t *) add_zone_ind_blk, &chg_blk);
+		add_zone(i + (unsigned short *) blk, &chg_blk);
 	if (chg_blk)
-		write_block(block, add_zone_ind_blk);
+		write_block(block, blk);
 }
 
-#if ENABLE_FEATURE_MINIX2
-static void add_zone_ind2(uint32_t *znr, smallint *corrected)
+#ifdef CONFIG_FEATURE_MINIX2
+static void add_zone_ind2(unsigned int *znr, int *corrected)
 {
-	int i;
+	static char blk[BLOCK_SIZE];
+	int i, chg_blk = 0;
 	int block;
-	smallint chg_blk = 0;
 
 	block = add_zone2(znr, corrected);
 	if (!block)
 		return;
-	read_block(block, add_zone_ind_blk);
+	read_block(block, blk);
 	for (i = 0; i < BLOCK_SIZE >> 2; i++)
-		add_zone2(i + (uint32_t *) add_zone_ind_blk, &chg_blk);
+		add_zone2(i + (unsigned int *) blk, &chg_blk);
 	if (chg_blk)
-		write_block(block, add_zone_ind_blk);
+		write_block(block, blk);
 }
 #endif
 
-static void add_zone_dind(uint16_t *znr, smallint *corrected)
+static void add_zone_dind(unsigned short *znr, int *corrected)
 {
-	int i;
+	static char blk[BLOCK_SIZE];
+	int i, blk_chg = 0;
 	int block;
-	smallint chg_blk = 0;
 
 	block = add_zone(znr, corrected);
 	if (!block)
 		return;
-	read_block(block, add_zone_dind_blk);
+	read_block(block, blk);
 	for (i = 0; i < (BLOCK_SIZE >> 1); i++)
-		add_zone_ind(i + (uint16_t *) add_zone_dind_blk, &chg_blk);
-	if (chg_blk)
-		write_block(block, add_zone_dind_blk);
+		add_zone_ind(i + (unsigned short *) blk, &blk_chg);
+	if (blk_chg)
+		write_block(block, blk);
 }
 
-#if ENABLE_FEATURE_MINIX2
-static void add_zone_dind2(uint32_t *znr, smallint *corrected)
+#ifdef CONFIG_FEATURE_MINIX2
+static void add_zone_dind2(unsigned int *znr, int *corrected)
 {
-	int i;
+	static char blk[BLOCK_SIZE];
+	int i, blk_chg = 0;
 	int block;
-	smallint chg_blk = 0;
 
 	block = add_zone2(znr, corrected);
 	if (!block)
 		return;
-	read_block(block, add_zone_dind_blk);
+	read_block(block, blk);
 	for (i = 0; i < BLOCK_SIZE >> 2; i++)
-		add_zone_ind2(i + (uint32_t *) add_zone_dind_blk, &chg_blk);
-	if (chg_blk)
-		write_block(block, add_zone_dind_blk);
+		add_zone_ind2(i + (unsigned int *) blk, &blk_chg);
+	if (blk_chg)
+		write_block(block, blk);
 }
 
-static void add_zone_tind2(uint32_t *znr, smallint *corrected)
+static void add_zone_tind2(unsigned int *znr, int *corrected)
 {
-	int i;
+	static char blk[BLOCK_SIZE];
+	int i, blk_chg = 0;
 	int block;
-	smallint chg_blk = 0;
 
 	block = add_zone2(znr, corrected);
 	if (!block)
 		return;
-	read_block(block, add_zone_tind_blk);
+	read_block(block, blk);
 	for (i = 0; i < BLOCK_SIZE >> 2; i++)
-		add_zone_dind2(i + (uint32_t *) add_zone_tind_blk, &chg_blk);
-	if (chg_blk)
-		write_block(block, add_zone_tind_blk);
+		add_zone_dind2(i + (unsigned int *) blk, &blk_chg);
+	if (blk_chg)
+		write_block(block, blk);
 }
 #endif
 
-static void check_zones(unsigned i)
+static void check_zones(unsigned int i)
 {
-	struct minix1_inode *inode;
+	struct minix_inode *inode;
 
 	if (!i || i > INODES)
 		return;
 	if (inode_count[i] > 1)		/* have we counted this file already? */
 		return;
-	inode = Inode1 + i;
+	inode = Inode + i;
 	if (!S_ISDIR(inode->i_mode) && !S_ISREG(inode->i_mode) &&
 		!S_ISLNK(inode->i_mode)) return;
 	for (i = 0; i < 7; i++)
@@ -959,8 +977,8 @@ static void check_zones(unsigned i)
 	add_zone_dind(8 + inode->i_zone, &changed);
 }
 
-#if ENABLE_FEATURE_MINIX2
-static void check_zones2(unsigned i)
+#ifdef CONFIG_FEATURE_MINIX2
+static void check_zones2(unsigned int i)
 {
 	struct minix2_inode *inode;
 
@@ -980,133 +998,163 @@ static void check_zones2(unsigned i)
 }
 #endif
 
-static void check_file(struct minix1_inode *dir, unsigned offset)
+static void check_file(struct minix_inode *dir, unsigned int offset)
 {
-	struct minix1_inode *inode;
+	static char blk[BLOCK_SIZE];
+	struct minix_inode *inode;
 	int ino;
 	char *name;
 	int block;
 
 	block = map_block(dir, offset / BLOCK_SIZE);
-	read_block(block, check_file_blk);
-	name = check_file_blk + (offset % BLOCK_SIZE) + 2;
-	ino = *(uint16_t *) (name - 2);
+	read_block(block, blk);
+	name = blk + (offset % BLOCK_SIZE) + 2;
+	ino = *(unsigned short *) (name - 2);
 	if (ino > INODES) {
-		printf("%s contains a bad inode number for file '%.*s'. ",
-				current_name, namelen, name);
-		if (ask("Remove", 1)) {
-			*(uint16_t *) (name - 2) = 0;
-			write_block(block, check_file_blk);
+		print_current_name();
+		printf(" contains a bad inode number for file '");
+		printf("%.*s'.", namelen, name);
+		if (ask(" Remove", 1)) {
+			*(unsigned short *) (name - 2) = 0;
+			write_block(block, blk);
 		}
 		ino = 0;
 	}
-	push_filename(name);
+	if (name_depth < MAX_DEPTH)
+		strncpy(name_list[name_depth], name, namelen);
+	name_depth++;
 	inode = get_inode(ino);
-	pop_filename();
+	name_depth--;
 	if (!offset) {
-		if (inode && LONE_CHAR(name, '.'))
+		if (!inode || strcmp(".", name)) {
+			print_current_name();
+			printf(": bad directory: '.' isn't first\n");
+			errors_uncorrected = 1;
+		} else
 			return;
-		printf("%s: bad directory: '.' isn't first\n", current_name);
-		errors_uncorrected = 1;
 	}
 	if (offset == dirsize) {
-		if (inode && strcmp("..", name) == 0)
+		if (!inode || strcmp("..", name)) {
+			print_current_name();
+			printf(": bad directory: '..' isn't second\n");
+			errors_uncorrected = 1;
+		} else
 			return;
-		printf("%s: bad directory: '..' isn't second\n", current_name);
-		errors_uncorrected = 1;
 	}
 	if (!inode)
 		return;
-	push_filename(name);
+	if (name_depth < MAX_DEPTH)
+		strncpy(name_list[name_depth], name, namelen);
+	name_depth++;
 	if (list) {
 		if (verbose)
 			printf("%6d %07o %3d ", ino, inode->i_mode, inode->i_nlinks);
-		printf("%s%s\n", current_name, S_ISDIR(inode->i_mode) ? ":" : "");
+		print_current_name();
+		if (S_ISDIR(inode->i_mode))
+			printf(":\n");
+		else
+			printf("\n");
 	}
 	check_zones(ino);
 	if (inode && S_ISDIR(inode->i_mode))
 		recursive_check(ino);
-	pop_filename();
+	name_depth--;
+	return;
 }
 
-#if ENABLE_FEATURE_MINIX2
-static void check_file2(struct minix2_inode *dir, unsigned offset)
+#ifdef CONFIG_FEATURE_MINIX2
+static void check_file2(struct minix2_inode *dir, unsigned int offset)
 {
+	static char blk[BLOCK_SIZE];
 	struct minix2_inode *inode;
 	int ino;
 	char *name;
 	int block;
 
 	block = map_block2(dir, offset / BLOCK_SIZE);
-	read_block(block, check_file_blk);
-	name = check_file_blk + (offset % BLOCK_SIZE) + 2;
-	ino = *(uint16_t *) (name - 2);
+	read_block(block, blk);
+	name = blk + (offset % BLOCK_SIZE) + 2;
+	ino = *(unsigned short *) (name - 2);
 	if (ino > INODES) {
-		printf("%s contains a bad inode number for file '%.*s'. ",
-				current_name, namelen, name);
-		if (ask("Remove", 1)) {
-			*(uint16_t *) (name - 2) = 0;
-			write_block(block, check_file_blk);
+		print_current_name();
+		printf(" contains a bad inode number for file '");
+		printf("%.*s'.", namelen, name);
+		if (ask(" Remove", 1)) {
+			*(unsigned short *) (name - 2) = 0;
+			write_block(block, blk);
 		}
 		ino = 0;
 	}
-	push_filename(name);
+	if (name_depth < MAX_DEPTH)
+		strncpy(name_list[name_depth], name, namelen);
+	name_depth++;
 	inode = get_inode2(ino);
-	pop_filename();
+	name_depth--;
 	if (!offset) {
-		if (inode && LONE_CHAR(name, '.'))
+		if (!inode || strcmp(".", name)) {
+			print_current_name();
+			printf(": bad directory: '.' isn't first\n");
+			errors_uncorrected = 1;
+		} else
 			return;
-		printf("%s: bad directory: '.' isn't first\n", current_name);
-		errors_uncorrected = 1;
 	}
 	if (offset == dirsize) {
-		if (inode && strcmp("..", name) == 0)
+		if (!inode || strcmp("..", name)) {
+			print_current_name();
+			printf(": bad directory: '..' isn't second\n");
+			errors_uncorrected = 1;
+		} else
 			return;
-		printf("%s: bad directory: '..' isn't second\n", current_name);
-		errors_uncorrected = 1;
 	}
 	if (!inode)
 		return;
-	push_filename(name);
+	name_depth++;
 	if (list) {
 		if (verbose)
 			printf("%6d %07o %3d ", ino, inode->i_mode, inode->i_nlinks);
-		printf("%s%s\n", current_name, S_ISDIR(inode->i_mode) ? ":" : "");
+		print_current_name();
+		if (S_ISDIR(inode->i_mode))
+			printf(":\n");
+		else
+			printf("\n");
 	}
 	check_zones2(ino);
 	if (inode && S_ISDIR(inode->i_mode))
 		recursive_check2(ino);
-	pop_filename();
+	name_depth--;
+	return;
 }
 #endif
 
-static void recursive_check(unsigned ino)
+static void recursive_check(unsigned int ino)
 {
-	struct minix1_inode *dir;
-	unsigned offset;
+	struct minix_inode *dir;
+	unsigned int offset;
 
-	dir = Inode1 + ino;
+	dir = Inode + ino;
 	if (!S_ISDIR(dir->i_mode))
 		die("internal error");
 	if (dir->i_size < 2 * dirsize) {
-		printf("%s: bad directory: size<32", current_name);
+		print_current_name();
+		printf(": bad directory: size<32");
 		errors_uncorrected = 1;
 	}
 	for (offset = 0; offset < dir->i_size; offset += dirsize)
 		check_file(dir, offset);
 }
 
-#if ENABLE_FEATURE_MINIX2
-static void recursive_check2(unsigned ino)
+#ifdef CONFIG_FEATURE_MINIX2
+static void recursive_check2(unsigned int ino)
 {
 	struct minix2_inode *dir;
-	unsigned offset;
+	unsigned int offset;
 
 	dir = Inode2 + ino;
 	if (!S_ISDIR(dir->i_mode))
 		die("internal error");
 	if (dir->i_size < 2 * dirsize) {
-		printf("%s: bad directory: size<32", current_name);
+		print_current_name();
+		printf(": bad directory: size < 32");
 		errors_uncorrected = 1;
 	}
 	for (offset = 0; offset < dir->i_size; offset += dirsize)
@@ -1116,11 +1164,11 @@ static void recursive_check2(unsigned ino)
 
 static int bad_zone(int i)
 {
-	char buffer[BLOCK_SIZE];
+	char buffer[1024];
 
-	if (BLOCK_SIZE * i != lseek(dev_fd, BLOCK_SIZE * i, SEEK_SET))
+	if (BLOCK_SIZE * i != lseek(IN, BLOCK_SIZE * i, SEEK_SET))
 		die("seek failed in bad_zone");
-	return (BLOCK_SIZE != read(dev_fd, buffer, BLOCK_SIZE));
+	return (BLOCK_SIZE != read(IN, buffer, BLOCK_SIZE));
 }
 
 static void check_counts(void)
@@ -1128,43 +1176,42 @@ static void check_counts(void)
 	int i;
 
 	for (i = 1; i <= INODES; i++) {
-		if (warn_mode && Inode1[i].i_mode && !inode_in_use(i)) {
-			printf("Inode %d has non-zero mode. ", i);
+		if (!inode_in_use(i) && Inode[i].i_mode && warn_mode) {
+			printf("Inode %d mode not cleared.", i);
 			if (ask("Clear", 1)) {
-				Inode1[i].i_mode = 0;
+				Inode[i].i_mode = 0;
 				changed = 1;
 			}
 		}
 		if (!inode_count[i]) {
 			if (!inode_in_use(i))
 				continue;
-			printf("Unused inode %d is marked as 'used' in the bitmap. ", i);
+			printf("Inode %d not used, marked used in the bitmap.", i);
 			if (ask("Clear", 1))
 				unmark_inode(i);
 			continue;
 		}
 		if (!inode_in_use(i)) {
-			printf("Inode %d is used, but marked as 'unused' in the bitmap. ", i);
+			printf("Inode %d used, marked unused in the bitmap.", i);
 			if (ask("Set", 1))
 				mark_inode(i);
 		}
-		if (Inode1[i].i_nlinks != inode_count[i]) {
-			printf("Inode %d (mode=%07o), i_nlinks=%d, counted=%d. ",
-				i, Inode1[i].i_mode, Inode1[i].i_nlinks,
-				inode_count[i]);
+		if (Inode[i].i_nlinks != inode_count[i]) {
+			printf("Inode %d (mode = %07o), i_nlinks=%d, counted=%d.",
+				   i, Inode[i].i_mode, Inode[i].i_nlinks, inode_count[i]);
 			if (ask("Set i_nlinks to count", 1)) {
-				Inode1[i].i_nlinks = inode_count[i];
+				Inode[i].i_nlinks = inode_count[i];
 				changed = 1;
 			}
 		}
 	}
 	for (i = FIRSTZONE; i < ZONES; i++) {
-		if ((zone_in_use(i) != 0) == zone_count[i])
+		if (zone_in_use(i) == zone_count[i])
 			continue;
 		if (!zone_count[i]) {
 			if (bad_zone(i))
 				continue;
-			printf("Zone %d is marked 'in use', but no file uses it. ", i);
+			printf("Zone %d: marked in use, no file uses it.", i);
 			if (ask("Unmark", 1))
 				unmark_zone(i);
 			continue;
@@ -1174,14 +1221,14 @@ static void check_counts(void)
 	}
 }
 
-#if ENABLE_FEATURE_MINIX2
+#ifdef CONFIG_FEATURE_MINIX2
 static void check_counts2(void)
 {
 	int i;
 
 	for (i = 1; i <= INODES; i++) {
-		if (warn_mode && Inode2[i].i_mode && !inode_in_use(i)) {
-			printf("Inode %d has non-zero mode. ", i);
+		if (!inode_in_use(i) && Inode2[i].i_mode && warn_mode) {
+			printf("Inode %d mode not cleared.", i);
 			if (ask("Clear", 1)) {
 				Inode2[i].i_mode = 0;
 				changed = 1;
@@ -1190,20 +1237,20 @@ static void check_counts2(void)
 		if (!inode_count[i]) {
 			if (!inode_in_use(i))
 				continue;
-			printf("Unused inode %d is marked as 'used' in the bitmap. ", i);
+			printf("Inode %d not used, marked used in the bitmap.", i);
 			if (ask("Clear", 1))
 				unmark_inode(i);
 			continue;
 		}
 		if (!inode_in_use(i)) {
-			printf("Inode %d is used, but marked as 'unused' in the bitmap. ", i);
+			printf("Inode %d used, marked unused in the bitmap.", i);
 			if (ask("Set", 1))
 				mark_inode(i);
 		}
 		if (Inode2[i].i_nlinks != inode_count[i]) {
-			printf("Inode %d (mode=%07o), i_nlinks=%d, counted=%d. ",
-				i, Inode2[i].i_mode, Inode2[i].i_nlinks,
-				inode_count[i]);
+			printf("Inode %d (mode = %07o), i_nlinks=%d, counted=%d.",
+				   i, Inode2[i].i_mode, Inode2[i].i_nlinks,
+				   inode_count[i]);
 			if (ask("Set i_nlinks to count", 1)) {
 				Inode2[i].i_nlinks = inode_count[i];
 				changed = 1;
@@ -1211,12 +1258,12 @@ static void check_counts2(void)
 		}
 	}
 	for (i = FIRSTZONE; i < ZONES; i++) {
-		if ((zone_in_use(i) != 0) == zone_count[i])
+		if (zone_in_use(i) == zone_count[i])
 			continue;
 		if (!zone_count[i]) {
 			if (bad_zone(i))
 				continue;
-			printf("Zone %d is marked 'in use', but no file uses it. ", i);
+			printf("Zone %d: marked in use, no file uses it.", i);
 			if (ask("Unmark", 1))
 				unmark_zone(i);
 			continue;
@@ -1231,48 +1278,77 @@ static void check(void)
 {
 	memset(inode_count, 0, (INODES + 1) * sizeof(*inode_count));
 	memset(zone_count, 0, ZONES * sizeof(*zone_count));
-	check_zones(MINIX_ROOT_INO);
-	recursive_check(MINIX_ROOT_INO);
+	check_zones(ROOT_INO);
+	recursive_check(ROOT_INO);
 	check_counts();
 }
 
-#if ENABLE_FEATURE_MINIX2
+#ifdef CONFIG_FEATURE_MINIX2
 static void check2(void)
 {
 	memset(inode_count, 0, (INODES + 1) * sizeof(*inode_count));
 	memset(zone_count, 0, ZONES * sizeof(*zone_count));
-	check_zones2(MINIX_ROOT_INO);
-	recursive_check2(MINIX_ROOT_INO);
+	check_zones2(ROOT_INO);
+	recursive_check2(ROOT_INO);
 	check_counts2();
 }
-#else
-void check2(void);
 #endif
 
-int fsck_minix_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int fsck_minix_main(int argc, char **argv)
+/* Wed Feb  9 15:17:06 MST 2000 */
+/* dynamically allocate name_list (instead of making it static) */
+static void alloc_name_list(void)
+{
+	int i;
+
+	name_list = xmalloc(sizeof(char *) * MAX_DEPTH);
+	for (i = 0; i < MAX_DEPTH; i++)
+		name_list[i] = xmalloc(sizeof(char) * BUFSIZ + 1);
+}
+
+#ifdef CONFIG_FEATURE_CLEAN_UP
+/* execute this atexit() to deallocate name_list[] */
+/* piptigger was here */
+static void free_name_list(void)
+{
+	int i;
+
+	if (name_list) { 
+		for (i = 0; i < MAX_DEPTH; i++) {
+			free(name_list[i]);
+		}
+		free(name_list);
+	}
+}
+#endif
+
+extern int fsck_minix_main(int argc, char **argv)
 {
 	struct termios tmp;
+	int count;
 	int retcode = 0;
 
-	xfunc_error_retval = 8;
+	alloc_name_list();
+#ifdef CONFIG_FEATURE_CLEAN_UP
+	/* Don't bother to free memory.  Exit does
+	 * that automagically, so we can save a few bytes */
+	atexit(free_name_list);
+#endif
 
-	INIT_G();
-
-	if (INODE_SIZE1 * MINIX1_INODES_PER_BLOCK != BLOCK_SIZE)
+	if (INODE_SIZE * MINIX_INODES_PER_BLOCK != BLOCK_SIZE)
 		die("bad inode size");
-#if ENABLE_FEATURE_MINIX2
+#ifdef CONFIG_FEATURE_MINIX2
 	if (INODE_SIZE2 * MINIX2_INODES_PER_BLOCK != BLOCK_SIZE)
 		die("bad v2 inode size");
 #endif
-	while (--argc != 0) {
+	while (argc-- > 1) {
 		argv++;
 		if (argv[0][0] != '-') {
 			if (device_name)
 				bb_show_usage();
-			device_name = argv[0];
-		} else {
-			while (*++argv[0]) {
+			else
+				device_name = argv[0];
+		} else
+			while (*++argv[0])
 				switch (argv[0][0]) {
 				case 'l':
 					list = 1;
@@ -1300,94 +1376,97 @@ int fsck_minix_main(int argc, char **argv)
 				default:
 					bb_show_usage();
 				}
-			}
-		}
 	}
 	if (!device_name)
 		bb_show_usage();
-
 	check_mount();				/* trying to check a mounted filesystem? */
 	if (repair && !automatic) {
 		if (!isatty(0) || !isatty(1))
 			die("need terminal for interactive repairs");
 	}
-	dev_fd = xopen(device_name, repair ? O_RDWR : O_RDONLY);
-
-	/*sync(); paranoia? */
+	IN = open(device_name, repair ? O_RDWR : O_RDONLY);
+	if (IN < 0){
+		fprintf(stderr,"unable to open device '%s'.\n",device_name);
+		leave(8);
+	}
+	for (count = 0; count < 3; count++)
+		sync();
 	read_superblock();
 
 	/*
 	 * Determine whether or not we should continue with the checking.
 	 * This is based on the status of the filesystem valid and error
-	 * flags and whether or not the -f switch was specified on the
+	 * flags and whether or not the -f switch was specified on the 
 	 * command line.
 	 */
-	printf("%s: %s\n", applet_name, bb_banner);
-
-	if (!(Super.s_state & MINIX_ERROR_FS)
-	 && (Super.s_state & MINIX_VALID_FS) && !force
-	) {
+	printf("%s, %s\n", bb_applet_name, program_version);
+	if (!(Super.s_state & MINIX_ERROR_FS) &&
+		(Super.s_state & MINIX_VALID_FS) && !force) {
 		if (repair)
-			printf("%s is clean, check is skipped\n", device_name);
-		return 0;
+			printf("%s is clean, no check.\n", device_name);
+		return retcode;
 	} else if (force)
-		printf("Forcing filesystem check on %s\n", device_name);
+		printf("Forcing filesystem check on %s.\n", device_name);
 	else if (repair)
-		printf("Filesystem on %s is dirty, needs checking\n",
+		printf("Filesystem on %s is dirty, needs checking.\n",
 			   device_name);
 
 	read_tables();
 
 	if (repair && !automatic) {
-		tcgetattr(0, &sv_termios);
-		tmp = sv_termios;
+		tcgetattr(0, &termios);
+		tmp = termios;
 		tmp.c_lflag &= ~(ICANON | ECHO);
 		tcsetattr(0, TCSANOW, &tmp);
 		termios_set = 1;
 	}
-
+#ifdef CONFIG_FEATURE_MINIX2
 	if (version2) {
 		check_root2();
 		check2();
-	} else {
+	} else
+#endif
+	{
 		check_root();
 		check();
 	}
-
 	if (verbose) {
 		int i, free_cnt;
 
 		for (i = 1, free_cnt = 0; i <= INODES; i++)
 			if (!inode_in_use(i))
 				free_cnt++;
-		printf("\n%6u inodes used (%u%%)\n", (INODES - free_cnt),
+		printf("\n%6ld inodes used (%ld%%)\n", (INODES - free_cnt),
 			   100 * (INODES - free_cnt) / INODES);
 		for (i = FIRSTZONE, free_cnt = 0; i < ZONES; i++)
 			if (!zone_in_use(i))
 				free_cnt++;
-		printf("%6u zones used (%u%%)\n\n"
-			   "%6u regular files\n"
-			   "%6u directories\n"
-			   "%6u character device files\n"
-			   "%6u block device files\n"
-			   "%6u links\n"
-			   "%6u symbolic links\n"
+		printf("%6ld zones used (%ld%%)\n", (ZONES - free_cnt),
+			   100 * (ZONES - free_cnt) / ZONES);
+		printf("\n%6d regular files\n"
+			   "%6d directories\n"
+			   "%6d character device files\n"
+			   "%6d block device files\n"
+			   "%6d links\n"
+			   "%6d symbolic links\n"
 			   "------\n"
-			   "%6u files\n",
-			   (ZONES - free_cnt), 100 * (ZONES - free_cnt) / ZONES,
+			   "%6d files\n",
 			   regular, directory, chardev, blockdev,
 			   links - 2 * directory + 1, symlinks,
 			   total - 2 * directory + 1);
 	}
 	if (changed) {
 		write_tables();
-		printf("FILE SYSTEM HAS BEEN CHANGED\n");
-		sync();
+		printf("----------------------------\n"
+			   "FILE SYSTEM HAS BEEN CHANGED\n"
+			   "----------------------------\n");
+		for (count = 0; count < 3; count++)
+			sync();
 	} else if (repair)
 		write_super_block();
 
 	if (repair && !automatic)
-		tcsetattr(0, TCSANOW, &sv_termios);
+		tcsetattr(0, TCSANOW, &termios);
 
 	if (changed)
 		retcode += 3;
