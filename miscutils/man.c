@@ -1,14 +1,7 @@
 /* mini man implementation for busybox
  * Copyright (C) 2008 Denys Vlasenko <vda.linux@googlemail.com>
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under GPLv2, see file LICENSE in this tarball for details.
  */
-
-//usage:#define man_trivial_usage
-//usage:       "[-aw] [MANPAGE]..."
-//usage:#define man_full_usage "\n\n"
-//usage:       "Format and display manual page\n"
-//usage:     "\n	-a	Display all pages"
-//usage:     "\n	-w	Show page locations"
 
 #include "libbb.h"
 
@@ -189,21 +182,16 @@ int man_main(int argc UNUSED_PARAM, char **argv)
 			pager = "more";
 	}
 
-	/* Parse man.conf[ig] or man_db.conf */
+	/* Parse man.conf[ig] */
 	/* man version 1.6f uses man.config */
-	/* man-db implementation of man uses man_db.conf */
 	parser = config_open2("/etc/man.config", fopen_for_read);
 	if (!parser)
 		parser = config_open2("/etc/man.conf", fopen_for_read);
-	if (!parser)
-		parser = config_open2("/etc/man_db.conf", fopen_for_read);
 
 	while (config_read(parser, token, 2, 0, "# \t", PARSE_NORMAL)) {
 		if (!token[1])
 			continue;
-		if (strcmp("MANDATORY_MANPATH"+10, token[0]) == 0 /* "MANPATH"? */
-		 || strcmp("MANDATORY_MANPATH", token[0]) == 0
-		) {
+		if (strcmp("MANPATH", token[0]) == 0) {
 			char *path = token[1];
 			while (*path) {
 				char *next_path;

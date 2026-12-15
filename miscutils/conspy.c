@@ -7,17 +7,16 @@
  * Based on Russell Stuart's conspy.c
  *   http://ace-host.stuart.id.au/russell/files/conspy.c
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file License in this tarball for details.
  */
 
-//applet:IF_CONSPY(APPLET(conspy, BB_DIR_BIN, BB_SUID_DROP))
+//applet:IF_CONSPY(APPLET(conspy, _BB_DIR_BIN, _BB_SUID_DROP))
 
 //kbuild:lib-$(CONFIG_CONSPY) += conspy.o
 
 //config:config CONSPY
 //config:	bool "conspy"
 //config:	default n
-//config:	select PLATFORM_LINUX
 //config:	help
 //config:	  A text-mode VNC like program for Linux virtual terminals.
 //config:	  example:  conspy NUM      shared access to console num
@@ -30,6 +29,7 @@
 //usage:     "A text-mode VNC like program for Linux virtual consoles."
 //usage:     "\nTo exit, quickly press ESC 3 times."
 //usage:     "\n"
+//usage:     "\nOptions:"
 //usage:     "\n	-v	Don't send keystrokes to the console"
 //usage:     "\n	-c	Create missing devices in /dev"
 //usage:     "\n	-s	Open a SHELL session"
@@ -41,9 +41,6 @@
 
 #include "libbb.h"
 #include <sys/kd.h>
-
-
-#define ESC "\033"
 
 struct screen_info {
 	unsigned char lines, cols, cursor_x, cursor_y;
@@ -72,7 +69,7 @@ struct globals {
 	unsigned col;
 	unsigned line;
 	smallint curoff; // unknown:0 cursor on:-1 cursor off:1
-	char attrbuf[sizeof(ESC"[0;1;5;30;40m")];
+	char attrbuf[sizeof("\033[0;1;5;30;40m")];
 	// remote console
 	struct screen_info remote;
 	// saved local tty terminfo
@@ -103,7 +100,7 @@ enum {
 static void clrscr(void)
 {
 	// Home, clear till end of screen
-	fputs(ESC"[1;1H" ESC"[J", stdout);
+	fputs("\033[1;1H" "\033[J", stdout);
 	G.col = G.line = 0;
 }
 
@@ -111,7 +108,7 @@ static void set_cursor(int state)
 {
 	if (G.curoff != state) {
 		G.curoff = state;
-		fputs(ESC"[?25", stdout);
+		fputs("\033[?25", stdout);
 		bb_putchar("h?l"[1 + state]);
 	}
 }
@@ -121,7 +118,7 @@ static void gotoxy(int col, int line)
 	if (G.col != col || G.line != line) {
 		G.col = col;
 		G.line = line;
-		printf(ESC"[%u;%uH", line + 1, col + 1);
+		printf("\033[%u;%uH", line + 1, col + 1);
 	}
 }
 
@@ -134,7 +131,7 @@ static void cleanup(int code)
 	}
 	// Reset attributes
 	if (!BW)
-		fputs(ESC"[0m", stdout);
+		fputs("\033[0m", stdout);
 	bb_putchar('\n');
 	if (code > 1)
 		kill_myself_with_sig(code);
@@ -315,8 +312,10 @@ static NOINLINE void start_shell_in_child(const char* tty_name)
 	int pid = xvfork();
 	if (pid == 0) {
 		struct termios termchild;
-		const char *shell = get_shell_name();
+		char *shell = getenv("SHELL");
 
+		if (!shell)
+			shell = (char *) DEFAULT_SHELL;
 		signal(SIGHUP, SIG_IGN);
 		// set tty as a controlling tty
 		setsid();
@@ -417,19 +416,19 @@ int conspy_main(int argc UNUSED_PARAM, char **argv)
 
 			if (G.remote.cursor_x < G.x) {
 				G.x = G.remote.cursor_x;
-				i = 0; // force refresh
+				i = 0;	// force refresh
 			}
 			if (nx > G.x) {
 				G.x = nx;
-				i = 0; // force refresh
+				i = 0;	// force refresh
 			}
 			if (G.remote.cursor_y < G.y) {
 				G.y = G.remote.cursor_y;
-				i = 0; // force refresh
+				i = 0;	// force refresh
 			}
 			if (ny > G.y) {
 				G.y = ny;
-				i = 0; // force refresh
+				i = 0;	// force refresh
 			}
 		}
 
@@ -503,17 +502,16 @@ int conspy_main(int argc UNUSED_PARAM, char **argv)
 			}
 		}
 		poll_timeout_ms = 250;
-		if (option_mask32 & FLAG(v)) continue;
 
 		// Insert all keys pressed into the virtual console's input
 		// buffer.  Don't do this if the virtual console is in scan
 		// code mode - giving ASCII characters to a program expecting
 		// scan codes will confuse it.
-		G.key_count += bytes_read;
-		if (G.escape_count == 0) {
+		if (!(option_mask32 & FLAG(v)) && G.escape_count == 0) {
 			int handle, result;
 			long kbd_mode;
 
+			G.key_count += bytes_read;
 			handle = xopen(tty_name, O_WRONLY);
 			result = ioctl(handle, KDGKBMODE, &kbd_mode);
 			if (result >= 0) {

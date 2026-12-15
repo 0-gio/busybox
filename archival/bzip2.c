@@ -7,17 +7,8 @@
  * about bzip2 library code.
  */
 
-//usage:#define bzip2_trivial_usage
-//usage:       "[OPTIONS] [FILE]..."
-//usage:#define bzip2_full_usage "\n\n"
-//usage:       "Compress FILEs (or stdin) with bzip2 algorithm\n"
-//usage:     "\n	-1..9	Compression level"
-//usage:     "\n	-d	Decompress"
-//usage:     "\n	-c	Write to stdout"
-//usage:     "\n	-f	Force"
-
 #include "libbb.h"
-#include "archive.h"
+#include "unarchive.h"
 
 #define CONFIG_BZIP2_FEATURE_SPEED 1
 
@@ -42,14 +33,14 @@
 /* Takes ~300 bytes, detects corruption caused by bad RAM etc */
 #define BZ_LIGHT_DEBUG 0
 
-#include "libarchive/bz/bzlib.h"
+#include "bz/bzlib.h"
 
-#include "libarchive/bz/bzlib_private.h"
+#include "bz/bzlib_private.h"
 
-#include "libarchive/bz/blocksort.c"
-#include "libarchive/bz/bzlib.c"
-#include "libarchive/bz/compress.c"
-#include "libarchive/bz/huffman.c"
+#include "bz/blocksort.c"
+#include "bz/bzlib.c"
+#include "bz/compress.c"
+#include "bz/huffman.c"
 
 /* No point in being shy and having very small buffer here.
  * bzip2 internal buffers are much bigger anyway, hundreds of kbytes.
@@ -137,12 +128,10 @@ IF_DESKTOP(long long) int FAST_FUNC compressStream(unpack_info_t *info UNUSED_PA
 			break;
 	}
 
-	/* Can't be conditional on ENABLE_FEATURE_CLEAN_UP -
-	 * we are called repeatedly
-	 */
+#if ENABLE_FEATURE_CLEAN_UP
 	BZ2_bzCompressEnd(strm);
 	free(iobuf);
-
+#endif
 	return total;
 }
 

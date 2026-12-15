@@ -7,41 +7,14 @@
  * Some helper functions from bridge-utils are
  * Copyright (C) 2000 Lennert Buytenhek
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 /* This applet currently uses only the ioctl interface and no sysfs at all.
  * At the time of this writing this was considered a feature.
  */
-
-//usage:#define brctl_trivial_usage
-//usage:       "COMMAND [BRIDGE [INTERFACE]]"
-//usage:#define brctl_full_usage "\n\n"
-//usage:       "Manage ethernet bridges\n"
-//usage:     "\nCommands:"
-//usage:	IF_FEATURE_BRCTL_SHOW(
-//usage:     "\n	show			Show a list of bridges"
-//usage:	)
-//usage:     "\n	addbr BRIDGE		Create BRIDGE"
-//usage:     "\n	delbr BRIDGE		Delete BRIDGE"
-//usage:     "\n	addif BRIDGE IFACE	Add IFACE to BRIDGE"
-//usage:     "\n	delif BRIDGE IFACE	Delete IFACE from BRIDGE"
-//usage:	IF_FEATURE_BRCTL_FANCY(
-//usage:     "\n	setageing BRIDGE TIME		Set ageing time"
-//usage:     "\n	setfd BRIDGE TIME		Set bridge forward delay"
-//usage:     "\n	sethello BRIDGE TIME		Set hello time"
-//usage:     "\n	setmaxage BRIDGE TIME		Set max message age"
-//usage:     "\n	setpathcost BRIDGE COST		Set path cost"
-//usage:     "\n	setportprio BRIDGE PRIO		Set port priority"
-//usage:     "\n	setbridgeprio BRIDGE PRIO	Set bridge priority"
-//usage:     "\n	stp BRIDGE [1/yes/on|0/no/off]	STP on/off"
-//usage:	)
-
 #include "libbb.h"
 #include <linux/sockios.h>
 #include <net/if.h>
-
-#define BRCTL_ENABLE_SNOOPING 23
-
 
 #ifndef SIOCBRADDBR
 # define SIOCBRADDBR BRCTL_ADD_BRIDGE
@@ -121,35 +94,6 @@ static void arm_ioctl(unsigned long *args,
 }
 #endif
 
-/* added by yangxv for showmacs */
-static int compare_fdbs(const void *_f0, const void *_f1);
-static void br_show_timer(unsigned long at);
-static void __dump_fdb_entry(struct __fdb_entry *f) ;
-
-static int compare_fdbs(const void *_f0, const void *_f1)
-{
-    const struct __fdb_entry *f0 = _f0;
-    const struct __fdb_entry *f1 = _f1;
- 
-    return memcmp(f0->mac_addr, f1->mac_addr, 6);
-}
-
-static void br_show_timer(unsigned long at)
-{
-    printf("%2i.%.2i", (int)at / 100, (int)at % 100);
-}
-
-static void __dump_fdb_entry(struct __fdb_entry *f) 
-{ 
-    printf("%3i\t", f->port_no); 
-    printf("%.2x:%.2x:%.2x:%.2x:%.2x:%.2x\t", 
-           f->mac_addr[0], f->mac_addr[1], f->mac_addr[2], 
-           f->mac_addr[3], f->mac_addr[4], f->mac_addr[5]); 
-    printf("%s\t\t", f->is_local ? "yes" : "no"); 
-    br_show_timer(f->ageing_timer_value); 
-    printf("\n"); 
-}
-/* end added */
 
 int brctl_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int brctl_main(int argc UNUSED_PARAM, char **argv)
@@ -159,7 +103,7 @@ int brctl_main(int argc UNUSED_PARAM, char **argv)
 	IF_FEATURE_BRCTL_FANCY(
 		"stp\0"
 		"setageing\0" "setfd\0" "sethello\0" "setmaxage\0"
-		"setpathcost\0" "setportprio\0" "setbridgeprio\0" "setbrsnooping\0"
+		"setpathcost\0" "setportprio\0" "setbridgeprio\0"
 	)
 	IF_FEATURE_BRCTL_SHOW("showmacs\0" "show\0");
 
@@ -167,7 +111,7 @@ int brctl_main(int argc UNUSED_PARAM, char **argv)
 		IF_FEATURE_BRCTL_FANCY(,
 		   ARG_stp,
 		   ARG_setageing, ARG_setfd, ARG_sethello, ARG_setmaxage,
-		   ARG_setpathcost, ARG_setportprio, ARG_setbridgeprio, ARG_setbrsnooping
+		   ARG_setpathcost, ARG_setportprio, ARG_setbridgeprio
 		)
 		IF_FEATURE_BRCTL_SHOW(, ARG_showmacs, ARG_show)
 	};
@@ -240,7 +184,7 @@ int brctl_main(int argc UNUSED_PARAM, char **argv)
 						tabs = 1;
 					printf("\t\t%s\n", ifname);
 				}
-				if (!tabs)  /* bridge has no interfaces */
+				if (!tabs)	/* bridge has no interfaces */
 					bb_putchar('\n');
 			}
 			goto done;
@@ -258,43 +202,6 @@ int brctl_main(int argc UNUSED_PARAM, char **argv)
 					br, "bridge %s", br);
 			goto done;
 		}
-
-		/* added by yangxv for showmacs */
-		if (key == ARG_showmacs) { /* show */
-			int offset = 0;
-			struct __fdb_entry fdb[1024];
-
-			printf("port\tmac addr\t\tlocal\tageing timer\n");
-
-			offset = 0;
-			strncpy_IFNAMSIZ(ifr.ifr_name, br);
-
-			while(1)
-			{
-				int i = 0;
-				int num = 0;
-
-				args[0] = BRCTL_GET_FDB_ENTRIES;
-				args[1] = (unsigned long)&fdb;
-				args[2] = 1024;
-				args[3] = offset;	
-
-				num = xioctl(fd, SIOCDEVPRIVATE, &ifr);
-
-
-				if (!num)
-				break;
-
-				qsort(fdb, num, sizeof(struct __fdb_entry), compare_fdbs);
-
-				for (i = 0; i < num; i++)
-					__dump_fdb_entry(fdb + i);
-
-				offset += num;
-			}
-			goto done;
-		}
-		/* end added */
 
 		if (!*argv) /* all but 'addbr/delbr' need at least two arguments */
 			bb_show_usage();
@@ -336,18 +243,16 @@ int brctl_main(int argc UNUSED_PARAM, char **argv)
 		if (key == ARG_setpathcost
 		 || key == ARG_setportprio
 		 || key == ARG_setbridgeprio
-		 || key == ARG_setbrsnooping
 		) {
 			static const uint8_t ops[] ALIGN1 = {
 				BRCTL_SET_PATH_COST,      /* ARG_setpathcost   */
 				BRCTL_SET_PORT_PRIORITY,  /* ARG_setportprio   */
-				BRCTL_SET_BRIDGE_PRIORITY, /* ARG_setbridgeprio */
-				BRCTL_ENABLE_SNOOPING /*ARG_setbrsnooping*/
+				BRCTL_SET_BRIDGE_PRIORITY /* ARG_setbridgeprio */
 			};
 			int port = -1;
-			unsigned long arg1, arg2;
+			unsigned arg1, arg2;
 
-			if ((key != ARG_setbridgeprio) && (key != ARG_setbrsnooping)){
+			if (key != ARG_setbridgeprio) {
 				/* get portnum */
 				unsigned i;
 
@@ -366,15 +271,10 @@ int brctl_main(int argc UNUSED_PARAM, char **argv)
 				}
 			}
 			arg1 = port;
-			arg2 = xatoi_positive(*argv);
-			
+			arg2 = xatoi_u(*argv);
 			if (key == ARG_setbridgeprio) {
 				arg1 = arg2;
 				arg2 = 0;
-			}
-			if (key == ARG_setbrsnooping)
-			{
-				arg1 = br;
 			}
 			arm_ioctl(args, ops[key - ARG_setpathcost], arg1, arg2);
 		}

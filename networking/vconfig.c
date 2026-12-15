@@ -4,21 +4,10 @@
  *
  * Copyright (C) 2001  Manuel Novoa III  <mjn3@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 /* BB_AUDIT SUSv3 N/A */
-
-//usage:#define vconfig_trivial_usage
-//usage:       "COMMAND [OPTIONS]"
-//usage:#define vconfig_full_usage "\n\n"
-//usage:       "Create and remove virtual ethernet devices\n"
-//usage:     "\n	add		[interface-name] [vlan_id]"
-//usage:     "\n	rem		[vlan-name]"
-//usage:     "\n	set_flag	[interface-name] [flag-num] [0 | 1]"
-//usage:     "\n	set_egress_map	[vlan-name] [skb_priority] [vlan_qos]"
-//usage:     "\n	set_ingress_map	[vlan-name] [skb_priority] [vlan_qos]"
-//usage:     "\n	set_name_type	[name-type]"
 
 #include "libbb.h"
 #include <net/if.h>
@@ -32,7 +21,10 @@ enum vlan_ioctl_cmds {
 	GET_VLAN_INGRESS_PRIORITY_CMD,
 	GET_VLAN_EGRESS_PRIORITY_CMD,
 	SET_VLAN_NAME_TYPE_CMD,
-	SET_VLAN_FLAG_CMD
+	SET_VLAN_FLAG_CMD,
+// brcm begin
+	SET_VLAN_NFMARK_TO_PRIORITY_CMD	
+// brcm end
 };
 enum vlan_name_types {
 	VLAN_NAME_TYPE_PLUS_VID, /* Name will look like:  vlan0005 */
@@ -53,13 +45,14 @@ struct vlan_ioctl_args {
 		unsigned int name_type;
 		unsigned int bind_type;
 		unsigned int flag; /* Matches vlan_dev_info flags */
+		int nfmark_to_priority;  // brcm
 	} u;
 
 	short vlan_qos;
 };
 
-#define VLAN_GROUP_ARRAY_LEN  4096
-#define SIOCSIFVLAN           0x8983  /* Set 802.1Q VLAN options */
+#define VLAN_GROUP_ARRAY_LEN 4096
+#define SIOCSIFVLAN	0x8983		/* Set 802.1Q VLAN options */
 
 /* On entry, table points to the length of the current string
  * plus NUL terminator plus data length for the subsequent entry.
@@ -95,6 +88,11 @@ static const char cmds[] ALIGN1 = {
 	's', 'e', 't', '_',
 	'i', 'n', 'g', 'r', 'e', 's', 's', '_',
 	'm', 'a', 'p', 0,
+// brcm begin	
+	4, SET_VLAN_NFMARK_TO_PRIORITY_CMD, 19,
+	'n', 'f', 'm', 'a', 'r', 'k',
+	'_', 't', 'o', '_', 'p', 'r', 'i', 'o', 'r', 'i', 't', 'y', 0,
+// brcm end
 };
 
 static const char name_types[] ALIGN1 = {
@@ -159,6 +157,10 @@ int vconfig_main(int argc, char **argv)
 			ifr.vlan_qos = xatoul_range(argv[3], 0, 7);
 		} else if (ifr.cmd == ADD_VLAN_CMD) { /* add */
 			ifr.u.VID = xatoul_range(p, 0, VLAN_GROUP_ARRAY_LEN-1);
+// brcm begin	
+		} else if (ifr.cmd == SET_VLAN_NFMARK_TO_PRIORITY_CMD) {
+			ifr.u.nfmark_to_priority = xatoul_range(p, 0, 29);
+// brcm end	
 		} else if (ifr.cmd != DEL_VLAN_CMD) { /* set_{egress|ingress}_map */
 			ifr.u.skb_priority = xatou(p);
 			ifr.vlan_qos = xatoul_range(argv[3], 0, 7);

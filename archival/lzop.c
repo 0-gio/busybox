@@ -25,33 +25,8 @@
    "Minimalized" for busybox by Alain Knaff
 */
 
-//usage:#define lzop_trivial_usage
-//usage:       "[-cfvd123456789CF] [FILE]..."
-//usage:#define lzop_full_usage "\n\n"
-//usage:       "	-1..9	Compression level"
-//usage:     "\n	-d	Decompress"
-//usage:     "\n	-c	Write to stdout"
-//usage:     "\n	-f	Force"
-//usage:     "\n	-v	Verbose"
-//usage:     "\n	-F	Don't store or verify checksum"
-//usage:     "\n	-C	Also write checksum of compressed block"
-//usage:
-//usage:#define lzopcat_trivial_usage
-//usage:       "[-vCF] [FILE]..."
-//usage:#define lzopcat_full_usage "\n\n"
-//usage:       "	-v	Verbose"
-//usage:     "\n	-F	Don't store or verify checksum"
-//usage:
-//usage:#define unlzop_trivial_usage
-//usage:       "[-cfvCF] [FILE]..."
-//usage:#define unlzop_full_usage "\n\n"
-//usage:       "	-c	Write to stdout"
-//usage:     "\n	-f	Force"
-//usage:     "\n	-v	Verbose"
-//usage:     "\n	-F	Don't store or verify checksum"
-
 #include "libbb.h"
-#include "archive.h"
+#include "unarchive.h"
 #include "liblzo_interface.h"
 
 /* lzo-2.03/src/lzo_ptr.h */
@@ -418,7 +393,7 @@ typedef struct header_t {
 } header_t;
 
 struct globals {
-	/*const uint32_t *lzo_crc32_table;*/
+	const uint32_t *lzo_crc32_table;
 	chksum_t chksum_in;
 	chksum_t chksum_out;
 } FIX_ALIASING;
@@ -426,7 +401,7 @@ struct globals {
 #define INIT_G() do { } while (0)
 //#define G (*ptr_to_globals)
 //#define INIT_G() do {
-//	SET_PTR_TO_GLOBALS(xzalloc(sizeof(G)));
+//        SET_PTR_TO_GLOBALS(xzalloc(sizeof(G)));
 //} while (0)
 
 
@@ -493,10 +468,19 @@ lzo_adler32(uint32_t adler, const uint8_t* buf, unsigned len)
 static FAST_FUNC uint32_t
 lzo_crc32(uint32_t c, const uint8_t* buf, unsigned len)
 {
-	//if (buf == NULL) - impossible
-	//	return 0;
+	uint32_t crc;
 
-	return ~crc32_block_endian0(~c, buf, len, global_crc32_table);
+	if (buf == NULL)
+		return 0;
+
+	crc = ~c;
+	if (len != 0) do {
+		crc = G.lzo_crc32_table[(uint8_t)((int)crc ^ *buf)] ^ (crc >> 8);
+		buf += 1;
+		len -= 1;
+	} while (len > 0);
+
+	return ~crc;
 }
 
 /**********************************************************************/
@@ -695,7 +679,8 @@ static NOINLINE smallint lzo_compress(const header_t *h)
 		if (dst_len < src_len) {
 			/* write checksum of compressed block */
 			if (h->flags & F_ADLER32_C)
-				write32(lzo_adler32(ADLER32_INIT_VALUE, b2, dst_len));
+				write32(lzo_adler32(ADLER32_INIT_VALUE, b2,
+							dst_len));
 			if (h->flags & F_CRC32_C)
 				write32(lzo_crc32(CRC32_INIT_VALUE, b2, dst_len));
 			/* write compressed block data */
@@ -712,16 +697,10 @@ static NOINLINE smallint lzo_compress(const header_t *h)
 	return ok;
 }
 
-static FAST_FUNC void lzo_check(
-		uint32_t init,
-		uint8_t* buf, unsigned len,
-		uint32_t FAST_FUNC (*fn)(uint32_t, const uint8_t*, unsigned),
-		uint32_t ref)
+static void lzo_check(uint32_t FAST_FUNC (*fn)(uint32_t, const uint8_t*, unsigned),
+		uint32_t ref, uint32_t init,
+		uint8_t* buf, unsigned len)
 {
-	/* This function, by having the same order of parameters
-	 * as fn, and by being marked FAST_FUNC (same as fn),
-	 * saves a dozen bytes of code.
-	 */
 	uint32_t c = fn(init, buf, len);
 	if (c != ref)
 		bb_error_msg_and_die("checksum error");
@@ -768,8 +747,9 @@ static NOINLINE smallint lzo_decompress(const header_t *h)
 
 		if (dst_len > block_size) {
 			if (b2) {
-				free(b2);
+//FIXME!
 				b2 = NULL;
+				free(b2);
 			}
 			block_size = dst_len;
 			mcs_block_size = MAX_COMPRESSED_SIZE(block_size);
@@ -801,13 +781,13 @@ static NOINLINE smallint lzo_decompress(const header_t *h)
 			if (!(option_mask32 & OPT_F)) {
 				/* verify checksum of compressed block */
 				if (h->flags & F_ADLER32_C)
-					lzo_check(ADLER32_INIT_VALUE,
-							b1, src_len,
-							lzo_adler32, c_adler32);
+					lzo_check(lzo_adler32, c_adler32,
+							ADLER32_INIT_VALUE,
+							b1, src_len);
 				if (h->flags & F_CRC32_C)
-					lzo_check(CRC32_INIT_VALUE,
-							b1, src_len,
-							lzo_crc32, c_crc32);
+					lzo_check(lzo_crc32, c_crc32,
+							CRC32_INIT_VALUE,
+							b1, src_len);
 			}
 
 			/* decompress */
@@ -828,13 +808,11 @@ static NOINLINE smallint lzo_decompress(const header_t *h)
 		if (!(option_mask32 & OPT_F)) {
 			/* verify checksum of uncompressed block */
 			if (h->flags & F_ADLER32_D)
-				lzo_check(ADLER32_INIT_VALUE,
-					dst, dst_len,
-					lzo_adler32, d_adler32);
+				lzo_check(lzo_adler32, d_adler32, ADLER32_INIT_VALUE,
+					  dst, dst_len);
 			if (h->flags & F_CRC32_D)
-				lzo_check(CRC32_INIT_VALUE,
-					dst, dst_len,
-					lzo_crc32, d_crc32);
+				lzo_check(lzo_crc32, d_crc32, CRC32_INIT_VALUE,
+					  dst, dst_len);
 		}
 
 		/* write uncompressed block data */
@@ -1095,6 +1073,6 @@ int lzop_main(int argc UNUSED_PARAM, char **argv)
 	if (applet_name[0] == 'u')
 		option_mask32 |= OPT_DECOMPRESS;
 
-	global_crc32_table = crc32_filltable(NULL, 0);
+	G.lzo_crc32_table = crc32_filltable(NULL, 0);
 	return bbunpack(argv, pack_lzop, make_new_name_lzop, /*unused:*/ NULL);
 }
