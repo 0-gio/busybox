@@ -95,7 +95,7 @@ static errcode_t write_journal_file(ext2_filsys fs, char *filename,
 				    blk_t size, int flags)
 {
 	errcode_t	retval;
-	char		*buf = NULL;
+	char		*buf = 0;
 	int		fd, ret_size;
 	blk_t		i;
 
@@ -188,6 +188,7 @@ static int mkjournal_proc(ext2_filsys	fs,
 		return (BLOCK_CHANGED | BLOCK_ABORT);
 	else
 		return BLOCK_CHANGED;
+
 }
 
 /*
@@ -422,5 +423,6 @@ main(int argc, char **argv)
 	}
 	ext2fs_close(fs);
 	exit(0);
+
 }
 #endif
