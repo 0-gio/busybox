@@ -6,7 +6,7 @@
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
 //config:config WHICH
-//config:	bool "which (3.8 kb)"
+//config:	bool "which (3.7 kb)"
 //config:	default y
 //config:	help
 //config:	which is used to find programs in your PATH and
@@ -17,10 +17,9 @@
 //kbuild:lib-$(CONFIG_WHICH) += which.o
 
 //usage:#define which_trivial_usage
-//usage:       "[-a] COMMAND..."
+//usage:       "[COMMAND]..."
 //usage:#define which_full_usage "\n\n"
-//usage:       "Locate COMMAND\n"
-//usage:     "\n	-a	Show all matches"
+//usage:       "Locate a COMMAND"
 //usage:
 //usage:#define which_example_usage
 //usage:       "$ which login\n"

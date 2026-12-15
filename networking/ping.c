@@ -25,14 +25,15 @@
  * The code was modified by Bart Visscher <magick@linux-fan.com>
  */
 //config:config PING
-//config:	bool "ping (10 kb)"
+//config:	bool "ping (9.5 kb)"
 //config:	default y
+//config:	select PLATFORM_LINUX
 //config:	help
 //config:	ping uses the ICMP protocol's mandatory ECHO_REQUEST datagram to
 //config:	elicit an ICMP ECHO_RESPONSE from a host or gateway.
 //config:
 //config:config PING6
-//config:	bool "ping6 (11 kb)"
+//config:	bool "ping6 (10 kb)"
 //config:	default y
 //config:	depends on FEATURE_IPV6
 //config:	help
@@ -58,22 +59,21 @@
 //usage:# define ping_trivial_usage
 //usage:       "HOST"
 //usage:# define ping_full_usage "\n\n"
-//usage:       "Send ICMP ECHO_REQUESTs to HOST"
+//usage:       "Send ICMP ECHO_REQUEST packets to network hosts"
 //usage:# define ping6_trivial_usage
 //usage:       "HOST"
 //usage:# define ping6_full_usage "\n\n"
-//usage:       "Send ICMP ECHO_REQUESTs to HOST"
+//usage:       "Send ICMP ECHO_REQUEST packets to network hosts"
 //usage:#else
 //usage:# define ping_trivial_usage
 //usage:       "[OPTIONS] HOST"
 //usage:# define ping_full_usage "\n\n"
-//usage:       "Send ICMP ECHO_REQUESTs to HOST\n"
+//usage:       "Send ICMP ECHO_REQUEST packets to network hosts\n"
 //usage:	IF_PING6(
 //usage:     "\n	-4,-6		Force IP or IPv6 name resolution"
 //usage:	)
 //usage:     "\n	-c CNT		Send only CNT pings"
 //usage:     "\n	-s SIZE		Send SIZE data bytes in packets (default 56)"
-//usage:     "\n	-i SECS		Interval"
 //usage:     "\n	-A		Ping as soon as reply is recevied"
 //usage:     "\n	-t TTL		Set TTL"
 //usage:     "\n	-I IFACE/IP	Source interface or IP address"
@@ -81,26 +81,21 @@
 //usage:     "\n			(after all -c CNT packets are sent)"
 //usage:     "\n	-w SEC		Seconds until ping exits (default:infinite)"
 //usage:     "\n			(can exit earlier with -c CNT)"
-//usage:     "\n	-q		Quiet, only display output at start/finish"
-//usage:     "\n	-p HEXBYTE	Payload pattern"
+//usage:     "\n	-q		Quiet, only display output at start"
+//usage:     "\n			and when finished"
+//usage:     "\n	-p HEXBYTE	Pattern to use for payload"
 //usage:
 //usage:# define ping6_trivial_usage
 //usage:       "[OPTIONS] HOST"
 //usage:# define ping6_full_usage "\n\n"
-//usage:       "Send ICMP ECHO_REQUESTs to HOST\n"
+//usage:       "Send ICMP ECHO_REQUEST packets to network hosts\n"
 //usage:     "\n	-c CNT		Send only CNT pings"
 //usage:     "\n	-s SIZE		Send SIZE data bytes in packets (default 56)"
-//usage:     "\n	-i SECS		Interval"
 //usage:     "\n	-A		Ping as soon as reply is recevied"
-///////:     "\n	-t TTL		Set TTL"
-///////^^^^^ -t not tested for IPv6, might be not working
 //usage:     "\n	-I IFACE/IP	Source interface or IP address"
-//usage:     "\n	-W SEC		Seconds to wait for the first response (default 10)"
-//usage:     "\n			(after all -c CNT packets are sent)"
-//usage:     "\n	-w SEC		Seconds until ping exits (default:infinite)"
-//usage:     "\n			(can exit earlier with -c CNT)"
-//usage:     "\n	-q		Quiet, only display output at start/finish"
-//usage:     "\n	-p HEXBYTE	Payload pattern"
+//usage:     "\n	-q		Quiet, only display output at start"
+//usage:     "\n			and when finished"
+//usage:     "\n	-p HEXBYTE	Pattern to use for payload"
 //usage:
 //usage:#endif
 //usage:
@@ -122,10 +117,6 @@
 //usage:       "round-trip min/avg/max = 20.1/20.1/20.1 ms\n"
 
 #include <net/if.h>
-#if defined(__FreeBSD__)
-# include <netinet/in.h> /* struct ip and friends */
-# include <netinet/ip.h>
-#endif
 #include <netinet/ip_icmp.h>
 #include "libbb.h"
 #include "common_bufsiz.h"
@@ -164,40 +155,6 @@
 # endif
 #endif
 
-#if defined(__FreeBSD__)
-/**
- * On BSD the IPv4 struct is called struct ip and instead of iXX
- * the members are called ip_XX. One could change this code to use
- * struct ip but that would require to define _BSD_SOURCE and that
- * might have other complications. Instead make sure struct iphdr
- * is present on FreeBSD. The below is taken from GLIBC.
- *
- * The GNU C Library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
- */
-struct iphdr {
-# if BYTE_ORDER == LITTLE_ENDIAN
-	unsigned int ihl:4;
-	unsigned int version:4;
-# elif BYTE_ORDER == BIG_ENDIAN
-	unsigned int version:4;
-	unsigned int ihl:4;
-# endif
-	uint8_t  tos;
-	uint16_t tot_len;
-	uint16_t id;
-	uint16_t frag_off;
-	uint8_t  ttl;
-	uint8_t  protocol;
-	uint16_t check;
-	uint32_t saddr;
-	uint32_t daddr;
-	/*The options start here. */
-};
-#endif
-
 enum {
 	DEFDATALEN = 56,
 	MAXIPLEN = 60,
@@ -225,8 +182,8 @@ create_icmp_socket(void)
 		sock = socket(AF_INET, SOCK_RAW, 1); /* 1 == ICMP */
 	if (sock < 0) {
 		if (errno == EPERM)
-			bb_simple_error_msg_and_die(bb_msg_perm_denied_are_you_root);
-		bb_simple_perror_msg_and_die(bb_msg_can_not_create_raw_socket);
+			bb_error_msg_and_die(bb_msg_perm_denied_are_you_root);
+		bb_perror_msg_and_die(bb_msg_can_not_create_raw_socket);
 	}
 
 	xmove_fd(sock, pingsock);
@@ -259,7 +216,7 @@ static void ping4(len_and_sockaddr *lsa)
 	/*memset(pkt, 0, sizeof(G.packet)); already is */
 	pkt->icmp_type = ICMP_ECHO;
 	pkt->icmp_id = G.myid;
-	pkt->icmp_cksum = inet_cksum(pkt, sizeof(G.packet));
+	pkt->icmp_cksum = inet_cksum((uint16_t *) pkt, sizeof(G.packet));
 
 	xsendto(pingsock, G.packet, DEFDATALEN + ICMP_MINLEN, &lsa->u.sa, lsa->len);
 
@@ -276,7 +233,7 @@ static void ping4(len_and_sockaddr *lsa)
 #endif
 		if (c < 0) {
 			if (errno != EINTR)
-				bb_simple_perror_msg("recvfrom");
+				bb_perror_msg("recvfrom");
 			continue;
 		}
 		if (c >= 76) {			/* ip + icmp */
@@ -321,7 +278,7 @@ static void ping6(len_and_sockaddr *lsa)
 #endif
 		if (c < 0) {
 			if (errno != EINTR)
-				bb_simple_perror_msg("recvfrom");
+				bb_perror_msg("recvfrom");
 			continue;
 		}
 		if (c >= ICMP_MINLEN) {	/* icmp6_hdr */
@@ -374,11 +331,6 @@ static int common_ping_main(sa_family_t af, char **argv)
 
 	create_icmp_socket(lsa);
 	G.myid = (uint16_t) getpid();
-	/* we can use native-endian ident, but other Unix ping/traceroute
-	 * utils use *big-endian pid*, and e.g. traceroute on our machine may be
-	 * *not* from busybox, idents may collide. Follow the convention:
-	 */
-	G.myid = htons(G.myid);
 #if ENABLE_PING6
 	if (lsa->u.sa.sa_family == AF_INET6)
 		ping6(lsa);
@@ -398,7 +350,7 @@ static int common_ping_main(sa_family_t af, char **argv)
 /* Full(er) version */
 
 /* -c NUM, -t NUM, -w NUM, -W NUM */
-#define OPT_STRING "qvAc:+s:t:+w:+W:+I:np:i:4"IF_PING6("6")
+#define OPT_STRING "qvAc:+s:t:+w:+W:+I:np:4"IF_PING6("6")
 enum {
 	OPT_QUIET = 1 << 0,
 	OPT_VERBOSE = 1 << 1,
@@ -411,9 +363,8 @@ enum {
 	OPT_I = 1 << 8,
 	/*OPT_n = 1 << 9, - ignored */
 	OPT_p = 1 << 10,
-	OPT_i = 1 << 11,
-	OPT_IPV4 = 1 << 12,
-	OPT_IPV6 = (1 << 13) * ENABLE_PING6,
+	OPT_IPV4 = 1 << 11,
+	OPT_IPV6 = (1 << 12) * ENABLE_PING6,
 };
 
 
@@ -431,7 +382,6 @@ struct globals {
 	unsigned long long tsum; /* in us, sum of all times */
 	unsigned cur_us; /* low word only, we don't need more */
 	unsigned deadline_us;
-	unsigned interval_us;
 	unsigned timeout;
 	unsigned sizeof_rcv_packet;
 	char *rcv_packet; /* [datalen + MAXIPLEN + MAXICMPLEN] */
@@ -513,32 +463,27 @@ static void sendping_tail(void (*sp)(int), int size_pkt)
 {
 	int sz;
 
+	CLR((uint16_t)G.ntransmitted % MAX_DUP_CHK);
+	G.ntransmitted++;
+
+	size_pkt += datalen;
+
 	if (G.deadline_us) {
 		unsigned n = G.cur_us - G.deadline_us;
 		if ((int)n >= 0)
 			print_stats_and_exit(0);
 	}
 
-	CLR((uint16_t)G.ntransmitted % MAX_DUP_CHK);
-	G.ntransmitted++;
-	size_pkt += datalen;
-
 	/* sizeof(pingaddr) can be larger than real sa size, but I think
 	 * it doesn't matter */
 	sz = xsendto(pingsock, G.snd_packet, size_pkt, &pingaddr.sa, sizeof(pingaddr));
 	if (sz != size_pkt)
-		bb_simple_error_msg_and_die(bb_msg_write_error);
+		bb_error_msg_and_die(bb_msg_write_error);
 
 	if (pingcount == 0 || G.ntransmitted < pingcount) {
-		/* Didn't send all pings yet - schedule next in -i SEC interval */
-		struct itimerval i;
+		/* Didn't send all pings yet - schedule next in 1s */
 		signal(SIGALRM, sp);
-		/*ualarm(G.interval_us, 0); - does not work for >=1sec on some libc */
-		i.it_interval.tv_sec = 0;
-		i.it_interval.tv_usec = 0;
-		i.it_value.tv_sec = G.interval_us / 1000000;
-		i.it_value.tv_usec = G.interval_us % 1000000;
-		setitimer(ITIMER_REAL, &i, NULL);
+		alarm(PINGINTERVAL);
 	} else { /* -c NN, and all NN are sent */
 		/* Wait for the last ping to come back.
 		 * -W timeout: wait for a response in seconds.
@@ -575,7 +520,7 @@ static void sendping4(int junk UNUSED_PARAM)
 		/* No hton: we'll read it back on the same machine */
 		*(uint32_t*)&pkt->icmp_dun = G.cur_us = monotonic_us();
 
-	pkt->icmp_cksum = inet_cksum(pkt, datalen + ICMP_MINLEN);
+	pkt->icmp_cksum = inet_cksum((uint16_t *) pkt, datalen + ICMP_MINLEN);
 
 	sendping_tail(sendping4, ICMP_MINLEN);
 }
@@ -768,7 +713,7 @@ static void ping4(len_and_sockaddr *lsa)
 	if (source_lsa) {
 		if (setsockopt(pingsock, IPPROTO_IP, IP_MULTICAST_IF,
 				&source_lsa->u.sa, source_lsa->len))
-			bb_simple_error_msg_and_die("can't set multicast source interface");
+			bb_error_msg_and_die("can't set multicast source interface");
 		xbind(pingsock, &source_lsa->u.sa, source_lsa->len);
 	}
 
@@ -802,7 +747,7 @@ static void ping4(len_and_sockaddr *lsa)
 				(struct sockaddr *) &from, &fromlen);
 		if (c < 0) {
 			if (errno != EINTR)
-				bb_simple_perror_msg("recvfrom");
+				bb_perror_msg("recvfrom");
 			continue;
 		}
 		c = unpack4(G.rcv_packet, c, &from);
@@ -883,7 +828,7 @@ static void ping6(len_and_sockaddr *lsa)
 		c = recvmsg(pingsock, &msg, 0);
 		if (c < 0) {
 			if (errno != EINTR)
-				bb_simple_perror_msg("recvfrom");
+				bb_perror_msg("recvfrom");
 			continue;
 		}
 		for (mp = CMSG_FIRSTHDR(&msg); mp; mp = CMSG_NXTHDR(&msg, mp)) {
@@ -940,8 +885,6 @@ static int common_ping_main(int opt, char **argv)
 {
 	len_and_sockaddr *lsa;
 	char *str_s, *str_p;
-	char *str_i = (char*)"1";
-	duration_t interval;
 
 	INIT_G();
 
@@ -949,7 +892,7 @@ static int common_ping_main(int opt, char **argv)
 			OPT_STRING
 			/* exactly one arg; -v and -q don't mix */
 			"\0" "=1:q--v:v--q",
-			&pingcount, &str_s, &opt_ttl, &G.deadline_us, &timeout, &str_I, &str_p, &str_i
+			&pingcount, &str_s, &opt_ttl, &G.deadline_us, &timeout, &str_I, &str_p
 	);
 	if (opt & OPT_s)
 		datalen = xatou16(str_s); // -s
@@ -967,17 +910,8 @@ static int common_ping_main(int opt, char **argv)
 		unsigned d = G.deadline_us < INT_MAX/1000000 ? G.deadline_us : INT_MAX/1000000;
 		G.deadline_us = 1 | ((d * 1000000) + monotonic_us());
 	}
-	interval = parse_duration_str(str_i);
-	if (interval > INT_MAX/1000000)
-		interval = INT_MAX/1000000;
-	G.interval_us = interval * 1000000;
 
 	myid = (uint16_t) getpid();
-	/* we can use native-endian ident, but other Unix ping/traceroute
-	 * utils use *big-endian pid*, and e.g. traceroute on our machine may be
-	 * *not* from busybox, idents may collide. Follow the convention:
-	 */
-	myid = htons(myid);
 	hostname = argv[optind];
 #if ENABLE_PING6
 	{

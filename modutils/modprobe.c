@@ -8,8 +8,9 @@
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
 //config:config MODPROBE
-//config:	bool "modprobe (28 kb)"
+//config:	bool "modprobe (29 kb)"
 //config:	default y
+//config:	select PLATFORM_LINUX
 //config:	help
 //config:	Handle the loading of modules, and their dependencies on a high
 //config:	level.
@@ -235,15 +236,16 @@ static void add_probe(const char *name)
 	}
 }
 
-static int FAST_FUNC config_file_action(struct recursive_state *state,
-		const char *filename,
-		struct stat *statbuf UNUSED_PARAM)
+static int FAST_FUNC config_file_action(const char *filename,
+					struct stat *statbuf UNUSED_PARAM,
+					void *userdata UNUSED_PARAM,
+					int depth)
 {
 	char *tokens[3];
 	parser_t *p;
 	struct module_entry *m;
 	int rc = TRUE;
-	const char *base;
+	const char *base, *ext;
 
 	/* Skip files that begin with a "." */
 	base = bb_basename(filename);
@@ -254,7 +256,7 @@ static int FAST_FUNC config_file_action(struct recursive_state *state,
 	 * that we shouldn't recurse into /etc/modprobe.d/dir/
 	 * _subdirectories_:
 	 */
-	if (state->depth > 1)
+	if (depth > 1)
 		return SKIP; /* stop recursing */
 //TODO: instead, can use dirAction in recursive_action() to SKIP dirs
 //on depth == 1 level. But that's more code...
@@ -263,8 +265,9 @@ static int FAST_FUNC config_file_action(struct recursive_state *state,
 	 * depth==0: read_config("modules.{symbols,alias}") must work,
 	 * "include FILE_NOT_ENDING_IN_CONF" must work too.
 	 */
-	if (state->depth != 0) {
-		if (!is_suffixed_with(base, ".conf"))
+	if (depth != 0) {
+		ext = strrchr(base, '.');
+		if (ext == NULL || strcmp(ext + 1, "conf"))
 			goto error;
 	}
 
@@ -328,7 +331,8 @@ static int FAST_FUNC config_file_action(struct recursive_state *state,
 static int read_config(const char *path)
 {
 	return recursive_action(path, ACTION_RECURSE | ACTION_QUIET,
-				config_file_action, NULL, NULL);
+				config_file_action, NULL, NULL,
+				/*depth:*/ 0);
 }
 
 static const char *humanly_readable_name(struct module_entry *m)
@@ -629,9 +633,8 @@ int modprobe_main(int argc UNUSED_PARAM, char **argv)
 		config_close(parser);
 
 		parser = config_open2("modules.builtin", fopen_for_read);
-		/* this file contains lines like "kernel/fs/binfmt_script.ko" */
 		while (config_read(parser, &s, 1, 1, "# \t", PARSE_NORMAL))
-			get_or_add_modentry(bb_basename(s))->flags |= MODULE_FLAG_BUILTIN;
+			get_or_add_modentry(s)->flags |= MODULE_FLAG_BUILTIN;
 		config_close(parser);
 	}
 
@@ -662,25 +665,6 @@ int modprobe_main(int argc UNUSED_PARAM, char **argv)
 	if (ENABLE_FEATURE_MODUTILS_ALIAS && G.num_unresolved_deps) {
 		read_config("modules.alias");
 		load_modules_dep();
-	}
-
-	/* Handle modprobe.blacklist=module1,module2,... */
-	if (ENABLE_FEATURE_MODPROBE_BLACKLIST) {
-		char *options;
-		char *substr;
-
-		options = parse_and_add_kcmdline_module_options(NULL, "modprobe");
-		while ((substr = strsep(&options, " ")) != NULL) {
-			char *fn = is_prefixed_with(substr, "blacklist=");
-			if (!fn)
-				continue;
-			while ((substr = strsep(&fn, ",")) != NULL) {
-				/* blacklist <modulename> */
-				get_or_add_modentry(substr)->flags |= MODULE_FLAG_BLACKLISTED;
-				DBG("blacklist: %s", substr);
-			}
-		}
-		/*free(options); - WRONG, strsep may have advanced it */
 	}
 
 	rc = 0;

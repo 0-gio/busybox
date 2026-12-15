@@ -7,8 +7,9 @@
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
 //config:config LSUSB
-//config:	bool "lsusb (4.2 kb)"
+//config:	bool "lsusb (3.5 kb)"
 //config:	default y
+//config:	#select PLATFORM_LINUX
 //config:	help
 //config:	lsusb is a utility for displaying information about USB buses in the
 //config:	system and devices connected to them.
@@ -24,9 +25,11 @@
 
 #include "libbb.h"
 
-static int FAST_FUNC fileAction(struct recursive_state *state UNUSED_PARAM,
+static int FAST_FUNC fileAction(
 		const char *fileName,
-		struct stat *statbuf UNUSED_PARAM)
+		struct stat *statbuf UNUSED_PARAM,
+		void *userData UNUSED_PARAM,
+		int depth UNUSED_PARAM)
 {
 	parser_t *parser;
 	char *tokens[4];
@@ -78,8 +81,8 @@ int lsusb_main(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 			ACTION_RECURSE,
 			fileAction,
 			NULL, /* dirAction */
-			NULL /* userData */
-	);
+			NULL, /* userData */
+			0 /* depth */);
 
 	return EXIT_SUCCESS;
 }

@@ -21,13 +21,13 @@
  *  Caveat: this versions of expand and unexpand don't accept tab lists.
  */
 //config:config EXPAND
-//config:	bool "expand (5.1 kb)"
+//config:	bool "expand (5.8 kb)"
 //config:	default y
 //config:	help
 //config:	By default, convert all tabs to spaces.
 //config:
 //config:config UNEXPAND
-//config:	bool "unexpand (5.3 kb)"
+//config:	bool "unexpand (6 kb)"
 //config:	default y
 //config:	help
 //config:	By default, convert only leading sequences of blanks to tabs.
@@ -63,67 +63,38 @@ enum {
 	OPT_ALL         = 1 << 2,
 };
 
-//FIXME: does not work properly with input containing NULs
-//coreutils 8.30 preserves NULs but treats them as chars of width zero:
-//AB<nul><tab>C will expand <tab> to 6 spaces, not 5.
-
 #if ENABLE_EXPAND
 static void expand(FILE *file, unsigned tab_size, unsigned opt)
 {
+	char *line;
 
-	for (;;) {
-		char *line;
+	while ((line = xmalloc_fgets(file)) != NULL) {
+		unsigned char c;
 		char *ptr;
 		char *ptr_strbeg;
-//commented-out code handles NULs, +90 bytes of code, not tested much
-//		size_t linelen;
-//		unsigned len = 0;
 
-//		linelen = 1024 * 1024;
-//		line = xmalloc_fgets_str_len(file, "\n", &linelen);
-		line = xmalloc_fgets(file); //
-		if (!line)
-			break;
 		ptr = ptr_strbeg = line;
-		for (;;) {
-			unsigned char c = *ptr;
-			if (c == '\0') {
-//				size_t rem = line + linelen - ptr;
-//				if (rem > 0) {
-//# if ENABLE_UNICODE_SUPPORT
-//					len += unicode_strwidth(ptr_strbeg);
-//# else
-//					len += ptr - ptr_strbeg;
-//# endif
-//					printf("%s%c", ptr_strbeg, '\0');
-//					memmove(ptr, ptr + 1, rem + 1);
-//					ptr_strbeg = ptr;
-//					linelen--;
-//					continue;
-//				}
-				break;
-			}
+		while ((c = *ptr) != '\0') {
 			if ((opt & OPT_INITIAL) && !isblank(c)) {
 				/* not space or tab */
 				break;
 			}
 			if (c == '\t') {
-				unsigned len = 0; //
+				unsigned len;
 				*ptr = '\0';
 # if ENABLE_UNICODE_SUPPORT
-				len += unicode_strwidth(ptr_strbeg);
+				len = unicode_strwidth(ptr_strbeg);
 # else
-				len += ptr - ptr_strbeg;
+				len = ptr - ptr_strbeg;
 # endif
 				len = tab_size - (len % tab_size);
 				/*while (ptr[1] == '\t') { ptr++; len += tab_size; } - can handle many tabs at once */
 				printf("%s%*s", ptr_strbeg, len, "");
-//				len = 0;
 				ptr_strbeg = ptr + 1;
 			}
 			ptr++;
 		}
-		fputs_stdout(ptr_strbeg);
+		fputs(ptr_strbeg, stdout);
 		free(line);
 	}
 }
@@ -160,7 +131,7 @@ static void unexpand(FILE *file, unsigned tab_size, unsigned opt)
 					putchar('\t');
 			}
 
-			if (!(opt & OPT_ALL) && ptr != line) {
+			if ((opt & OPT_INITIAL) && ptr != line) {
 				printf("%*s%s", len, "", ptr);
 				break;
 			}
@@ -207,13 +178,13 @@ int expand_main(int argc UNUSED_PARAM, char **argv)
 				"ft:a"
 				"\0"
 				"ta" /* -t NUM sets -a */,
-				"first-only\0"       No_argument       "f"
+				"first-only\0"       No_argument       "i"
 				"tabs\0"             Required_argument "t"
 				"all\0"              No_argument       "a"
 				, &opt_t
 		);
-		/* -t implies -a, but an explicit -f overrides */
-		if (opt & OPT_INITIAL) opt &= ~OPT_ALL;
+		/* -f --first-only is the default */
+		if (!(opt & OPT_ALL)) opt |= OPT_INITIAL;
 	}
 	tab_size = xatou_range(opt_t, 1, UINT_MAX);
 
@@ -247,7 +218,7 @@ int expand_main(int argc UNUSED_PARAM, char **argv)
 	/* Now close stdin also */
 	/* (if we didn't read from it, it's a no-op) */
 	if (fclose(stdin))
-		bb_simple_perror_msg_and_die(bb_msg_standard_input);
+		bb_perror_msg_and_die(bb_msg_standard_input);
 
 	fflush_stdout_and_exit(exit_status);
 }

@@ -152,7 +152,7 @@ static int catv(unsigned opts, char **argv)
 				eol_seen = (c == eol_char);
 #endif
 				visible(c, buf, opts);
-				fputs_stdout(buf);
+				fputs(buf, stdout);
 			}
 		}
 		if (ENABLE_FEATURE_CLEAN_UP && fd)
@@ -195,20 +195,18 @@ int cat_main(int argc UNUSED_PARAM, char **argv)
 # define CAT_OPT_b (1<<1)
 	if (opts & (CAT_OPT_n|CAT_OPT_b)) { /* -n or -b */
 		struct number_state ns;
-		int exitcode;
 
 		ns.width = 6;
 		ns.start = 1;
 		ns.inc = 1;
 		ns.sep = "\t";
-		ns.empty_str = NULL;
+		ns.empty_str = "\n";
 		ns.all = !(opts & CAT_OPT_b); /* -n without -b */
 		ns.nonempty = (opts & CAT_OPT_b); /* -b (with or without -n) */
-		exitcode = EXIT_SUCCESS;
 		do {
-			exitcode |= print_numbered_lines(&ns, *argv);
+			print_numbered_lines(&ns, *argv);
 		} while (*++argv);
-		fflush_stdout_and_exit(exitcode);
+		fflush_stdout_and_exit(EXIT_SUCCESS);
 	}
 	/*opts >>= 2;*/
 #endif

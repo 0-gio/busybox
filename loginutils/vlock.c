@@ -120,7 +120,7 @@ int vlock_main(int argc UNUSED_PARAM, char **argv)
 		if (ask_and_check_password(pw) > 0) {
 			break;
 		}
-		pause_after_failed_login();
+		bb_do_delay(LOGIN_FAIL_DELAY);
 		puts("Incorrect password");
 	}
 

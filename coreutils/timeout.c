@@ -28,7 +28,7 @@
  * rewrite  14-11-2008 vda
  */
 //config:config TIMEOUT
-//config:	bool "timeout (6 kb)"
+//config:	bool "timeout (5.5 kb)"
 //config:	default y
 //config:	help
 //config:	Runs a program and watches it. If it does not terminate in
@@ -39,28 +39,12 @@
 //kbuild:lib-$(CONFIG_TIMEOUT) += timeout.o
 
 //usage:#define timeout_trivial_usage
-//usage:       "[-s SIG] [-k KILL_SECS] SECS PROG ARGS"
+//usage:       "[-t SECS] [-s SIG] PROG ARGS"
 //usage:#define timeout_full_usage "\n\n"
-//usage:       "Run PROG. Send SIG to it if it is not gone in SECS seconds.\n"
-//usage:       "Default SIG: TERM."
-//usage:       "If it still exists in KILL_SECS seconds, send KILL.\n"
+//usage:       "Runs PROG. Sends SIG to it if it is not gone in SECS seconds.\n"
+//usage:       "Defaults: SECS: 10, SIG: TERM."
 
 #include "libbb.h"
-
-static NOINLINE int timeout_wait(int timeout, pid_t pid)
-{
-	/* Just sleep(HUGE_NUM); kill(parent) may kill wrong process! */
-	while (1) {
-		sleep1();
-		if (--timeout <= 0)
-			break;
-		if (kill(pid, 0)) {
-			/* process is gone */
-			return EXIT_SUCCESS;
-		}
-	}
-	return EXIT_FAILURE;
-}
 
 int timeout_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int timeout_main(int argc UNUSED_PARAM, char **argv)
@@ -68,35 +52,22 @@ int timeout_main(int argc UNUSED_PARAM, char **argv)
 	int signo;
 	int status;
 	int parent = 0;
-	int timeout;
-	int kill_timeout;
+	int timeout = 10;
 	pid_t pid;
 #if !BB_MMU
 	char *sv1, *sv2;
 #endif
 	const char *opt_s = "TERM";
-	char *opt_k = NULL;
 
 	/* -p option is not documented, it is needed to support NOMMU. */
 
 	/* -t SECONDS; -p PARENT_PID */
 	/* '+': stop at first non-option */
-	getopt32(argv, "+s:k:" USE_FOR_NOMMU("p:+"), &opt_s, &opt_k, &parent);
+	getopt32(argv, "+s:t:+" USE_FOR_NOMMU("p:+"), &opt_s, &timeout, &parent);
 	/*argv += optind; - no, wait for bb_daemonize_or_rexec! */
-
 	signo = get_signum(opt_s);
 	if (signo < 0)
 		bb_error_msg_and_die("unknown signal '%s'", opt_s);
-
-	kill_timeout = 0;
-	if (opt_k)
-		kill_timeout = parse_duration_str(opt_k);
-
-	if (!argv[optind])
-		bb_show_usage();
-	timeout = parse_duration_str(argv[optind++]);
-	if (!argv[optind]) /* no PROG? */
-		bb_show_usage();
 
 	/* We want to create a grandchild which will watch
 	 * and kill the grandparent. Other methods:
@@ -104,10 +75,12 @@ int timeout_main(int argc UNUSED_PARAM, char **argv)
 	 * (example: "tcpsvd 0.0.0.0 1234 timeout service_prog" -
 	 * it's better if service_prog is a child of tcpsvd!),
 	 * making child watch parent results in programs having
-	 * unexpected children.	*/
+	 * unexpected children. */
 
 	if (parent) /* we were re-execed, already grandchild */
 		goto grandchild;
+	if (!argv[optind]) /* no PROG? */
+		bb_show_usage();
 
 #if !BB_MMU
 	sv1 = argv[optind];
@@ -125,16 +98,17 @@ int timeout_main(int argc UNUSED_PARAM, char **argv)
 		bb_daemonize_or_rexec(0, argv);
 		/* Here we are grandchild. Sleep, then kill grandparent */
  grandchild:
-		if (timeout_wait(timeout, parent) == EXIT_SUCCESS)
-			return EXIT_SUCCESS;
-		kill(parent, signo);
-
-		if (kill_timeout > 0) {
-			if (timeout_wait(kill_timeout, parent) == EXIT_SUCCESS)
+		/* Just sleep(HUGE_NUM); kill(parent) may kill wrong process! */
+		while (1) {
+			sleep(1);
+			if (--timeout <= 0)
+				break;
+			if (kill(parent, 0)) {
+				/* process is gone */
 				return EXIT_SUCCESS;
-			kill(parent, SIGKILL);
+			}
 		}
-
+		kill(parent, signo);
 		return EXIT_SUCCESS;
 	}
 

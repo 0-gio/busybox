@@ -6,7 +6,7 @@
  * Licensed under GPLv2, see file LICENSE in this source tree.
  */
 //config:config REV
-//config:	bool "rev (4.4 kb)"
+//config:	bool "rev (4.5 kb)"
 //config:	default y
 //config:	help
 //config:	Reverse lines of a file or files.
@@ -108,8 +108,7 @@ int rev_main(int argc UNUSED_PARAM, char **argv)
 #else
 			strrev(buf, strlen(buf));
 #endif
-			fputs_stdout(buf);
-			pos = 0;
+			fputs(buf, stdout);
 		}
 		fclose(fp);
 	} while (*argv);

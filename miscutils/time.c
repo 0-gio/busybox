@@ -10,7 +10,7 @@
  * Heavily modified for busybox by Erik Andersen <andersen@codepoet.org>
  */
 //config:config TIME
-//config:	bool "time (6.8 kb)"
+//config:	bool "time (7 kb)"
 //config:	default y
 //config:	help
 //config:	The time command runs the specified program with the given arguments.
@@ -32,13 +32,6 @@
 //usage:     "\n	-a	Append (else overwrite)"
 
 #include "libbb.h"
-
-#ifndef HAVE_WAIT3
-static pid_t wait3(int *status, int options, struct rusage *rusage)
-{
-	return wait4(-1, status, options, rusage);
-}
-#endif
 
 /* Information on the resources used by a child process.  */
 typedef struct {
@@ -95,7 +88,7 @@ static void resuse_end(pid_t pid, resource_t *resp)
 	 * returns the child process, set the time the command finished. */
 	while ((caught = wait3(&resp->waitstatus, 0, &resp->ru)) != pid) {
 		if (caught == -1 && errno != EINTR) {
-			bb_simple_perror_msg("wait");
+			bb_perror_msg("wait");
 			return;
 		}
 	}
@@ -118,10 +111,6 @@ static void printargv(char *const *argv)
    This is funky since the pagesize could be less than 1K.
    Note: Some machines express getrusage statistics in terms of K,
    others in terms of pages.  */
-#ifdef BB_ARCH_FIXED_PAGESIZE
-# define pagesize BB_ARCH_FIXED_PAGESIZE
-# define ptok(pagesize, pages) ptok(pages)
-#endif
 static unsigned long ptok(const unsigned pagesize, const unsigned long pages)
 {
 	unsigned long tmp;
@@ -135,7 +124,6 @@ static unsigned long ptok(const unsigned pagesize, const unsigned long pages)
 	tmp = pages * pagesize; /* Larger first, */
 	return tmp / 1024;      /* then smaller.  */
 }
-#undef pagesize
 
 /* summarize: Report on the system use of a command.
 
@@ -189,7 +177,7 @@ static void summarize(const char *fmt, char **command, resource_t *resp)
 {
 	unsigned vv_ms;     /* Elapsed virtual (CPU) milliseconds */
 	unsigned cpu_ticks; /* Same, in "CPU ticks" */
-	unsigned pagesize = bb_getpagesize();
+	unsigned pagesize = getpagesize();
 
 	/* Impossible: we do not use WUNTRACED flag in wait()...
 	if (WIFSTOPPED(resp->waitstatus))
