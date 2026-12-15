@@ -6,7 +6,7 @@ PATH=$bindir:$PATH
 
 # Run old-style test.
 
-function run_applet_testcase
+run_applet_testcase()
 {
 	local applet=$1
 	local testcase=$2
@@ -33,16 +33,15 @@ function run_applet_testcase
 
 	rm -rf tmp
 	mkdir -p tmp
-	pushd tmp >/dev/null
+	pushd tmp > /dev/null
 
-	d=$srcdir sh -x -e $testcase >.logfile.txt 2>&1
+	d=$srcdir sh -x -e $testcase >.logfile.txt 2>&1 || status=$?
 
-	if [ $? != 0 ] ; then
+	if [ $status -ne 0 ] ; then
 		echo FAIL: $testname
 		if [ $verbose -gt 0 ]; then
 			cat .logfile.txt
-			#exit 1;
-		fi;
+		fi
 		status=$?
 	else
 		echo PASS: $testname
@@ -50,13 +49,13 @@ function run_applet_testcase
 		status=$?
 	fi
 
-	popd >/dev/null
+	popd > /dev/null
 	rm -rf tmp
 
 	return $status
 }
 
-run_applet_tests ()
+run_applet_tests()
 {
 	local applet=$1
 
@@ -95,10 +94,20 @@ fi
 
 # Populate a directory with links to all busybox applets
 
-LINKSDIR="${bindir}/runtest-tempdir-links"
+LINKSDIR="$bindir/runtest-tempdir-links"
+implemented=$($bindir/busybox 2>&1 |
+	while read line
+	do
+		if test x"$line" = x"Currently defined functions:"
+		then
+			xargs | sed 's/,//g'
+			break
+		fi
+	done
+	)
 rm -rf "$LINKSDIR" 2>/dev/null
 mkdir "$LINKSDIR"
-for i in $(sed 's@/[a-z0-9/\[]*/@@' $bindir/busybox.links)
+for i in $implemented
 do
 	ln -s $bindir/busybox "$LINKSDIR"/$i
 done
@@ -122,14 +131,18 @@ for applet in $applets; do
 	applet=$(echo "$applet" | sed -n 's/\.tests$//p')
 	if [ ${#applet} -ne 0 ]
 	then
-		if [ ! -h "$LINKSDIR/$applet" ]
+		if [ ! -h "$LINKSDIR/$applet" ] && [ "${applet:0:4}" != "all_" ]
 		then
 			echo "SKIPPED: $applet (not built)"
 			continue
 		fi
-		PATH="$LINKSDIR":$srcdir:$bindir:$PATH \
-			"${srcdir:-.}/$applet".tests
-		if [ $? -ne 0 ]; then status=1; fi
+		if PATH="$LINKSDIR":$srcdir:$bindir:$PATH \
+				"${srcdir:-.}/$applet".tests
+		then
+			:
+		else
+			status=1
+		fi
 	fi
 
 done

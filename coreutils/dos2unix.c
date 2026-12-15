@@ -1,3 +1,4 @@
+/* vi: set sw=4 ts=4: */
 /*
  * dos2unix for BusyBox
  *
@@ -8,113 +9,103 @@
  *
  * dos2unix filters reading input from stdin and writing output to stdout.
  *
- *  Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
+ * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
 */
 
-#include <string.h>
-#include <unistd.h>
-#include <stdint.h>
-#include <fcntl.h>
-#include <sys/time.h>
-#include "busybox.h"
+#include "libbb.h"
 
-#define CT_UNIX2DOS     1
-#define CT_DOS2UNIX     2
-#define tempFn bb_common_bufsiz1
+enum {
+	CT_UNIX2DOS = 1,
+	CT_DOS2UNIX
+};
 
 /* if fn is NULL then input is stdin and output is stdout */
-static int convert(char *fn, int ConvType)
+static int convert(char *fn, int conv_type)
 {
-	int c, fd;
 	FILE *in, *out;
+	int i;
+#define name_buf bb_common_bufsiz1
 
+	in = stdin;
+	out = stdout;
 	if (fn != NULL) {
-		in = bb_xfopen(fn, "rw");
+		in = xfopen(fn, "rw");
 		/*
-		The file is then created with mode read/write and
-		permissions 0666 for glibc 2.0.6 and earlier or
-		0600  for glibc  2.0.7 and  later. 
-		*/
-		snprintf(tempFn, sizeof(tempFn), "%sXXXXXX", fn);
-		/*
-		sizeof tempFn is 4096, so it should be big enough to hold the full
-		path. however if the output is truncated the subsequent call to
-		mkstemp would fail.
-		*/
-		if ((fd = mkstemp(&tempFn[0])) == -1 || chmod(tempFn, 0600) == -1) {
+		   The file is then created with mode read/write and
+		   permissions 0666 for glibc 2.0.6 and earlier or
+		   0600 for glibc 2.0.7 and later.
+		 */
+		snprintf(name_buf, sizeof(name_buf), "%sXXXXXX", fn);
+		i = mkstemp(&name_buf[0]);
+		if (i == -1 || chmod(name_buf, 0600) == -1) {
 			bb_perror_nomsg_and_die();
 		}
-		out = fdopen(fd, "w+");
+		out = fdopen(i, "w+");
 		if (!out) {
-			close(fd);
-			remove(tempFn);
+			close(i);
+			remove(name_buf);
+			return -2;
 		}
-	} else {
-		in = stdin;
-		out = stdout;
 	}
 
-	while ((c = fgetc(in)) != EOF) {
-		if (c == '\r')
+	while ((i = fgetc(in)) != EOF) {
+		if (i == '\r')
 			continue;
-		if (c == '\n') {
-			if (ConvType == CT_UNIX2DOS)
+		if (i == '\n') {
+			if (conv_type == CT_UNIX2DOS)
 				fputc('\r', out);
 			fputc('\n', out);
 			continue;
 		}
-		fputc(c, out);
+		fputc(i, out);
 	}
 
 	if (fn != NULL) {
 		if (fclose(in) < 0 || fclose(out) < 0) {
 			bb_perror_nomsg();
-			remove(tempFn);
+			remove(name_buf);
 			return -2;
-	    }
-	
+		}
 		/* Assume they are both on the same filesystem (which
-		* should be true since we put them into the same directory
-		* so we _should_ be ok, but you never know... */
-		if (rename(tempFn, fn) < 0) {
-			bb_perror_msg("cannot rename '%s' as '%s'", tempFn, fn);
+		 * should be true since we put them into the same directory
+		 * so we _should_ be ok, but you never know... */
+		if (rename(name_buf, fn) < 0) {
+			bb_perror_msg("cannot rename '%s' as '%s'", name_buf, fn);
 			return -1;
-	    }
+		}
 	}
 
 	return 0;
 }
 
-int dos2unix_main(int argc, char *argv[])
+int dos2unix_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
+int dos2unix_main(int argc, char **argv)
 {
-	int ConvType;
-	int o;
+	int o, conv_type;
 
 	/* See if we are supposed to be doing dos2unix or unix2dos */
-	if (argv[0][0]=='d') {
-	    ConvType = CT_DOS2UNIX;  /*2*/
+	if (applet_name[0] == 'd') {
+		conv_type = CT_DOS2UNIX;	/* 2 */
 	} else {
-	    ConvType = CT_UNIX2DOS;  /*1*/
+		conv_type = CT_UNIX2DOS;	/* 1 */
 	}
-	/* -u and -d are mutally exclusive */
-	bb_opt_complementally = "?:u--d:d--u";
-	/* process parameters */
-	/* -u convert to unix */
-	/* -d convert to dos  */
-	o = bb_getopt_ulflags(argc, argv, "du");
+
+	/* -u convert to unix, -d convert to dos */
+	opt_complementary = "u--d:d--u"; /* mutually exclusive */
+	o = getopt32(argv, "du");
 
 	/* Do the conversion requested by an argument else do the default
 	 * conversion depending on our name.  */
 	if (o)
-		ConvType = o;
+		conv_type = o;
 
-	if (optind < argc) {
-		while(optind < argc)
-			if ((o = convert(argv[optind++], ConvType)) < 0)
-				break;
-	}
-	else
-		o = convert(NULL, ConvType);
+	do {
+		/* might be convert(NULL) if there is no filename given */
+		o = convert(argv[optind], conv_type);
+		if (o < 0)
+			break;
+		optind++;
+	} while (optind < argc);
 
 	return o;
 }
