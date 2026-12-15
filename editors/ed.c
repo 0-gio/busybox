@@ -7,6 +7,21 @@
  * The "ed" built-in command (much simplified)
  */
 
+//config:config ED
+//config:	bool "ed"
+//config:	default y
+//config:	help
+//config:	  The original 1970's Unix text editor, from the days of teletypes.
+//config:	  Small, simple, evil. Part of SUSv3. If you're not already using
+//config:	  this, you don't need it.
+
+//kbuild:lib-$(CONFIG_ED) += ed.o
+
+//applet:IF_ED(APPLET(ed, BB_DIR_BIN, BB_SUID_DROP))
+
+//usage:#define ed_trivial_usage ""
+//usage:#define ed_full_usage ""
+
 #include "libbb.h"
 
 typedef struct LINE {
@@ -451,7 +466,7 @@ static void subCommand(const char *cmd, int num1, int num2)
 
 		/*
 		 * The new string is larger, so allocate a new line
-		 * structure and use that.  Link it in in place of
+		 * structure and use that.  Link it in place of
 		 * the old line structure.
 		 */
 		nlp = xmalloc(sizeof(LINE) + lp->len + deltaLen);
@@ -671,7 +686,7 @@ static int readLines(const char *file, int num)
 
 	fd = open(file, 0);
 	if (fd < 0) {
-		perror(file);
+		bb_simple_perror_msg(file);
 		return FALSE;
 	}
 
@@ -721,7 +736,7 @@ static int readLines(const char *file, int num)
 	} while (cc > 0);
 
 	if (cc < 0) {
-		perror(file);
+		bb_simple_perror_msg(file);
 		close(fd);
 		return FALSE;
 	}
@@ -761,7 +776,7 @@ static int writeLines(const char *file, int num1, int num2)
 
 	fd = creat(file, 0666);
 	if (fd < 0) {
-		perror(file);
+		bb_simple_perror_msg(file);
 		return FALSE;
 	}
 
@@ -776,7 +791,7 @@ static int writeLines(const char *file, int num1, int num2)
 
 	while (num1++ <= num2) {
 		if (full_write(fd, lp->data, lp->len) != lp->len) {
-			perror(file);
+			bb_simple_perror_msg(file);
 			close(fd);
 			return FALSE;
 		}
@@ -786,7 +801,7 @@ static int writeLines(const char *file, int num1, int num2)
 	}
 
 	if (close(fd) < 0) {
-		perror(file);
+		bb_simple_perror_msg(file);
 		return FALSE;
 	}
 

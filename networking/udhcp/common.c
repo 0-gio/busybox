@@ -64,10 +64,7 @@ const struct dhcp_optflag dhcp_optflags[] = {
 #endif
 	{ OPTION_STRING                           , 0xd1 }, /* DHCP_PXE_CONF_FILE */
 	{ OPTION_STRING                           , 0xd2 }, /* DHCP_PXE_PATH_PREFIX */
-#if ENABLE_FEATURE_UDHCP_RFC5969
 	{ OPTION_6RD                              , 0xd4 }, /* DHCP_6RD           */
-//	{ OPTION_6RD                              , 0x96 }, /* DHCP_COMCAST_6RD   */
-#endif
 	{ OPTION_STATIC_ROUTES | OPTION_LIST      , 0xf9 }, /* DHCP_MS_STATIC_ROUTES */
 	{ OPTION_STRING                           , 0xfc }, /* DHCP_WPAD          */
 
@@ -135,10 +132,7 @@ const char dhcp_option_strings[] ALIGN1 =
 #endif
 	"pxeconffile" "\0" /* DHCP_PXE_CONF_FILE  */
 	"pxepathprefix" "\0" /* DHCP_PXE_PATH_PREFIX  */
-#if ENABLE_FEATURE_UDHCP_RFC5969
 	"ip6rd" "\0"       /* DHCP_6RD            */
-//	"ip6rd" "\0"       /* DHCP_COMCAST_6RD    */
-#endif
 	"msstaticroutes""\0"/* DHCP_MS_STATIC_ROUTES */
 	"wpad" "\0"        /* DHCP_WPAD           */
 	;
@@ -168,9 +162,7 @@ const uint8_t dhcp_option_lengths[] ALIGN1 = {
 	[OPTION_S32] =     4,
 	/* Just like OPTION_STRING, we use minimum length here */
 	[OPTION_STATIC_ROUTES] = 5,
-#if ENABLE_FEATURE_UDHCP_RFC5969
 	[OPTION_6RD] =    22,  /* ignored by udhcp_str2optset */
-#endif
 };
 
 

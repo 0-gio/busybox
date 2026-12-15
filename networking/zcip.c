@@ -31,14 +31,13 @@
 //usage:     "\n	-q		Quit after obtaining address"
 //usage:     "\n	-r 169.254.x.x	Request this address first"
 //usage:     "\n	-l x.x.0.0	Use this range instead of 169.254"
-//usage:     "\n	-p FILE		Create pidfile"
 //usage:     "\n	-v		Verbose"
+//usage:     "\n"
+//usage:     "\n$LOGGING=none		Suppress logging"
+//usage:     "\n$LOGGING=syslog 	Log to syslog"
 //usage:     "\n"
 //usage:     "\nWith no -q, runs continuously monitoring for ARP conflicts,"
 //usage:     "\nexits only on I/O errors (link down etc)"
-
-/* Override ENABLE_FEATURE_PIDFILE */
-#define WANT_PIDFILE 1
 
 #include "libbb.h"
 #include <netinet/ether.h>
@@ -93,14 +92,10 @@ struct globals {
 	struct sockaddr saddr;
 	struct ether_addr eth_addr;
 	uint32_t localnet_ip;
-	int verbose;
-	char *pidfile;
 } FIX_ALIASING;
 #define G (*(struct globals*)&bb_common_bufsiz1)
 #define saddr    (G.saddr   )
 #define eth_addr (G.eth_addr)
-#define verbose  (G.verbose )
-#define pidfile  (G.pidfile )
 #define INIT_G() do { } while (0)
 
 
@@ -179,8 +174,7 @@ static int run(char *argv[3], const char *param, struct in_addr *ip)
 		xsetenv("ip", addr);
 		fmt -= 3;
 	}
-	if (verbose)
-		bb_info_msg(fmt, argv[2], argv[0], addr);
+	bb_info_msg(fmt, argv[2], argv[0], addr);
 
 	status = spawn_and_wait(argv + 1);
 	if (status < 0) {
@@ -198,12 +192,6 @@ static int run(char *argv[3], const char *param, struct in_addr *ip)
 static ALWAYS_INLINE unsigned random_delay_ms(unsigned secs)
 {
 	return rand() % (secs * 1000);
-}
-
-static void zcip_shutdown(int sig UNUSED_PARAM)
-{
-	remove_pidfile(pidfile);
-	exit(EXIT_SUCCESS);
 }
 
 /**
@@ -228,6 +216,7 @@ int zcip_main(int argc UNUSED_PARAM, char **argv)
 		unsigned nprobes;
 		unsigned nclaims;
 		int ready;
+		int verbose;
 	} L;
 #define null_ip    (L.null_ip   )
 #define null_addr  (L.null_addr )
@@ -238,6 +227,7 @@ int zcip_main(int argc UNUSED_PARAM, char **argv)
 #define nprobes    (L.nprobes   )
 #define nclaims    (L.nclaims   )
 #define ready      (L.ready     )
+#define verbose    (L.verbose   )
 
 	memset(&L, 0, sizeof(L));
 	INIT_G();
@@ -247,7 +237,7 @@ int zcip_main(int argc UNUSED_PARAM, char **argv)
 	// parse commandline: prog [options] ifname script
 	// exactly 2 args; -v accumulates and implies -f
 	opt_complementary = "=2:vv:vf";
-	opts = getopt32(argv, "fqr:l:p:v", &r_opt, &l_opt, &pidfile, &verbose);
+	opts = getopt32(argv, "fqr:l:v", &r_opt, &l_opt, &verbose);
 #if !BB_MMU
 	// on NOMMU reexec early (or else we will rerun things twice)
 	if (!FOREGROUND)
@@ -262,6 +252,8 @@ int zcip_main(int argc UNUSED_PARAM, char **argv)
 		openlog(applet_name, 0, LOG_DAEMON);
 		logmode |= LOGMODE_SYSLOG;
 	}
+	bb_logenv_override();
+
 	{ // -l n.n.n.n
 		struct in_addr net;
 		if (inet_aton(l_opt, &net) == 0
@@ -278,7 +270,6 @@ int zcip_main(int argc UNUSED_PARAM, char **argv)
 			bb_error_msg_and_die("invalid link address");
 		}
 	}
-
 	argv += optind - 1;
 
 	/* Now: argv[0]:junk argv[1]:intf argv[2]:script argv[3]:NULL */
@@ -332,12 +323,8 @@ int zcip_main(int argc UNUSED_PARAM, char **argv)
 #if BB_MMU
 		bb_daemonize(0 /*was: DAEMON_CHDIR_ROOT*/);
 #endif
-		if (verbose)
-			bb_info_msg("start, interface %s", argv_intf);
+		bb_info_msg("start, interface %s", argv_intf);
 	}
-
-	write_pidfile(pidfile);
-	bb_signals(BB_FATAL_SIGS, zcip_shutdown);
 
 	// run the dynamic address negotiation protocol,
 	// restarting after address conflicts:
@@ -383,7 +370,7 @@ int zcip_main(int argc UNUSED_PARAM, char **argv)
 
 		default:
 			//bb_perror_msg("poll"); - done in safe_poll
-			goto die;
+			return EXIT_FAILURE;
 
 		// timeout
 		case 0:
@@ -450,10 +437,8 @@ int zcip_main(int argc UNUSED_PARAM, char **argv)
 
 					// NOTE: all other exit paths
 					// should deconfig ...
-					if (QUIT) {
-						xfunc_error_retval = EXIT_SUCCESS;
-						goto die;
-					}
+					if (QUIT)
+						return EXIT_SUCCESS;
 				}
 				break;
 			case DEFEND:
@@ -498,15 +483,14 @@ int zcip_main(int argc UNUSED_PARAM, char **argv)
 					if (ready) {
 						run(argv, "deconfig", &ip);
 					}
-					goto die;
+					return EXIT_FAILURE;
 				}
 				continue;
 			}
 
 			// read ARP packet
 			if (safe_read(sock_fd, &p, sizeof(p)) < 0) {
-				bb_perror_msg(bb_msg_read_error);
-				goto die;
+				bb_perror_msg_and_die(bb_msg_read_error);
 			}
 			if (p.eth.ether_type != htons(ETHERTYPE_ARP))
 				continue;
@@ -537,7 +521,7 @@ int zcip_main(int argc UNUSED_PARAM, char **argv)
 			target_ip_conflict = 0;
 
 			if (memcmp(&p.arp.arp_sha, &eth_addr, ETH_ALEN) != 0) {
-				if (memcmp(p.arp.arp_spa, &ip.s_addr, sizeof(struct in_addr)) == 0) {
+				if (memcmp(p.arp.arp_spa, &ip.s_addr, sizeof(struct in_addr))) {
 					/* A probe or reply with source_ip == chosen ip */
 					source_ip_conflict = 1;
 				}
@@ -613,10 +597,5 @@ int zcip_main(int argc UNUSED_PARAM, char **argv)
 			break; // case 1 (packets arriving)
 		} // switch poll
 	} // while (1)
-
-die:
-	remove_pidfile(pidfile);
-	xfunc_die();
-
 #undef argv_intf
 }
