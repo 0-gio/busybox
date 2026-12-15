@@ -7,14 +7,9 @@
  *
  * Licensed under GPLv2, see file LICENSE in this source tree.
  */
+
 #include "libbb.h"
 #include "inet_common.h"
-
-#if 0
-# define dbg(...) bb_error_msg(__VA_ARGS__)
-#else
-# define dbg(...) ((void)0)
-#endif
 
 int FAST_FUNC INET_resolve(const char *name, struct sockaddr_in *s_in, int hostfirst)
 {
@@ -38,7 +33,9 @@ int FAST_FUNC INET_resolve(const char *name, struct sockaddr_in *s_in, int hostf
 	}
 	/* If we expect this to be a hostname, try hostname database first */
 	if (hostfirst) {
-		dbg("gethostbyname(%s)", name);
+#ifdef DEBUG
+		bb_error_msg("gethostbyname(%s)", name);
+#endif
 		hp = gethostbyname(name);
 		if (hp) {
 			memcpy(&s_in->sin_addr, hp->h_addr_list[0],
@@ -48,7 +45,9 @@ int FAST_FUNC INET_resolve(const char *name, struct sockaddr_in *s_in, int hostf
 	}
 #if ENABLE_FEATURE_ETC_NETWORKS
 	/* Try the NETWORKS database to see if this is a known network. */
-	dbg("getnetbyname(%s)", name);
+#ifdef DEBUG
+	bb_error_msg("getnetbyname(%s)", name);
+#endif
 	np = getnetbyname(name);
 	if (np) {
 		s_in->sin_addr.s_addr = htonl(np->n_net);
@@ -62,8 +61,8 @@ int FAST_FUNC INET_resolve(const char *name, struct sockaddr_in *s_in, int hostf
 #ifdef DEBUG
 	res_init();
 	_res.options |= RES_DEBUG;
+	bb_error_msg("gethostbyname(%s)", name);
 #endif
-	dbg("gethostbyname(%s)", name);
 	hp = gethostbyname(name);
 	if (!hp) {
 		return -1;
@@ -94,12 +93,17 @@ char* FAST_FUNC INET_rresolve(struct sockaddr_in *s_in, int numeric, uint32_t ne
 	smallint is_host;
 
 	if (s_in->sin_family != AF_INET) {
-		dbg("rresolve: unsupported address family %d!",	s_in->sin_family);
+#ifdef DEBUG
+		bb_error_msg("rresolve: unsupported address family %d!",
+				s_in->sin_family);
+#endif
 		errno = EAFNOSUPPORT;
 		return NULL;
 	}
 	nip = s_in->sin_addr.s_addr;
-	dbg("rresolve: %08x mask:%08x num:%08x", (unsigned)nip, netmask, numeric);
+#ifdef DEBUG
+	bb_error_msg("rresolve: %08x mask:%08x num:%08x", (unsigned)nip, netmask, numeric);
+#endif
 	if (numeric & 0x0FFF)
 		return xmalloc_sockaddr2dotted_noport((void*)s_in);
 	if (nip == INADDR_ANY) {
@@ -113,8 +117,10 @@ char* FAST_FUNC INET_rresolve(struct sockaddr_in *s_in, int numeric, uint32_t ne
 	pn = cache;
 	while (pn) {
 		if (pn->nip == nip && pn->is_host == is_host) {
-			dbg("rresolve: found %s %08x in cache",
+#ifdef DEBUG
+			bb_error_msg("rresolve: found %s %08x in cache",
 				(is_host ? "host" : "net"), (unsigned)nip);
+#endif
 			return xstrdup(pn->name);
 		}
 		pn = pn->next;
@@ -122,18 +128,19 @@ char* FAST_FUNC INET_rresolve(struct sockaddr_in *s_in, int numeric, uint32_t ne
 
 	name = NULL;
 	if (is_host) {
-		dbg("sockaddr2host_noport(%08x)", (unsigned)nip);
+#ifdef DEBUG
+		bb_error_msg("sockaddr2host_noport(%08x)", (unsigned)nip);
+#endif
 		name = xmalloc_sockaddr2host_noport((void*)s_in);
-	}
-#if ENABLE_FEATURE_ETC_NETWORKS
-	else {
+	} else if (ENABLE_FEATURE_ETC_NETWORKS) {
 		struct netent *np;
-		dbg("getnetbyaddr(%08x)", (unsigned)ntohl(nip));
+#ifdef DEBUG
+		bb_error_msg("getnetbyaddr(%08x)", (unsigned)ntohl(nip));
+#endif
 		np = getnetbyaddr(ntohl(nip), AF_INET);
 		if (np)
 			name = xstrdup(np->n_name);
 	}
-#endif
 	if (!name)
 		name = xmalloc_sockaddr2dotted_noport((void*)s_in);
 
@@ -176,8 +183,10 @@ int FAST_FUNC INET6_resolve(const char *name, struct sockaddr_in6 *sin6)
 char* FAST_FUNC INET6_rresolve(struct sockaddr_in6 *sin6, int numeric)
 {
 	if (sin6->sin6_family != AF_INET6) {
-		dbg("rresolve: unsupported address family %d!",
+#ifdef DEBUG
+		bb_error_msg("rresolve: unsupported address family %d!",
 				sin6->sin6_family);
+#endif
 		errno = EAFNOSUPPORT;
 		return NULL;
 	}

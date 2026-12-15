@@ -3,13 +3,14 @@
  *
  * Licensed under GPLv2, see file LICENSE in this source tree.
  */
+
 //config:config UEVENT
-//config:	bool "uevent (3.2 kb)"
+//config:	bool "uevent"
 //config:	default y
 //config:	select PLATFORM_LINUX
 //config:	help
-//config:	uevent is a netlink listener for kernel uevent notifications
-//config:	sent via netlink. It is usually used for dynamic device creation.
+//config:	  uevent is a netlink listener for kernel uevent notifications
+//config:	  sent via netlink. It is usually used for dynamic device creation.
 
 //applet:IF_UEVENT(APPLET(uevent, BB_DIR_SBIN, BB_SUID_DROP))
 
@@ -24,18 +25,13 @@
 //usage:   "\n""	# uevent mdev & mdev -s"
 
 #include "libbb.h"
-#include "common_bufsiz.h"
 #include <linux/netlink.h>
 
 #define BUFFER_SIZE 16*1024
 
-#define env ((char **)bb_common_bufsiz1)
-#define INIT_G() do { setup_common_bufsiz(); } while (0)
+#define env ((char **)&bb_common_bufsiz1)
 enum {
-	MAX_ENV = COMMON_BUFSIZE / sizeof(char*) - 1,
-	/* sizeof(env[0]) instead of sizeof(char*)
-	 * makes gcc-6.3.0 emit "strict-aliasing" warning.
-	 */
+	MAX_ENV = COMMON_BUFSIZE / sizeof(env[0]) - 1,
 };
 
 #ifndef SO_RCVBUFFORCE
@@ -48,8 +44,6 @@ int uevent_main(int argc UNUSED_PARAM, char **argv)
 {
 	struct sockaddr_nl sa;
 	int fd;
-
-	INIT_G();
 
 	argv++;
 

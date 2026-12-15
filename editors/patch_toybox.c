@@ -26,7 +26,7 @@
 USE_PATCH(NEWTOY(patch, USE_TOYBOX_DEBUG("x")"up#i:R", TOYFLAG_USR|TOYFLAG_BIN))
 
 config PATCH
-	bool "patch (9.1 kb)"
+	bool "patch"
 	default y
 	help
 	  usage: patch [-i file] [-p depth] [-Ru]
@@ -335,7 +335,7 @@ static int apply_one_hunk(void)
 		// Figure out which line of hunk to compare with next.  (Skip lines
 		// of the hunk we'd be adding.)
 		while (plist && *plist->data == "+-"[reverse]) {
-			if (data && strcmp(data, plist->data+1) == 0) {
+			if (data && !strcmp(data, plist->data+1)) {
 				if (!backwarn) {
 					fdprintf(2,"Possibly reversed hunk %d at %ld\n",
 						TT.hunknum, TT.linenum);
@@ -529,7 +529,8 @@ int patch_main(int argc UNUSED_PARAM, char **argv)
 
 				// We're deleting oldname if new file is /dev/null (before -p)
 				// or if new hunk is empty (zero context) after patching
-				if (strcmp(name, "/dev/null") == 0 || !(reverse ? oldsum : newsum)) {
+				if (!strcmp(name, "/dev/null") || !(reverse ? oldsum : newsum))
+				{
 					name = reverse ? newname : oldname;
 					del++;
 				}
@@ -550,7 +551,7 @@ int patch_main(int argc UNUSED_PARAM, char **argv)
 				// If we've got a file to open, do so.
 				} else if (!(option_mask32 & FLAG_PATHLEN) || i <= TT.prefix) {
 					// If the old file was null, we're creating a new one.
-					if (strcmp(oldname, "/dev/null") == 0 || !oldsum) {
+					if (!strcmp(oldname, "/dev/null") || !oldsum) {
 						printf("creating %s\n", name);
 						s = strrchr(name, '/');
 						if (s) {
