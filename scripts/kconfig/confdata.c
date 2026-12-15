@@ -54,7 +54,7 @@ static char *conf_expand_value(const char *in)
 		strncat(res_value, in, src - in);
 		src++;
 		dst = name;
-		while (isalnum((unsigned char)*src) || *src == '_')
+		while (isalnum(*src) || *src == '_')
 			*dst++ = *src++;
 		*dst = 0;
 		sym = sym_lookup(name, 0);
@@ -342,8 +342,6 @@ int conf_write(const char *name)
 	time_t now;
 	int use_timestamp = 1;
 	char *env;
-	char *source_date_epoch;
-	struct tm *build_time;
 
 	dirname[0] = 0;
 	if (name && name[0]) {
@@ -380,16 +378,7 @@ int conf_write(const char *name)
 	}
 	sym = sym_lookup("KERNELVERSION", 0);
 	sym_calc_value(sym);
-
-	source_date_epoch = getenv("SOURCE_DATE_EPOCH");
-	if (source_date_epoch && *source_date_epoch) {
-		now = strtoull(source_date_epoch, NULL, 10);
-		build_time = gmtime(&now);
-	} else {
-		time(&now);
-		build_time = localtime(&now);
-	}
-
+	time(&now);
 	env = getenv("KCONFIG_NOTIMESTAMP");
 	if (env && *env)
 		use_timestamp = 0;
@@ -409,14 +398,14 @@ int conf_write(const char *name)
 		if (use_timestamp) {
 			size_t ret = \
 				strftime(buf, sizeof(buf), "#define AUTOCONF_TIMESTAMP "
-					"\"%Y-%m-%d %H:%M:%S %Z\"\n", build_time);
+					"\"%Y-%m-%d %H:%M:%S %Z\"\n", localtime(&now));
 			/* if user has Factory timezone or some other odd install, the
 			 * %Z above will overflow the string leaving us with undefined
 			 * results ... so let's try again without the timezone.
 			 */
 			if (ret == 0)
 				strftime(buf, sizeof(buf), "#define AUTOCONF_TIMESTAMP "
-					"\"%Y-%m-%d %H:%M:%S\"\n", build_time);
+					"\"%Y-%m-%d %H:%M:%S\"\n", localtime(&now));
 		} else { /* bbox */
 			strcpy(buf, "#define AUTOCONF_TIMESTAMP \"\"\n");
 		}

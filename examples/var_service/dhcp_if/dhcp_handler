@@ -38,9 +38,11 @@ file_ntpconf="$service.ntpconf"
 dir_ipconf="/var/run/service/fw"
 dir_ntpconf="/var/run/service/ntpd"
 
-#exec >/dev/null
-#exec >"$0.out"  #debug
+exec >/dev/null
+#exec >>"$0.out"  #debug
 exec 2>&1
+
+echo "`date`: Params: $*"
 
 if test x"$1" != x"bound" && test x"$1" != x"renew" ; then
 	# Reconfigure network with this interface disabled
@@ -50,7 +52,7 @@ if test x"$1" != x"bound" && test x"$1" != x"renew" ; then
 	rm "$file_ntpconf"
 	rm "$dir_ipconf/$file_ipconf"
 	rm "$dir_ntpconf/$file_ntpconf"
-	svc -u fw
+	sv u /var/service/fw
 	exit
 fi
 
@@ -65,10 +67,10 @@ if test $? != 0; then
 	echo "Reconfiguring fw"
 	mkdir -p "$dir_ipconf" 2>/dev/null
 	cp "$file_ipconf" "$dir_ipconf/$file_ipconf"
-	svc -u fw
+	sv u /var/service/fw
 fi
 
-if test -d ../ntpd; then
+if test -d /var/service/ntpd; then
 	./convert2ntpconf "$file_ntpconf"
 	# Reconfigure ntp server addresses if needed
 	diff --brief "$file_ntpconf" "$dir_ntpconf/$file_ntpconf" >/dev/null 2>&1
@@ -76,7 +78,7 @@ if test -d ../ntpd; then
 		echo "Reconfiguring ntp"
 		mkdir -p "$dir_ntpconf" 2>/dev/null
 		cp "$file_ntpconf" "$dir_ntpconf/$file_ntpconf"
-		svc -t ntpd
-		svc -u ntpd
+		sv t /var/service/ntpd
+		sv u /var/service/ntpd
 	fi
 fi

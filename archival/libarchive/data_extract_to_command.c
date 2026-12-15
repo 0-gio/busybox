@@ -20,7 +20,7 @@ enum {
 	TAR_MAX,
 };
 
-static const char *const tar_var[] ALIGN_PTR = {
+static const char *const tar_var[] = {
 	// "FILETYPE",
 	"MODE",
 	"FILENAME",
