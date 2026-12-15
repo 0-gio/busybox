@@ -15,7 +15,7 @@
 #include "libbb.h"
 #include "rt_names.h"
 
-const char* FAST_FUNC ll_type_n2a(int type, char *buf)
+const char *ll_type_n2a(int type, char *buf, int len)
 {
 	static const char arphrd_name[] =
 	/* 0,                  */ "generic" "\0"
@@ -200,6 +200,6 @@ const char* FAST_FUNC ll_type_n2a(int type, char *buf)
 			return aname;
 		aname += strlen(aname) + 1;
 	}
-	sprintf(buf, "[%d]", type);
+	snprintf(buf, len, "[%d]", type);
 	return buf;
 }

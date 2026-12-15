@@ -1,6 +1,6 @@
 /* vi: set sw=4 ts=4: */
 /*
- * ifplugd for busybox, based on ifplugd 0.28 (written by Lennart Poettering).
+ * ifplugd for busybox
  *
  * Copyright (C) 2009 Maksym Kryzhanovskyy <xmaks@email.cz>
  *
@@ -22,11 +22,7 @@
 #include <linux/wireless.h>
 
 /*
-From initial port to busybox, removed most of the redundancy by
-converting implementation of a polymorphic interface to the strict
-functional style. The main role is run a script when link state
-changed, other activities like audio signal or detailed reports
-are on the script itself.
+TODO: describe compat status here.
 
 One questionable point of the design is netlink usage:
 
@@ -93,7 +89,6 @@ enum { // constant fds
 
 struct globals {
 	smallint iface_last_status;
-	smallint iface_prev_status;
 	smallint iface_exists;
 
 	/* Used in getopt32, must have sizeof == sizeof(int) */
@@ -122,56 +117,121 @@ struct globals {
 } while (0)
 
 
-static const char *strstatus(int status)
-{
-	if (status == IFSTATUS_ERR)
-		return "error";
-	return "down\0up" + (status * 5);
-}
-
 static int run_script(const char *action)
 {
-	char *env_PREVIOUS, *env_CURRENT;
-	char *argv[5];
+	pid_t pid;
 	int r;
 
 	bb_error_msg("executing '%s %s %s'", G.script_name, G.iface, action);
 
-	argv[0] = (char*) G.script_name;
-	argv[1] = (char*) G.iface;
-	argv[2] = (char*) action;
-	argv[3] = (char*) G.extra_arg;
-	argv[4] = NULL;
+#if 1
+	pid = vfork();
+	if (pid < 0) {
+		bb_perror_msg("fork");
+		return -1;
+	}
 
-	env_PREVIOUS = xasprintf("%s=%s", IFPLUGD_ENV_PREVIOUS, strstatus(G.iface_prev_status));
-	putenv(env_PREVIOUS);
-	env_CURRENT = xasprintf("%s=%s", IFPLUGD_ENV_CURRENT, strstatus(G.iface_last_status));
-	putenv(env_CURRENT);
+	if (pid == 0) {
+		/* child */
+		execlp(G.script_name, G.script_name, G.iface, action, G.extra_arg, NULL);
+		bb_perror_msg_and_die("can't execute '%s'", G.script_name);
+	}
 
-	/* r < 0 - can't exec, 0 <= r < 0x180 - exited, >=0x180 - killed by sig (r-0x180) */
-	r = spawn_and_wait(argv);
+	/* parent */
+	wait(&r);
+	r = WEXITSTATUS(r);
 
-	unsetenv(IFPLUGD_ENV_PREVIOUS);
-	unsetenv(IFPLUGD_ENV_CURRENT);
-	free(env_PREVIOUS);
-	free(env_CURRENT);
-
-	bb_error_msg("exit code: %d", r & 0xff);
+	bb_error_msg("exit code: %u", r);
 	return (option_mask32 & FLAG_IGNORE_RETVAL) ? 0 : r;
+
+#else /* insanity */
+
+	struct fd_pair pipe_pair;
+	char buf[256];
+	int i = 0;
+
+	xpiped_pair(pipe_pair);
+
+	pid = vfork();
+	if (pid < 0) {
+		bb_perror_msg("fork");
+		return -1;
+	}
+
+	/* child */
+	if (pid == 0) {
+		xmove_fd(pipe_pair.wr, 1);
+		xdup2(1, 2);
+		if (pipe_pair.rd > 2)
+			close(pipe_pair.rd);
+
+		// umask(0022); // Set up a sane umask
+
+		execlp(G.script_name, G.script_name, G.iface, action, G.extra_arg, NULL);
+		_exit(EXIT_FAILURE);
+	}
+
+	/* parent */
+	close(pipe_pair.wr);
+
+	while (1) {
+		if (bb_got_signal && bb_got_signal != SIGCHLD) {
+			bb_error_msg("killing child");
+			kill(pid, SIGTERM);
+			bb_got_signal = 0;
+			break;
+		}
+
+		r = read(pipe_pair.rd, &buf[i], 1);
+
+		if (buf[i] == '\n' || i == sizeof(buf)-2 || r != 1) {
+			if (r == 1 && buf[i] != '\n')
+				i++;
+
+			buf[i] = '\0';
+
+			if (i > 0)
+				bb_error_msg("client: %s", buf);
+
+			i = 0;
+		} else {
+			i++;
+		}
+
+		if (r != 1)
+			break;
+	}
+
+	close(pipe_pair.rd);
+
+	wait(&r);
+
+	if (!WIFEXITED(r) || WEXITSTATUS(r) != 0) {
+		bb_error_msg("program execution failed, return value is %i",
+			WEXITSTATUS(r));
+		return option_mask32 & FLAG_IGNORE_RETVAL ? 0 : WEXITSTATUS(r);
+	}
+	bb_error_msg("program executed successfully");
+	return 0;
+#endif
 }
 
-static int network_ioctl(int request, void* data, const char *errmsg)
+static int network_ioctl(int request, void* data)
 {
-	int r = ioctl(ioctl_fd, request, data);
-	if (r < 0 && errmsg)
-		bb_perror_msg("%s failed", errmsg);
-	return r;
+	return ioctl(ioctl_fd, request, data);
 }
 
 static void set_ifreq_to_ifname(struct ifreq *ifreq)
 {
 	memset(ifreq, 0, sizeof(struct ifreq));
 	strncpy_IFNAMSIZ(ifreq->ifr_name, G.iface);
+}
+
+static const char *strstatus(int status)
+{
+	if (status == IFSTATUS_ERR)
+		return "error";
+	return "down\0up" + (status * 5);
 }
 
 static void up_iface(void)
@@ -182,7 +242,8 @@ static void up_iface(void)
 		return;
 
 	set_ifreq_to_ifname(&ifrequest);
-	if (network_ioctl(SIOCGIFFLAGS, &ifrequest, "getting interface flags") < 0) {
+	if (network_ioctl(SIOCGIFFLAGS, &ifrequest) < 0) {
+		bb_perror_msg("can't %cet interface flags", 'g');
 		G.iface_exists = 0;
 		return;
 	}
@@ -191,19 +252,24 @@ static void up_iface(void)
 		ifrequest.ifr_flags |= IFF_UP;
 		/* Let user know we mess up with interface */
 		bb_error_msg("upping interface");
-		if (network_ioctl(SIOCSIFFLAGS, &ifrequest, "setting interface flags") < 0)
-			xfunc_die();
+		if (network_ioctl(SIOCSIFFLAGS, &ifrequest) < 0)
+			bb_perror_msg_and_die("can't %cet interface flags", 's');
 	}
 
 #if 0 /* why do we mess with IP addr? It's not our business */
-	if (network_ioctl(SIOCGIFADDR, &ifrequest, "can't get interface address") < 0) {
+	if (network_ioctl(SIOCGIFADDR, &ifrequest) < 0) {
+		bb_error_msg("can't get interface address");
 	} else if (ifrequest.ifr_addr.sa_family != AF_INET) {
 		bb_perror_msg("the interface is not IP-based");
 	} else {
 		((struct sockaddr_in*)(&ifrequest.ifr_addr))->sin_addr.s_addr = INADDR_ANY;
-		network_ioctl(SIOCSIFADDR, &ifrequest, "can't set interface address");
+		if (network_ioctl(SIOCSIFADDR, &ifrequest) < 0)
+			bb_perror_msg("can't set interface address");
 	}
-	network_ioctl(SIOCGIFFLAGS, &ifrequest, "can't get interface flags");
+	if (network_ioctl(SIOCGIFFLAGS, &ifrequest) < 0) {
+		bb_perror_msg("can't get interface flags");
+		return;
+	}
 #endif
 }
 
@@ -219,13 +285,13 @@ static void maybe_up_new_iface(void)
 	set_ifreq_to_ifname(&ifrequest);
 	driver_info.cmd = ETHTOOL_GDRVINFO;
 	ifrequest.ifr_data = &driver_info;
-	if (network_ioctl(SIOCETHTOOL, &ifrequest, NULL) == 0) {
+	if (network_ioctl(SIOCETHTOOL, &ifrequest) == 0) {
 		char buf[sizeof("/xx:xx:xx:xx:xx:xx")];
 
 		/* Get MAC */
 		buf[0] = '\0';
 		set_ifreq_to_ifname(&ifrequest);
-		if (network_ioctl(SIOCGIFHWADDR, &ifrequest, NULL) == 0) {
+		if (network_ioctl(SIOCGIFHWADDR, &ifrequest) == 0) {
 			sprintf(buf, "/%02X:%02X:%02X:%02X:%02X:%02X",
 				(uint8_t)(ifrequest.ifr_hwaddr.sa_data[0]),
 				(uint8_t)(ifrequest.ifr_hwaddr.sa_data[1]),
@@ -250,13 +316,15 @@ static smallint detect_link_mii(void)
 
 	set_ifreq_to_ifname(&ifreq);
 
-	if (network_ioctl(SIOCGMIIPHY, &ifreq, "SIOCGMIIPHY") < 0) {
+	if (network_ioctl(SIOCGMIIPHY, &ifreq) < 0) {
+		bb_perror_msg("SIOCGMIIPHY failed");
 		return IFSTATUS_ERR;
 	}
 
 	mii->reg_num = 1;
 
-	if (network_ioctl(SIOCGMIIREG, &ifreq, "SIOCGMIIREG") < 0) {
+	if (network_ioctl(SIOCGMIIREG, &ifreq) < 0) {
+		bb_perror_msg("SIOCGMIIREG failed");
 		return IFSTATUS_ERR;
 	}
 
@@ -270,13 +338,15 @@ static smallint detect_link_priv(void)
 
 	set_ifreq_to_ifname(&ifreq);
 
-	if (network_ioctl(SIOCDEVPRIVATE, &ifreq, "SIOCDEVPRIVATE") < 0) {
+	if (network_ioctl(SIOCDEVPRIVATE, &ifreq) < 0) {
+		bb_perror_msg("SIOCDEVPRIVATE failed");
 		return IFSTATUS_ERR;
 	}
 
 	mii->reg_num = 1;
 
-	if (network_ioctl(SIOCDEVPRIVATE+1, &ifreq, "SIOCDEVPRIVATE+1") < 0) {
+	if (network_ioctl(SIOCDEVPRIVATE+1, &ifreq) < 0) {
+		bb_perror_msg("SIOCDEVPRIVATE+1 failed");
 		return IFSTATUS_ERR;
 	}
 
@@ -291,9 +361,10 @@ static smallint detect_link_ethtool(void)
 	set_ifreq_to_ifname(&ifreq);
 
 	edata.cmd = ETHTOOL_GLINK;
-	ifreq.ifr_data = (void*) &edata;
+	ifreq.ifr_data = &edata;
 
-	if (network_ioctl(SIOCETHTOOL, &ifreq, "ETHTOOL_GLINK") < 0) {
+	if (network_ioctl(SIOCETHTOOL, &ifreq) < 0) {
+		bb_perror_msg("ETHTOOL_GLINK failed");
 		return IFSTATUS_ERR;
 	}
 
@@ -306,39 +377,31 @@ static smallint detect_link_iff(void)
 
 	set_ifreq_to_ifname(&ifreq);
 
-	if (network_ioctl(SIOCGIFFLAGS, &ifreq, "SIOCGIFFLAGS") < 0) {
+	if (network_ioctl(SIOCGIFFLAGS, &ifreq) < 0) {
+		bb_perror_msg("SIOCGIFFLAGS failed");
 		return IFSTATUS_ERR;
 	}
-
-	/* If IFF_UP is not set (interface is down), IFF_RUNNING is never set
-	 * regardless of link status. Simply continue to report last status -
-	 * no point in reporting spurious link downs if interface is disabled
-	 * by admin. When/if it will be brought up,
-	 * we'll report real link status.
-	 */
-	if (!(ifreq.ifr_flags & IFF_UP) && G.iface_last_status != IFSTATUS_ERR)
-		return G.iface_last_status;
 
 	return (ifreq.ifr_flags & IFF_RUNNING) ? IFSTATUS_UP : IFSTATUS_DOWN;
 }
 
 static smallint detect_link_wlan(void)
 {
-	int i;
 	struct iwreq iwrequest;
 	uint8_t mac[ETH_ALEN];
 
-	memset(&iwrequest, 0, sizeof(iwrequest));
+	memset(&iwrequest, 0, sizeof(struct iwreq));
 	strncpy_IFNAMSIZ(iwrequest.ifr_ifrn.ifrn_name, G.iface);
 
-	if (network_ioctl(SIOCGIWAP, &iwrequest, "SIOCGIWAP") < 0) {
+	if (network_ioctl(SIOCGIWAP, &iwrequest) < 0) {
+		bb_perror_msg("SIOCGIWAP failed");
 		return IFSTATUS_ERR;
 	}
 
-	memcpy(mac, &iwrequest.u.ap_addr.sa_data, ETH_ALEN);
+	memcpy(mac, &(iwrequest.u.ap_addr.sa_data), ETH_ALEN);
 
 	if (mac[0] == 0xFF || mac[0] == 0x44 || mac[0] == 0x00) {
-		for (i = 1; i < ETH_ALEN; ++i) {
+		for (int i = 1; i < ETH_ALEN; ++i) {
 			if (mac[i] != mac[0])
 				return IFSTATUS_UP;
 		}
@@ -350,17 +413,7 @@ static smallint detect_link_wlan(void)
 
 static smallint detect_link_auto(void)
 {
-	static const struct {
-		const char *name;
-		smallint (*func)(void);
-	} method[] = {
-		{ "SIOCETHTOOL"       , &detect_link_ethtool },
-		{ "SIOCGMIIPHY"       , &detect_link_mii     },
-		{ "SIOCDEVPRIVATE"    , &detect_link_priv    },
-		{ "wireless extension", &detect_link_wlan    },
-		{ "IFF_RUNNING"       , &detect_link_iff     },
-	};
-	int i;
+	const char *method;
 	smallint iface_status;
 	smallint sv_logmode;
 
@@ -371,17 +424,48 @@ static smallint detect_link_auto(void)
 	}
 
 	sv_logmode = logmode;
-	for (i = 0; i < ARRAY_SIZE(method); i++) {
-		logmode = LOGMODE_NONE;
-		iface_status = method[i].func();
+	logmode = LOGMODE_NONE;
+
+	iface_status = detect_link_ethtool();
+	if (iface_status != IFSTATUS_ERR) {
+		G.cached_detect_link_func = detect_link_ethtool;
+		method = "SIOCETHTOOL";
+ found_method:
 		logmode = sv_logmode;
-		if (iface_status != IFSTATUS_ERR) {
-			G.cached_detect_link_func = method[i].func;
-			bb_error_msg("using %s detection mode", method[i].name);
-			break;
-		}
+		bb_error_msg("using %s detection mode", method);
+		return iface_status;
 	}
-	return iface_status;
+
+	iface_status = detect_link_mii();
+	if (iface_status != IFSTATUS_ERR) {
+		G.cached_detect_link_func = detect_link_mii;
+		method = "SIOCGMIIPHY";
+		goto found_method;
+	}
+
+	iface_status = detect_link_priv();
+	if (iface_status != IFSTATUS_ERR) {
+		G.cached_detect_link_func = detect_link_priv;
+		method = "SIOCDEVPRIVATE";
+		goto found_method;
+	}
+
+	iface_status = detect_link_wlan();
+	if (iface_status != IFSTATUS_ERR) {
+		G.cached_detect_link_func = detect_link_wlan;
+		method = "wireless extension";
+		goto found_method;
+	}
+
+	iface_status = detect_link_iff();
+	if (iface_status != IFSTATUS_ERR) {
+		G.cached_detect_link_func = detect_link_iff;
+		method = "IFF_RUNNING";
+		goto found_method;
+	}
+
+	logmode = sv_logmode;
+	return iface_status; /* IFSTATUS_ERR */
 }
 
 static smallint detect_link(void)
@@ -391,12 +475,15 @@ static smallint detect_link(void)
 	if (!G.iface_exists)
 		return (option_mask32 & FLAG_MONITOR) ? IFSTATUS_DOWN : IFSTATUS_ERR;
 
-	/* Some drivers can't detect link status when the interface is down.
-	 * I imagine detect_link_iff() is the most vulnerable.
-	 * That's why -a "noauto" in an option, not a hardwired behavior.
-	 */
+#if 0
+/* Why? This behavior makes it hard to temporary down the iface.
+ * It makes a bit more sense to do only in maybe_up_new_iface.
+ * OTOH, maybe detect_link_wlan needs this. Then it should be done
+ * _only_ there.
+ */
 	if (!(option_mask32 & FLAG_NO_AUTO))
 		up_iface();
+#endif
 
 	status = G.detect_link_func();
 	if (status == IFSTATUS_ERR) {
@@ -409,11 +496,13 @@ static smallint detect_link(void)
 	if (status == IFSTATUS_ERR
 	 && G.detect_link_func == detect_link_auto
 	) {
-		bb_error_msg("can't detect link status");
+		bb_error_msg("failed to detect link status");
 	}
 
 	if (status != G.iface_last_status) {
-		G.iface_prev_status = G.iface_last_status;
+//TODO: is it safe to repeatedly do this?
+		setenv(IFPLUGD_ENV_PREVIOUS, strstatus(G.iface_last_status), 1);
+		setenv(IFPLUGD_ENV_CURRENT, strstatus(status), 1);
 		G.iface_last_status = status;
 	}
 
@@ -422,10 +511,8 @@ static smallint detect_link(void)
 
 static NOINLINE int check_existence_through_netlink(void)
 {
-	int iface_len;
 	char replybuf[1024];
 
-	iface_len = strlen(G.iface);
 	while (1) {
 		struct nlmsghdr *mhdr;
 		ssize_t bytes;
@@ -443,31 +530,38 @@ static NOINLINE int check_existence_through_netlink(void)
 
 		mhdr = (struct nlmsghdr*)replybuf;
 		while (bytes > 0) {
-			if (!NLMSG_OK(mhdr, bytes)) {
+			if (!NLMSG_OK(mhdr, bytes)
+			 || bytes < sizeof(struct nlmsghdr)
+			 || bytes < mhdr->nlmsg_len
+			) {
 				bb_error_msg("netlink packet too small or truncated");
 				return -1;
 			}
 
 			if (mhdr->nlmsg_type == RTM_NEWLINK || mhdr->nlmsg_type == RTM_DELLINK) {
 				struct rtattr *attr;
+				struct ifinfomsg *imsg;
 				int attr_len;
+
+				imsg = NLMSG_DATA(mhdr);
 
 				if (mhdr->nlmsg_len < NLMSG_LENGTH(sizeof(struct ifinfomsg))) {
 					bb_error_msg("netlink packet too small or truncated");
 					return -1;
 				}
 
-				attr = IFLA_RTA(NLMSG_DATA(mhdr));
-				attr_len = IFLA_PAYLOAD(mhdr);
+				attr = (struct rtattr*)((char*)imsg + NLMSG_ALIGN(sizeof(struct ifinfomsg)));
+				attr_len = NLMSG_PAYLOAD(mhdr, sizeof(struct ifinfomsg));
 
 				while (RTA_OK(attr, attr_len)) {
 					if (attr->rta_type == IFLA_IFNAME) {
+						char ifname[IFNAMSIZ + 1];
 						int len = RTA_PAYLOAD(attr);
+
 						if (len > IFNAMSIZ)
 							len = IFNAMSIZ;
-						if (iface_len <= len
-						 && strncmp(G.iface, RTA_DATA(attr), len) == 0
-						) {
+						memcpy(ifname, RTA_DATA(attr), len);
+						if (strcmp(G.iface, ifname) == 0) {
 							G.iface_exists = (mhdr->nlmsg_type == RTM_NEWLINK);
 						}
 					}
@@ -534,7 +628,6 @@ int ifplugd_main(int argc UNUSED_PARAM, char **argv)
 	opts = getopt32(argv, OPTION_STR,
 		&G.iface, &G.script_name, &G.poll_time, &G.delay_up,
 		&G.delay_down, &G.api_mode, &G.extra_arg);
-	G.poll_time *= 1000;
 
 	applet_name = xasprintf("ifplugd(%s)", G.iface);
 
@@ -604,7 +697,7 @@ int ifplugd_main(int argc UNUSED_PARAM, char **argv)
 	if (opts & FLAG_MONITOR) {
 		struct ifreq ifrequest;
 		set_ifreq_to_ifname(&ifrequest);
-		G.iface_exists = (network_ioctl(SIOCGIFINDEX, &ifrequest, NULL) == 0);
+		G.iface_exists = (network_ioctl(SIOCGIFINDEX, &ifrequest) == 0);
 	}
 
 	if (G.iface_exists)
@@ -659,7 +752,7 @@ int ifplugd_main(int argc UNUSED_PARAM, char **argv)
 
 		if (poll(netlink_pollfd,
 				(opts & FLAG_MONITOR) ? 1 : 0,
-				G.poll_time
+				G.poll_time * 1000
 			) < 0
 		) {
 			if (errno == EINTR)

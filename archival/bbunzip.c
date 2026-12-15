@@ -4,16 +4,17 @@
  *
  *  Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
+
 #include "libbb.h"
 #include "unarchive.h"
 
 enum {
-	OPT_STDOUT     = 1 << 0,
-	OPT_FORCE      = 1 << 1,
-	/* only some decompressors: */
-	OPT_VERBOSE    = 1 << 2,
-	OPT_DECOMPRESS = 1 << 3,
-	OPT_TEST       = 1 << 4,
+	OPT_STDOUT = 0x1,
+	OPT_FORCE = 0x2,
+/* gunzip and bunzip2 only: */
+	OPT_VERBOSE = 0x4,
+	OPT_DECOMPRESS = 0x8,
+	OPT_TEST = 0x10,
 };
 
 static
@@ -27,15 +28,9 @@ int open_to_or_warn(int to_fd, const char *filename, int flags, int mode)
 	return 0;
 }
 
-char* FAST_FUNC append_ext(char *filename, const char *expected_ext)
-{
-	return xasprintf("%s.%s", filename, expected_ext);
-}
-
 int FAST_FUNC bbunpack(char **argv,
-	IF_DESKTOP(long long) int FAST_FUNC (*unpacker)(unpack_info_t *info),
-	char* FAST_FUNC (*make_new_name)(char *filename, const char *expected_ext),
-	const char *expected_ext
+	char* (*make_new_name)(char *filename),
+	IF_DESKTOP(long long) int (*unpacker)(unpack_info_t *info)
 )
 {
 	struct stat stat_buf;
@@ -74,7 +69,7 @@ int FAST_FUNC bbunpack(char **argv,
 
 		/* Open dst if we are going to unpack to file */
 		if (filename) {
-			new_name = make_new_name(filename, expected_ext);
+			new_name = make_new_name(filename);
 			if (!new_name) {
 				bb_error_msg("%s: unknown suffix - ignored", filename);
 				goto err;
@@ -103,22 +98,22 @@ int FAST_FUNC bbunpack(char **argv,
 		status = unpacker(&info);
 		if (status < 0)
 			exitcode = 1;
-		xclose(STDOUT_FILENO); /* with error check! */
 
 		if (filename) {
 			char *del = new_name;
 			if (status >= 0) {
 				/* TODO: restore other things? */
 				if (info.mtime) {
-					struct timeval times[2];
+					struct utimbuf times;
 
-					times[1].tv_sec = times[0].tv_sec = info.mtime;
-					times[1].tv_usec = times[0].tv_usec = 0;
-					/* Note: we closed it first.
-					 * On some systems calling utimes
-					 * then closing resets the mtime
-					 * back to current time. */
-					utimes(new_name, times); /* ignoring errors */
+					times.actime = info.mtime;
+					times.modtime = info.mtime;
+					/* Close first.
+					 * On some systems calling utime
+					 * then closing resets the mtime. */
+					close(STDOUT_FILENO);
+					/* Ignoring errors */
+					utime(new_name, &times);
 				}
 
 				/* Delete _compressed_ file */
@@ -146,9 +141,10 @@ int FAST_FUNC bbunpack(char **argv,
 	return exitcode;
 }
 
-#if ENABLE_UNCOMPRESS || ENABLE_BUNZIP2 || ENABLE_UNLZMA || ENABLE_UNXZ
+#if ENABLE_BUNZIP2 || ENABLE_UNLZMA || ENABLE_UNCOMPRESS
+
 static
-char* FAST_FUNC make_new_name_generic(char *filename, const char *expected_ext)
+char* make_new_name_generic(char *filename, const char *expected_ext)
 {
 	char *extension = strrchr(filename, '.');
 	if (!extension || strcmp(extension + 1, expected_ext) != 0) {
@@ -159,35 +155,42 @@ char* FAST_FUNC make_new_name_generic(char *filename, const char *expected_ext)
 	*extension = '\0';
 	return filename;
 }
+
 #endif
 
 
 /*
- * Uncompress applet for busybox (c) 2002 Glenn McGrath
+ *  Modified for busybox by Glenn McGrath
+ *  Added support output to stdout by Thomas Lundquist <thomasez@zelow.no>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
+ *  Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
-#if ENABLE_UNCOMPRESS
+
+#if ENABLE_BUNZIP2
+
 static
-IF_DESKTOP(long long) int FAST_FUNC unpack_uncompress(unpack_info_t *info UNUSED_PARAM)
+char* make_new_name_bunzip2(char *filename)
 {
-	IF_DESKTOP(long long) int status = -1;
-
-	if ((xread_char(STDIN_FILENO) != 0x1f) || (xread_char(STDIN_FILENO) != 0x9d)) {
-		bb_error_msg("invalid magic");
-	} else {
-		status = unpack_Z_stream(STDIN_FILENO, STDOUT_FILENO);
-	}
-	return status;
+	return make_new_name_generic(filename, "bz2");
 }
-int uncompress_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int uncompress_main(int argc UNUSED_PARAM, char **argv)
+
+static
+IF_DESKTOP(long long) int unpack_bunzip2(unpack_info_t *info UNUSED_PARAM)
 {
-	getopt32(argv, "cf");
+	return unpack_bz2_stream_prime(STDIN_FILENO, STDOUT_FILENO);
+}
+
+int bunzip2_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
+int bunzip2_main(int argc UNUSED_PARAM, char **argv)
+{
+	getopt32(argv, "cfvdt");
 	argv += optind;
+	if (applet_name[2] == 'c')
+		option_mask32 |= OPT_STDOUT;
 
-	return bbunpack(argv, unpack_uncompress, make_new_name_generic, "Z");
+	return bbunpack(argv, make_new_name_bunzip2, unpack_bunzip2);
 }
+
 #endif
 
 
@@ -218,9 +221,11 @@ int uncompress_main(int argc UNUSED_PARAM, char **argv)
  * See the license_msg below and the file COPYING for the software license.
  * See the file algorithm.doc for the compression algorithms and file formats.
  */
+
 #if ENABLE_GUNZIP
+
 static
-char* FAST_FUNC make_new_name_gunzip(char *filename, const char *expected_ext UNUSED_PARAM)
+char* make_new_name_gunzip(char *filename)
 {
 	char *extension = strrchr(filename, '.');
 
@@ -244,8 +249,9 @@ char* FAST_FUNC make_new_name_gunzip(char *filename, const char *expected_ext UN
 	}
 	return filename;
 }
+
 static
-IF_DESKTOP(long long) int FAST_FUNC unpack_gunzip(unpack_info_t *info)
+IF_DESKTOP(long long) int unpack_gunzip(unpack_info_t *info)
 {
 	IF_DESKTOP(long long) int status = -1;
 
@@ -271,6 +277,7 @@ IF_DESKTOP(long long) int FAST_FUNC unpack_gunzip(unpack_info_t *info)
 	}
 	return status;
 }
+
 /*
  * Linux kernel build uses gzip -d -n. We accept and ignore it.
  * Man page says:
@@ -284,6 +291,7 @@ IF_DESKTOP(long long) int FAST_FUNC unpack_gunzip(unpack_info_t *info)
  * gzip: always save the original file name and time stamp (this is the default)
  * gunzip: restore the original file name and time stamp if present.
  */
+
 int gunzip_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int gunzip_main(int argc UNUSED_PARAM, char **argv)
 {
@@ -293,46 +301,9 @@ int gunzip_main(int argc UNUSED_PARAM, char **argv)
 	if (applet_name[1] == 'c')
 		option_mask32 |= OPT_STDOUT;
 
-	return bbunpack(argv, unpack_gunzip, make_new_name_gunzip, /*unused:*/ NULL);
+	return bbunpack(argv, make_new_name_gunzip, unpack_gunzip);
 }
-#endif
 
-
-/*
- * Modified for busybox by Glenn McGrath
- * Added support output to stdout by Thomas Lundquist <thomasez@zelow.no>
- *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
- */
-//usage:#define bunzip2_trivial_usage
-//usage:       "[OPTIONS] [FILE]..."
-//usage:#define bunzip2_full_usage "\n\n"
-//usage:       "Decompress FILEs (or stdin)\n"
-//usage:     "\nOptions:"
-//usage:     "\n	-c	Write to stdout"
-//usage:     "\n	-f	Force"
-//usage:#define bzcat_trivial_usage
-//usage:       "FILE"
-//usage:#define bzcat_full_usage "\n\n"
-//usage:       "Decompress to stdout"
-//applet:IF_BUNZIP2(APPLET(bunzip2, _BB_DIR_USR_BIN, _BB_SUID_DROP))
-//applet:IF_BUNZIP2(APPLET_ODDNAME(bzcat, bunzip2, _BB_DIR_USR_BIN, _BB_SUID_DROP, bzcat))
-#if ENABLE_BUNZIP2
-static
-IF_DESKTOP(long long) int FAST_FUNC unpack_bunzip2(unpack_info_t *info UNUSED_PARAM)
-{
-	return unpack_bz2_stream_prime(STDIN_FILENO, STDOUT_FILENO);
-}
-int bunzip2_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int bunzip2_main(int argc UNUSED_PARAM, char **argv)
-{
-	getopt32(argv, "cfvdt");
-	argv += optind;
-	if (applet_name[2] == 'c') /* bzcat */
-		option_mask32 |= OPT_STDOUT;
-
-	return bbunpack(argv, unpack_bunzip2, make_new_name_generic, "bz2");
-}
 #endif
 
 
@@ -344,60 +315,70 @@ int bunzip2_main(int argc UNUSED_PARAM, char **argv)
  *
  * Licensed under GPL v2, see file LICENSE in this tarball for details.
  */
+
 #if ENABLE_UNLZMA
+
 static
-IF_DESKTOP(long long) int FAST_FUNC unpack_unlzma(unpack_info_t *info UNUSED_PARAM)
+char* make_new_name_unlzma(char *filename)
+{
+	return make_new_name_generic(filename, "lzma");
+}
+
+static
+IF_DESKTOP(long long) int unpack_unlzma(unpack_info_t *info UNUSED_PARAM)
 {
 	return unpack_lzma_stream(STDIN_FILENO, STDOUT_FILENO);
 }
+
 int unlzma_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int unlzma_main(int argc UNUSED_PARAM, char **argv)
 {
-	IF_LZMA(int opts =) getopt32(argv, "cfvdt");
-# if ENABLE_LZMA
-	/* lzma without -d or -t? */
-	if (applet_name[2] == 'm' && !(opts & (OPT_DECOMPRESS|OPT_TEST)))
-		bb_show_usage();
-# endif
-	/* lzcat? */
-	if (applet_name[2] == 'c')
+	getopt32(argv, "cf");
+	argv += optind;
+	/* lzmacat? */
+	if (applet_name[4] == 'c')
 		option_mask32 |= OPT_STDOUT;
 
-	argv += optind;
-	return bbunpack(argv, unpack_unlzma, make_new_name_generic, "lzma");
+	return bbunpack(argv, make_new_name_unlzma, unpack_unlzma);
 }
+
 #endif
 
 
-#if ENABLE_UNXZ
-static
-IF_DESKTOP(long long) int FAST_FUNC unpack_unxz(unpack_info_t *info UNUSED_PARAM)
-{
-	struct {
-		uint32_t v1;
-		uint16_t v2;
-	} magic;
-	xread(STDIN_FILENO, &magic, 6);
-	if (magic.v1 != XZ_MAGIC1a || magic.v2 != XZ_MAGIC2a) {
-		bb_error_msg("invalid magic");
-		return -1;
-	}
-	return unpack_xz_stream(STDIN_FILENO, STDOUT_FILENO);
-}
-int unxz_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int unxz_main(int argc UNUSED_PARAM, char **argv)
-{
-	IF_XZ(int opts =) getopt32(argv, "cfvdt");
-# if ENABLE_XZ
-	/* xz without -d or -t? */
-	if (applet_name[2] == '\0' && !(opts & (OPT_DECOMPRESS|OPT_TEST)))
-		bb_show_usage();
-# endif
-	/* xzcat? */
-	if (applet_name[2] == 'c')
-		option_mask32 |= OPT_STDOUT;
+/*
+ *	Uncompress applet for busybox (c) 2002 Glenn McGrath
+ *
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
+ */
 
-	argv += optind;
-	return bbunpack(argv, unpack_unxz, make_new_name_generic, "xz");
+#if ENABLE_UNCOMPRESS
+
+static
+char* make_new_name_uncompress(char *filename)
+{
+	return make_new_name_generic(filename, "Z");
 }
+
+static
+IF_DESKTOP(long long) int unpack_uncompress(unpack_info_t *info UNUSED_PARAM)
+{
+	IF_DESKTOP(long long) int status = -1;
+
+	if ((xread_char(STDIN_FILENO) != 0x1f) || (xread_char(STDIN_FILENO) != 0x9d)) {
+		bb_error_msg("invalid magic");
+	} else {
+		status = unpack_Z_stream(STDIN_FILENO, STDOUT_FILENO);
+	}
+	return status;
+}
+
+int uncompress_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
+int uncompress_main(int argc UNUSED_PARAM, char **argv)
+{
+	getopt32(argv, "cf");
+	argv += optind;
+
+	return bbunpack(argv, make_new_name_uncompress, unpack_uncompress);
+}
+
 #endif

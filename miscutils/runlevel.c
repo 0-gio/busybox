@@ -11,16 +11,17 @@
  *
  * initially busyboxified by Bernhard Reutner-Fischer
  */
-#include "libbb.h"
+
 #include <utmp.h>
+#include "libbb.h"
 
 int runlevel_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int runlevel_main(int argc UNUSED_PARAM, char **argv)
+int runlevel_main(int argc, char **argv)
 {
 	struct utmp *ut;
 	char prev;
 
-	if (argv[1]) utmpname(argv[1]);
+	if (argc > 1) utmpname(argv[1]);
 
 	setutent();
 	while ((ut = getutent()) != NULL) {

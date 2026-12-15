@@ -16,17 +16,11 @@
 
 /*
  * Usage and known bugs:
- * Terminal key codes are not extensive, more needs to be added.
- * This version was created on Debian GNU/Linux 2.x.
+ * Terminal key codes are not extensive, and more will probably
+ * need to be added. This version was created on Debian GNU/Linux 2.x.
  * Delete, Backspace, Home, End, and the arrow keys were tested
  * to work in an Xterm and console. Ctrl-A also works as Home.
  * Ctrl-E also works as End.
- *
- * The following readline-like commands are not implemented:
- * ESC-b -- Move back one word
- * ESC-f -- Move forward one word
- * ESC-d -- Delete forward one word
- * CTL-t -- Transpose two characters
  *
  * lineedit does not know that the terminal escape sequences do not
  * take up space on the screen. The redisplay code assumes, unless
@@ -42,10 +36,14 @@
 #include "libbb.h"
 #include "unicode.h"
 
+/* FIXME: obsolete CONFIG item? */
+#define ENABLE_FEATURE_NONPRINTABLE_INVERSE_PUT 0
+
 #ifdef TEST
 # define ENABLE_FEATURE_EDITING 0
 # define ENABLE_FEATURE_TAB_COMPLETION 0
 # define ENABLE_FEATURE_USERNAME_COMPLETION 0
+# define ENABLE_FEATURE_NONPRINTABLE_INVERSE_PUT 0
 #endif
 
 
@@ -62,19 +60,15 @@
 #endif
 
 
-#define SEQ_CLEAR_TILL_END_OF_SCREEN "\033[J"
-//#define SEQ_CLEAR_TILL_END_OF_LINE   "\033[K"
-
-
 #undef CHAR_T
-#if ENABLE_UNICODE_SUPPORT
-# define BB_NUL ((wchar_t)0)
+#if ENABLE_FEATURE_ASSUME_UNICODE
+# define BB_NUL L'\0'
 # define CHAR_T wchar_t
-static bool BB_isspace(CHAR_T c) { return ((unsigned)c < 256 && isspace(c)); }
-# if ENABLE_FEATURE_EDITING_VI
-static bool BB_isalnum(CHAR_T c) { return ((unsigned)c < 256 && isalnum(c)); }
-# endif
-static bool BB_ispunct(CHAR_T c) { return ((unsigned)c < 256 && ispunct(c)); }
+# define BB_isspace(c) iswspace(c)
+# define BB_isalnum(c) iswalnum(c)
+# define BB_ispunct(c) iswpunct(c)
+# define BB_isprint(c) iswprint(c)
+/* this catches bugs */
 # undef isspace
 # undef isalnum
 # undef ispunct
@@ -89,15 +83,12 @@ static bool BB_ispunct(CHAR_T c) { return ((unsigned)c < 256 && ispunct(c)); }
 # define BB_isspace(c) isspace(c)
 # define BB_isalnum(c) isalnum(c)
 # define BB_ispunct(c) ispunct(c)
-#endif
-
-
-# if ENABLE_UNICODE_PRESERVE_BROKEN
-#  define unicode_mark_raw_byte(wc)   ((wc) | 0x20000000)
-#  define unicode_is_raw_byte(wc)     ((wc) & 0x20000000)
+# if ENABLE_LOCALE_SUPPORT
+#  define BB_isprint(c) isprint(c)
 # else
-#  define unicode_is_raw_byte(wc)     0
+#  define BB_isprint(c) ((c) >= ' ' && (c) != ((unsigned char)'\233'))
 # endif
+#endif
 
 
 enum {
@@ -123,7 +114,7 @@ struct lineedit_statics {
 	unsigned cmdedit_prmt_len; /* length of prompt (without colors etc) */
 
 	unsigned cursor;
-	int command_len; /* must be signed */
+	int command_len; /* must be signed (^D returns -1 len) */
 	/* signed maxsize: we want x in "if (x > S.maxsize)"
 	 * to _not_ be promoted to unsigned */
 	int maxsize;
@@ -150,12 +141,10 @@ struct lineedit_statics {
 	smallint newdelflag;     /* whether delbuf should be reused yet */
 	CHAR_T delbuf[DELBUFSIZ];  /* a place to store deleted characters */
 #endif
-#if ENABLE_FEATURE_EDITING_ASK_TERMINAL
-	smallint sent_ESC_br6n;
-#endif
 
 	/* Formerly these were big buffers on stack: */
 #if ENABLE_FEATURE_TAB_COMPLETION
+	char exe_n_cwd_tab_completion__dirbuf[MAX_LINELEN];
 	char input_tab__matchBuf[MAX_LINELEN];
 	int16_t find_match__int_buf[MAX_LINELEN + 1]; /* need to have 9 bits at least */
 	int16_t find_match__pos_buf[MAX_LINELEN + 1];
@@ -209,116 +198,48 @@ static void deinit_S(void)
 #define DEINIT_S() deinit_S()
 
 
-#if ENABLE_UNICODE_SUPPORT
+#if ENABLE_FEATURE_ASSUME_UNICODE
 static size_t load_string(const char *src, int maxsize)
 {
 	ssize_t len = mbstowcs(command_ps, src, maxsize - 1);
 	if (len < 0)
 		len = 0;
-	command_ps[len] = 0;
+	command_ps[len] = L'\0';
 	return len;
 }
-static unsigned save_string(char *dst, unsigned maxsize)
+static size_t save_string(char *dst, int maxsize)
 {
-# if !ENABLE_UNICODE_PRESERVE_BROKEN
 	ssize_t len = wcstombs(dst, command_ps, maxsize - 1);
 	if (len < 0)
 		len = 0;
 	dst[len] = '\0';
 	return len;
-# else
-	unsigned dstpos = 0;
-	unsigned srcpos = 0;
-
-	maxsize--;
-	while (dstpos < maxsize) {
-		wchar_t wc;
-		int n = srcpos;
-
-		/* Convert up to 1st invalid byte (or up to end) */
-		while ((wc = command_ps[srcpos]) != 0
-		    && !unicode_is_raw_byte(wc)
-		) {
-			srcpos++;
-		}
-		command_ps[srcpos] = 0;
-		n = wcstombs(dst + dstpos, command_ps + n, maxsize - dstpos);
-		if (n < 0) /* should not happen */
-			break;
-		dstpos += n;
-		if (wc == 0) /* usually is */
-			break;
-
-		/* We do have invalid byte here! */
-		command_ps[srcpos] = wc; /* restore it */
-		srcpos++;
-		if (dstpos == maxsize)
-			break;
-		dst[dstpos++] = (char) wc;
-	}
-	dst[dstpos] = '\0';
-	return dstpos;
-# endif
 }
 /* I thought just fputwc(c, stdout) would work. But no... */
 static void BB_PUTCHAR(wchar_t c)
 {
 	char buf[MB_CUR_MAX + 1];
 	mbstate_t mbst = { 0 };
-	ssize_t len;
+	ssize_t len = wcrtomb(buf, c, &mbst);
 
-	len = wcrtomb(buf, c, &mbst);
 	if (len > 0) {
 		buf[len] = '\0';
 		fputs(buf, stdout);
 	}
 }
-# if ENABLE_UNICODE_COMBINING_WCHARS || ENABLE_UNICODE_WIDE_WCHARS
-static wchar_t adjust_width_and_validate_wc(unsigned *width_adj, wchar_t wc)
-# else
-static wchar_t adjust_width_and_validate_wc(wchar_t wc)
-#  define adjust_width_and_validate_wc(width_adj, wc) \
-	((*(width_adj))++, adjust_width_and_validate_wc(wc))
-# endif
-{
-	int w = 1;
-
-	if (unicode_status == UNICODE_ON) {
-		if (wc > CONFIG_LAST_SUPPORTED_WCHAR) {
-			/* note: also true for unicode_is_raw_byte(wc) */
-			goto subst;
-		}
-		w = wcwidth(wc);
-		if ((ENABLE_UNICODE_COMBINING_WCHARS && w < 0)
-		 || (!ENABLE_UNICODE_COMBINING_WCHARS && w <= 0)
-		 || (!ENABLE_UNICODE_WIDE_WCHARS && w > 1)
-		) {
- subst:
-			w = 1;
-			wc = CONFIG_SUBST_WCHAR;
-		}
-	}
-
-# if ENABLE_UNICODE_COMBINING_WCHARS || ENABLE_UNICODE_WIDE_WCHARS
-	*width_adj += w;
-#endif
-	return wc;
-}
-#else /* !UNICODE */
+#else
 static size_t load_string(const char *src, int maxsize)
 {
 	safe_strncpy(command_ps, src, maxsize);
 	return strlen(command_ps);
 }
 # if ENABLE_FEATURE_TAB_COMPLETION
-static void save_string(char *dst, unsigned maxsize)
+static void save_string(char *dst, int maxsize)
 {
 	safe_strncpy(dst, command_ps, maxsize);
 }
 # endif
 # define BB_PUTCHAR(c) bb_putchar(c)
-/* Should never be called: */
-int adjust_width_and_validate_wc(unsigned *width_adj, int wc);
 #endif
 
 
@@ -326,35 +247,38 @@ int adjust_width_and_validate_wc(unsigned *width_adj, int wc);
  * Advance cursor on screen. If we reached right margin, scroll text up
  * and remove terminal margin effect by printing 'next_char' */
 #define HACK_FOR_WRONG_WIDTH 1
-static void put_cur_glyph_and_inc_cursor(void)
+#if HACK_FOR_WRONG_WIDTH
+static void cmdedit_set_out_char(void)
+#define cmdedit_set_out_char(next_char) cmdedit_set_out_char()
+#else
+static void cmdedit_set_out_char(int next_char)
+#endif
 {
 	CHAR_T c = command_ps[cursor];
-	unsigned width = 0;
-	int ofs_to_right;
 
 	if (c == BB_NUL) {
 		/* erase character after end of input string */
 		c = ' ';
-	} else {
-		/* advance cursor only if we aren't at the end yet */
-		cursor++;
-		if (unicode_status == UNICODE_ON) {
-			IF_UNICODE_WIDE_WCHARS(width = cmdedit_x;)
-			c = adjust_width_and_validate_wc(&cmdedit_x, c);
-			IF_UNICODE_WIDE_WCHARS(width = cmdedit_x - width;)
-		} else {
-			cmdedit_x++;
-		}
 	}
-
-	ofs_to_right = cmdedit_x - cmdedit_termw;
-	if (!ENABLE_UNICODE_WIDE_WCHARS || ofs_to_right <= 0) {
-		/* c fits on this line */
+#if ENABLE_FEATURE_NONPRINTABLE_INVERSE_PUT
+	/* Display non-printable characters in reverse */
+	if (!BB_isprint(c)) {
+		if (c >= 128)
+			c -= 128;
+		if (c < ' ')
+			c += '@';
+		if (c == 127)
+			c = '?';
+		printf("\033[7m%c\033[0m", c);
+	} else
+#endif
+	{
 		BB_PUTCHAR(c);
 	}
-
-	if (ofs_to_right >= 0) {
-		/* we go to the next line */
+	if (++cmdedit_x >= cmdedit_termw) {
+		/* terminal is scrolled down */
+		cmdedit_y++;
+		cmdedit_x = 0;
 #if HACK_FOR_WRONG_WIDTH
 		/* This works better if our idea of term width is wrong
 		 * and it is actually wider (often happens on serial lines).
@@ -365,42 +289,36 @@ static void put_cur_glyph_and_inc_cursor(void)
 		 * this will break things: there will be one extra empty line */
 		puts("\r"); /* + implicit '\n' */
 #else
-		/* VT-10x terminals don't wrap cursor to next line when last char
-		 * on the line is printed - cursor stays "over" this char.
-		 * Need to print _next_ char too (first one to appear on next line)
-		 * to make cursor move down to next line.
-		 */
-		/* Works ok only if cmdedit_termw is correct. */
-		c = command_ps[cursor];
-		if (c == BB_NUL)
-			c = ' ';
-		BB_PUTCHAR(c);
+		/* Works ok only if cmdedit_termw is correct */
+		/* destroy "(auto)margin" */
+		bb_putchar(next_char);
 		bb_putchar('\b');
 #endif
-		cmdedit_y++;
-		if (!ENABLE_UNICODE_WIDE_WCHARS || ofs_to_right == 0) {
-			width = 0;
-		} else { /* ofs_to_right > 0 */
-			/* wide char c didn't fit on prev line */
-			BB_PUTCHAR(c);
-		}
-		cmdedit_x = width;
 	}
+// Huh? What if command_ps[cursor] == BB_NUL (we are at the end already?)
+	cursor++;
 }
 
 /* Move to end of line (by printing all chars till the end) */
-static void put_till_end_and_adv_cursor(void)
+static void input_end(void)
 {
 	while (cursor < command_len)
-		put_cur_glyph_and_inc_cursor();
+		cmdedit_set_out_char(' ');
 }
 
 /* Go to the next line */
 static void goto_new_line(void)
 {
-	put_till_end_and_adv_cursor();
-	if (cmdedit_x != 0)
+	input_end();
+	if (cmdedit_x)
 		bb_putchar('\n');
+}
+
+
+static void out1str(const char *s)
+{
+	if (s)
+		fputs(s, stdout);
 }
 
 static void beep(void)
@@ -408,39 +326,17 @@ static void beep(void)
 	bb_putchar('\007');
 }
 
-static void put_prompt(void)
-{
-	unsigned w;
-
-	fputs(cmdedit_prompt, stdout);
-	fflush_all();
-	cursor = 0;
-	w = cmdedit_termw; /* read volatile var once */
-	cmdedit_y = cmdedit_prmt_len / w; /* new quasireal y */
-	cmdedit_x = cmdedit_prmt_len % w;
-}
-
 /* Move back one character */
 /* (optimized for slow terminals) */
 static void input_backward(unsigned num)
 {
+	int count_y;
+
 	if (num > cursor)
 		num = cursor;
-	if (num == 0)
+	if (!num)
 		return;
 	cursor -= num;
-
-	if ((ENABLE_UNICODE_COMBINING_WCHARS || ENABLE_UNICODE_WIDE_WCHARS)
-	 && unicode_status == UNICODE_ON
-	) {
-		/* correct NUM to be equal to _screen_ width */
-		int n = num;
-		num = 0;
-		while (--n >= 0)
-			adjust_width_and_validate_wc(&num, command_ps[cursor + n]);
-		if (num == 0)
-			return;
-	}
 
 	if (cmdedit_x >= num) {
 		cmdedit_x -= num;
@@ -461,61 +357,49 @@ static void input_backward(unsigned num)
 	}
 
 	/* Need to go one or more lines up */
-	if (ENABLE_UNICODE_WIDE_WCHARS) {
-		/* With wide chars, it is hard to "backtrack"
-		 * and reliably figure out where to put cursor.
-		 * Example (<> is a wide char; # is an ordinary char, _ cursor):
-		 * |prompt: <><> |
-		 * |<><><><><><> |
-		 * |_            |
-		 * and user presses left arrow. num = 1, cmdedit_x = 0,
-		 * We need to go up one line, and then - how do we know that
-		 * we need to go *10* positions to the right? Because
-		 * |prompt: <>#<>|
-		 * |<><><>#<><><>|
-		 * |_            |
-		 * in this situation we need to go *11* positions to the right.
-		 *
-		 * A simpler thing to do is to redraw everything from the start
-		 * up to new cursor position (which is already known):
+	num -= cmdedit_x;
+	{
+		unsigned w = cmdedit_termw; /* volatile var */
+		count_y = 1 + (num / w);
+		cmdedit_y -= count_y;
+		cmdedit_x = w * count_y - num;
+	}
+	/* go to 1st column; go up; go to correct column */
+	printf("\r" "\033[%dA" "\033[%dC", count_y, cmdedit_x);
+}
+
+static void put_prompt(void)
+{
+	out1str(cmdedit_prompt);
+	if (ENABLE_FEATURE_EDITING_ASK_TERMINAL) {
+		/* Ask terminal where is the cursor now.
+		 * lineedit_read_key handles response and corrects
+		 * our idea of current cursor position.
+		 * Testcase: run "echo -n long_line_long_line_long_line",
+		 * then type in a long, wrapping command and try to
+		 * delete it using backspace key.
+		 * Note: we print it _after_ prompt, because
+		 * prompt may contain CR. Example: PS1='\[\r\n\]\w '
 		 */
-		unsigned sv_cursor;
-		/* go to 1st column; go up to first line */
-		printf("\r" "\033[%uA", cmdedit_y);
-		cmdedit_y = 0;
-		sv_cursor = cursor;
-		put_prompt(); /* sets cursor to 0 */
-		while (cursor < sv_cursor)
-			put_cur_glyph_and_inc_cursor();
-	} else {
-		int lines_up;
-		unsigned width;
-		/* num = chars to go back from the beginning of current line: */
-		num -= cmdedit_x;
-		width = cmdedit_termw; /* read volatile var once */
-		/* num=1...w: one line up, w+1...2w: two, etc: */
-		lines_up = 1 + (num - 1) / width;
-		cmdedit_x = (width * cmdedit_y - num) % width;
-		cmdedit_y -= lines_up;
-		/* go to 1st column; go up */
-		printf("\r" "\033[%uA", lines_up);
-		/* go to correct column.
-		 * xterm, konsole, Linux VT interpret 0 as 1 below! wow.
-		 * need to *make sure* we skip it if cmdedit_x == 0 */
-		if (cmdedit_x)
-			printf("\033[%uC", cmdedit_x);
+		out1str("\033" "[6n");
+	}
+	cursor = 0;
+	{
+		unsigned w = cmdedit_termw; /* volatile var */
+		cmdedit_y = cmdedit_prmt_len / w; /* new quasireal y */
+		cmdedit_x = cmdedit_prmt_len % w;
 	}
 }
 
 /* draw prompt, editor line, and clear tail */
 static void redraw(int y, int back_cursor)
 {
-	if (y > 0) /* up y lines */
+	if (y > 0)  /* up to start y */
 		printf("\033[%uA", y);
 	bb_putchar('\r');
 	put_prompt();
-	put_till_end_and_adv_cursor();
-	printf(SEQ_CLEAR_TILL_END_OF_SCREEN);
+	input_end();      /* rewrite */
+	printf("\033[J"); /* erase after cursor */
 	input_backward(back_cursor);
 }
 
@@ -549,9 +433,8 @@ static void input_delete(int save)
 			 * simplified into (command_len - j) */
 			(command_len - j) * sizeof(command_ps[0]));
 	command_len--;
-	put_till_end_and_adv_cursor();
-	/* Last char is still visible, erase it (and more) */
-	printf(SEQ_CLEAR_TILL_END_OF_SCREEN);
+	input_end();                    /* rewrite new line */
+	cmdedit_set_out_char(' ');      /* erase char */
 	input_backward(cursor - j);     /* back to old pos cursor */
 }
 
@@ -569,7 +452,7 @@ static void put(void)
 			(command_len - cursor + 1) * sizeof(command_ps[0]));
 	memcpy(command_ps + cursor, delbuf, j * sizeof(command_ps[0]));
 	command_len += j;
-	put_till_end_and_adv_cursor();
+	input_end();                    /* rewrite new line */
 	input_backward(cursor - ocursor - j + 1); /* at end of new text */
 }
 #endif
@@ -587,7 +470,7 @@ static void input_backspace(void)
 static void input_forward(void)
 {
 	if (cursor < command_len)
-		put_cur_glyph_and_inc_cursor();
+		cmdedit_set_out_char(command_ps[cursor + 1]);
 }
 
 #if ENABLE_FEATURE_TAB_COMPLETION
@@ -610,56 +493,53 @@ static void add_match(char *matched)
 }
 
 #if ENABLE_FEATURE_USERNAME_COMPLETION
-/* Replace "~user/..." with "/homedir/...".
- * The parameter is malloced, free it or return it
- * unchanged if no user is matched.
- */
-static char *username_path_completion(char *ud)
+static void username_tab_completion(char *ud, char *with_shash_flg)
 {
 	struct passwd *entry;
-	char *tilde_name = ud;
-	char *home = NULL;
-
-	ud++; /* skip ~ */
-	if (*ud == '/') {       /* "~/..." */
-		home = home_pwd_buf;
-	} else {
-		/* "~user/..." */
-		ud = strchr(ud, '/');
-		*ud = '\0';           /* "~user" */
-		entry = getpwnam(tilde_name + 1);
-		*ud = '/';            /* restore "~user/..." */
-		if (entry)
-			home = entry->pw_dir;
-	}
-	if (home) {
-		ud = concat_path_file(home, ud);
-		free(tilde_name);
-		tilde_name = ud;
-	}
-	return tilde_name;
-}
-
-/* ~use<tab> - find all users with this prefix */
-static NOINLINE void username_completion(const char *ud)
-{
-	/* Using _r function to avoid pulling in static buffers */
-	char line_buff[256];
-	struct passwd pwd;
-	struct passwd *result;
 	int userlen;
 
-	ud++; /* skip ~ */
+	ud++;                           /* ~user/... to user/... */
 	userlen = strlen(ud);
 
-	setpwent();
-	while (!getpwent_r(&pwd, line_buff, sizeof(line_buff), &result)) {
-		/* Null usernames should result in all users as possible completions. */
-		if (/*!userlen || */ strncmp(ud, pwd.pw_name, userlen) == 0) {
-			add_match(xasprintf("~%s/", pwd.pw_name));
+	if (with_shash_flg) {           /* "~/..." or "~user/..." */
+		char *sav_ud = ud - 1;
+		char *home = NULL;
+
+		if (*ud == '/') {       /* "~/..."     */
+			home = home_pwd_buf;
+		} else {
+			/* "~user/..." */
+			char *temp;
+			temp = strchr(ud, '/');
+			*temp = '\0';           /* ~user\0 */
+			entry = getpwnam(ud);
+			*temp = '/';            /* restore ~user/... */
+			ud = temp;
+			if (entry)
+				home = entry->pw_dir;
 		}
+		if (home) {
+			if ((userlen + strlen(home) + 1) < MAX_LINELEN) {
+				/* /home/user/... */
+				sprintf(sav_ud, "%s%s", home, ud);
+			}
+		}
+	} else {
+		/* "~[^/]*" */
+		/* Using _r function to avoid pulling in static buffers */
+		char line_buff[256];
+		struct passwd pwd;
+		struct passwd *result;
+
+		setpwent();
+		while (!getpwent_r(&pwd, line_buff, sizeof(line_buff), &result)) {
+			/* Null usernames should result in all users as possible completions. */
+			if (/*!userlen || */ strncmp(ud, pwd.pw_name, userlen) == 0) {
+				add_match(xasprintf("~%s/", pwd.pw_name));
+			}
+		}
+		endpwent();
 	}
-	endpwent();
 }
 #endif  /* FEATURE_COMMAND_USERNAME_COMPLETION */
 
@@ -669,19 +549,22 @@ enum {
 	FIND_FILE_ONLY = 2,
 };
 
-static int path_parse(char ***p)
+static int path_parse(char ***p, int flags)
 {
 	int npth;
 	const char *pth;
 	char *tmp;
 	char **res;
 
+	/* if not setenv PATH variable, to search cur dir "." */
+	if (flags != FIND_EXE_ONLY)
+		return 1;
+
 	if (state->flags & WITH_PATH_LOOKUP)
 		pth = state->path_lookup;
 	else
 		pth = getenv("PATH");
-
-	/* PATH="" or PATH=":"? */
+	/* PATH=<empty> or PATH=:<empty> */
 	if (!pth || !pth[0] || LONE_CHAR(pth, ':'))
 		return 1;
 
@@ -691,13 +574,12 @@ static int path_parse(char ***p)
 		tmp = strchr(tmp, ':');
 		if (!tmp)
 			break;
-		tmp++;
-		if (*tmp == '\0')
+		if (*++tmp == '\0')
 			break;  /* :<empty> */
 		npth++;
 	}
 
-	*p = res = xmalloc(npth * sizeof(res[0]));
+	res = xmalloc(npth * sizeof(char*));
 	res[0] = tmp = xstrdup(pth);
 	npth = 1;
 	while (1) {
@@ -709,96 +591,100 @@ static int path_parse(char ***p)
 			break; /* :<empty> */
 		res[npth++] = tmp;
 	}
+	*p = res;
 	return npth;
 }
 
 static void exe_n_cwd_tab_completion(char *command, int type)
 {
+	DIR *dir;
+	struct dirent *next;
+	struct stat st;
 	char *path1[1];
 	char **paths = path1;
 	int npaths;
 	int i;
-	char *pfind;
-	char *dirbuf = NULL;
+	char *found;
+	char *pfind = strrchr(command, '/');
+/*	char dirbuf[MAX_LINELEN]; */
+#define dirbuf (S.exe_n_cwd_tab_completion__dirbuf)
 
 	npaths = 1;
 	path1[0] = (char*)".";
 
-	pfind = strrchr(command, '/');
-	if (!pfind) {
-		if (type == FIND_EXE_ONLY)
-			npaths = path_parse(&paths);
+	if (pfind == NULL) {
+		/* no dir, if flags==EXE_ONLY - get paths, else "." */
+		npaths = path_parse(&paths, type);
 		pfind = command;
 	} else {
-		/* point to 'l' in "..../last_component" */
-		pfind++;
 		/* dirbuf = ".../.../.../" */
-		dirbuf = xstrndup(command, pfind - command);
+		safe_strncpy(dirbuf, command, (pfind - command) + 2);
 #if ENABLE_FEATURE_USERNAME_COMPLETION
 		if (dirbuf[0] == '~')   /* ~/... or ~user/... */
-			dirbuf = username_path_completion(dirbuf);
+			username_tab_completion(dirbuf, dirbuf);
 #endif
-		path1[0] = dirbuf;
+		paths[0] = dirbuf;
+		/* point to 'l' in "..../last_component" */
+		pfind++;
 	}
 
 	for (i = 0; i < npaths; i++) {
-		DIR *dir;
-		struct dirent *next;
-		struct stat st;
-		char *found;
-
 		dir = opendir(paths[i]);
 		if (!dir)
 			continue; /* don't print an error */
 
 		while ((next = readdir(dir)) != NULL) {
-			const char *name_found = next->d_name;
+			int len1;
+			const char *str_found = next->d_name;
 
-			/* .../<tab>: bash 3.2.0 shows dotfiles, but not . and .. */
-			if (!pfind[0] && DOT_OR_DOTDOT(name_found))
+			/* matched? */
+			if (strncmp(str_found, pfind, strlen(pfind)))
 				continue;
-			/* match? */
-			if (strncmp(name_found, pfind, strlen(pfind)) != 0)
-				continue; /* no */
-
-			found = concat_path_file(paths[i], name_found);
+			/* not see .name without .match */
+			if (*str_found == '.' && *pfind == '\0') {
+				if (NOT_LONE_CHAR(paths[i], '/') || str_found[1])
+					continue;
+				str_found = ""; /* only "/" */
+			}
+			found = concat_path_file(paths[i], str_found);
+			/* hmm, remove in progress? */
 			/* NB: stat() first so that we see is it a directory;
 			 * but if that fails, use lstat() so that
 			 * we still match dangling links */
 			if (stat(found, &st) && lstat(found, &st))
-				goto cont; /* hmm, remove in progress? */
-
-			/* save only name if we scan PATH */
+				goto cont;
+			/* find with dirs? */
 			if (paths[i] != dirbuf)
-				strcpy(found, name_found);
+				strcpy(found, next->d_name); /* only name */
+
+			len1 = strlen(found);
+			found = xrealloc(found, len1 + 2);
+			found[len1] = '\0';
+			found[len1+1] = '\0';
 
 			if (S_ISDIR(st.st_mode)) {
-				unsigned len1 = strlen(found);
 				/* name is a directory */
 				if (found[len1-1] != '/') {
-					found = xrealloc(found, len1 + 2);
 					found[len1] = '/';
-					found[len1 + 1] = '\0';
 				}
 			} else {
-				/* skip files if looking for dirs only (example: cd) */
+				/* not put found file if search only dirs for cd */
 				if (type == FIND_DIR_ONLY)
 					goto cont;
 			}
-			/* add it to the list */
+			/* Add it to the list */
 			add_match(found);
 			continue;
  cont:
 			free(found);
 		}
 		closedir(dir);
-	} /* for every path */
-
+	}
 	if (paths != path1) {
 		free(paths[0]); /* allocated memory is only in first member */
 		free(paths);
 	}
-	free(dirbuf);
+#undef dirbuf
 }
 
 /* QUOT is used on elements of int_buf[], which are bytes,
@@ -811,20 +697,15 @@ static void exe_n_cwd_tab_completion(char *command, int type)
 /* is must be <= in */
 static void collapse_pos(int is, int in)
 {
-	memmove(int_buf+is, int_buf+in, (MAX_LINELEN+1-in) * sizeof(int_buf[0]));
-	memmove(pos_buf+is, pos_buf+in, (MAX_LINELEN+1-in) * sizeof(pos_buf[0]));
+	memmove(int_buf+is, int_buf+in, (MAX_LINELEN+1-in)*sizeof(int_buf[0]));
+	memmove(pos_buf+is, pos_buf+in, (MAX_LINELEN+1-in)*sizeof(pos_buf[0]));
 }
-/* On entry, matchBuf contains everything up to cursor at the moment <tab>
- * was pressed. This function looks at it, figures out what part of it
- * constitutes the command/file/directory prefix to use for completion,
- * and rewrites matchBuf to contain only that part.
- */
-static NOINLINE int build_match_prefix(char *matchBuf, int *len_with_quotes)
+static NOINLINE int find_match(char *matchBuf, int *len_with_quotes)
 {
 	int i, j;
 	int command_mode;
 	int c, c2;
-/*	Were local, but it used too much stack */
+/*	Were local, but it uses too much stack */
 /*	int16_t int_buf[MAX_LINELEN + 1]; */
 /*	int16_t pos_buf[MAX_LINELEN + 1]; */
 
@@ -839,13 +720,21 @@ static NOINLINE int build_match_prefix(char *matchBuf, int *len_with_quotes)
 	}
 
 	/* mask \+symbol and convert '\t' to ' ' */
-	for (i = j = 0; matchBuf[i]; i++, j++) {
+	for (i = j = 0; matchBuf[i]; i++, j++)
 		if (matchBuf[i] == '\\') {
 			collapse_pos(j, j + 1);
 			int_buf[j] |= QUOT;
 			i++;
+#if ENABLE_FEATURE_NONPRINTABLE_INVERSE_PUT
+			if (matchBuf[i] == '\t')  /* algorithm equivalent */
+				int_buf[j] = ' ' | QUOT;
+#endif
 		}
-	}
+#if ENABLE_FEATURE_NONPRINTABLE_INVERSE_PUT
+		else if (matchBuf[i] == '\t')
+			int_buf[j] = ' ';
+#endif
+
 	/* mask "symbols" or 'symbols' */
 	c2 = 0;
 	for (i = 0; int_buf[i]; i++) {
@@ -864,23 +753,22 @@ static NOINLINE int build_match_prefix(char *matchBuf, int *len_with_quotes)
 	}
 
 	/* skip commands with arguments if line has commands delimiters */
-	/* ';' ';;' '&' '|' '&&' '||' but '>&' '<&' '>|' */
+	/* ';' ';;' '&' '|' '&&' '||' but `>&' `<&' `>|' */
 	for (i = 0; int_buf[i]; i++) {
-		int n;
 		c = int_buf[i];
 		c2 = int_buf[i + 1];
 		j = i ? int_buf[i - 1] : -1;
-		n = 0;
+		command_mode = 0;
 		if (c == ';' || c == '&' || c == '|') {
-			n = 1 + (c == c2);
+			command_mode = 1 + (c == c2);
 			if (c == '&') {
 				if (j == '>' || j == '<')
-					n = 0;
+					command_mode = 0;
 			} else if (c == '|' && j == '>')
-				n = 0;
+				command_mode = 0;
 		}
-		if (n) {
-			collapse_pos(0, i + n);
+		if (command_mode) {
+			collapse_pos(0, i + command_mode);
 			i = -1;  /* hack incremet */
 		}
 	}
@@ -948,8 +836,8 @@ static NOINLINE int build_match_prefix(char *matchBuf, int *len_with_quotes)
 			}
 		}
 	}
-	for (i = 0; int_buf[i]; i++) /* quasi-strlen(int_buf) */
-		continue;
+	for (i = 0; int_buf[i]; i++)
+		/* "strlen" */;
 	/* find last word */
 	for (--i; i >= 0; i--) {
 		c = int_buf[i];
@@ -960,7 +848,7 @@ static NOINLINE int build_match_prefix(char *matchBuf, int *len_with_quotes)
 	}
 	/* skip first not quoted '\'' or '"' */
 	for (i = 0; int_buf[i] == '\'' || int_buf[i] == '"'; i++)
-		continue;
+		/*skip*/;
 	/* collapse quote or unquote // or /~ */
 	while ((int_buf[i] & ~QUOT) == '/'
 	 && ((int_buf[i+1] & ~QUOT) == '/' || (int_buf[i+1] & ~QUOT) == '~')
@@ -997,7 +885,7 @@ static void showfiles(void)
 
 	/* find the longest file name - use that as the column width */
 	for (row = 0; row < nrows; row++) {
-		l = unicode_strwidth(matches[row]);
+		l = bb_mbstrlen(matches[row]);
 		if (column_width < l)
 			column_width = l;
 	}
@@ -1017,13 +905,10 @@ static void showfiles(void)
 
 		for (nc = 1; nc < ncols && n+nrows < nfiles; n += nrows, nc++) {
 			printf("%s%-*s", matches[n],
-				(int)(column_width - unicode_strwidth(matches[n])), ""
+				(int)(column_width - bb_mbstrlen(matches[n])), ""
 			);
 		}
-		if (ENABLE_UNICODE_SUPPORT)
-			puts(printable_string(NULL, matches[n]));
-		else
-			puts(matches[n]);
+		puts(matches[n]);
 	}
 }
 
@@ -1054,7 +939,7 @@ static void input_tab(smallint *lastWasTab)
 #define matchBuf (S.input_tab__matchBuf)
 		int find_type;
 		int recalc_pos;
-#if ENABLE_UNICODE_SUPPORT
+#if ENABLE_FEATURE_ASSUME_UNICODE
 		/* cursor pos in command converted to multibyte form */
 		int cursor_mb;
 #endif
@@ -1063,20 +948,13 @@ static void input_tab(smallint *lastWasTab)
 
 		/* Make a local copy of the string --
 		 * up to the position of the cursor */
-#if !ENABLE_UNICODE_SUPPORT
 		save_string(matchBuf, cursor + 1);
-#else
-		{
-			CHAR_T wc = command_ps[cursor];
-			command_ps[cursor] = 0;
-			save_string(matchBuf, MAX_LINELEN);
-			command_ps[cursor] = wc;
-			cursor_mb = strlen(matchBuf);
-		}
+#if ENABLE_FEATURE_ASSUME_UNICODE
+		cursor_mb = strlen(matchBuf);
 #endif
 		tmp = matchBuf;
 
-		find_type = build_match_prefix(matchBuf, &recalc_pos);
+		find_type = find_match(matchBuf, &recalc_pos);
 
 		/* Free up any memory already allocated */
 		free_tab_completion_data();
@@ -1086,7 +964,7 @@ static void input_tab(smallint *lastWasTab)
 		 * then try completing this word as a username. */
 		if (state->flags & USERNAME_COMPLETION)
 			if (matchBuf[0] == '~' && strchr(matchBuf, '/') == NULL)
-				username_completion(matchBuf);
+				username_tab_completion(matchBuf, NULL);
 #endif
 		/* Try to match any executable in our path and everything
 		 * in the current working directory */
@@ -1095,7 +973,7 @@ static void input_tab(smallint *lastWasTab)
 		/* Sort, then remove any duplicates found */
 		if (matches) {
 			unsigned i;
-			unsigned n = 0;
+			int n = 0;
 			qsort_string_vector(matches, num_matches);
 			for (i = 0; i < num_matches - 1; ++i) {
 				if (matches[i] && matches[i+1]) { /* paranoia */
@@ -1107,14 +985,14 @@ static void input_tab(smallint *lastWasTab)
 					}
 				}
 			}
-			matches[n++] = matches[i];
-			num_matches = n;
+			matches[n] = matches[i];
+			num_matches = n + 1;
 		}
 		/* Did we find exactly one match? */
-		if (num_matches != 1) { /* no */
+		if (!matches || num_matches > 1) { /* no */
 			beep();
 			if (!matches)
-				return; /* no matches at all */
+				return;         /* not found */
 			/* find minimal match */
 			tmp1 = xstrdup(matches[0]);
 			for (tmp = tmp1; *tmp; tmp++) {
@@ -1125,14 +1003,13 @@ static void input_tab(smallint *lastWasTab)
 					}
 				}
 			}
-			if (*tmp1 == '\0') { /* have unique pfx? */
-				free(tmp1); /* no */
+			if (*tmp1 == '\0') {        /* have unique */
+				free(tmp1);
 				return;
 			}
 			tmp = add_quote_for_spec_chars(tmp1);
 			free(tmp1);
-			len_found = strlen(tmp);
-		} else {                        /* exactly one match */
+		} else {                        /* one match */
 			tmp = add_quote_for_spec_chars(matches[0]);
 			/* for next completion current found */
 			*lastWasTab = FALSE;
@@ -1140,11 +1017,12 @@ static void input_tab(smallint *lastWasTab)
 			len_found = strlen(tmp);
 			if (tmp[len_found-1] != '/') {
 				tmp[len_found] = ' ';
-				tmp[++len_found] = '\0';
+				tmp[len_found+1] = '\0';
 			}
 		}
 
-#if !ENABLE_UNICODE_SUPPORT
+		len_found = strlen(tmp);
+#if !ENABLE_FEATURE_ASSUME_UNICODE
 		/* have space to place the match? */
 		/* The result consists of three parts with these lengths: */
 		/* (cursor - recalc_pos) + len_found + (command_len - cursor) */
@@ -1176,10 +1054,7 @@ static void input_tab(smallint *lastWasTab)
 				sprintf(&command[cursor_mb - recalc_pos], "%s%s", tmp, matchBuf);
 				command_len = load_string(command, S.maxsize);
 				/* write out the matched command */
-				/* paranoia: load_string can return 0 on conv error,
-				 * prevent passing len = (0 - 12) to redraw */
-				len = command_len - len;
-				redraw(cmdedit_y, len >= 0 ? len : 0);
+				redraw(cmdedit_y, command_len - len);
 			}
 		}
 #endif
@@ -1220,7 +1095,7 @@ static void save_command_ps_at_cur_history(void)
 		int cur = state->cur_history;
 		free(state->history[cur]);
 
-# if ENABLE_UNICODE_SUPPORT
+# if ENABLE_FEATURE_ASSUME_UNICODE
 		{
 			char tbuf[MAX_LINELEN];
 			save_string(tbuf, sizeof(tbuf));
@@ -1427,10 +1302,24 @@ static void remember_in_history(char *str)
 #endif /* MAX_HISTORY */
 
 
-#if ENABLE_FEATURE_EDITING_VI
 /*
+ * This function is used to grab a character buffer
+ * from the input file descriptor and allows you to
+ * a string with full command editing (sort of like
+ * a mini readline).
+ *
+ * The following standard commands are not implemented:
+ * ESC-b -- Move back one word
+ * ESC-f -- Move forward one word
+ * ESC-d -- Delete back one word
+ * ESC-h -- Delete forward one word
+ * CTL-t -- Transpose two characters
+ *
+ * Minimalist vi-style command line editing available if configured.
  * vi mode implemented 2005 by Paul Fox <pgf@foxharp.boston.ma.us>
  */
+
+#if ENABLE_FEATURE_EDITING_VI
 static void
 vi_Word_motion(int eat)
 {
@@ -1539,107 +1428,10 @@ vi_back_motion(void)
 }
 #endif
 
-/* Modelled after bash 4.0 behavior of Ctrl-<arrow> */
-static void ctrl_left(void)
-{
-	CHAR_T *command = command_ps;
-
-	while (1) {
-		CHAR_T c;
-
-		input_backward(1);
-		if (cursor == 0)
-			break;
-		c = command[cursor];
-		if (c != ' ' && !BB_ispunct(c)) {
-			/* we reached a "word" delimited by spaces/punct.
-			 * go to its beginning */
-			while (1) {
-				c = command[cursor - 1];
-				if (c == ' ' || BB_ispunct(c))
-					break;
-				input_backward(1);
-				if (cursor == 0)
-					break;
-			}
-			break;
-		}
-	}
-}
-static void ctrl_right(void)
-{
-	CHAR_T *command = command_ps;
-
-	while (1) {
-		CHAR_T c;
-
-		c = command[cursor];
-		if (c == BB_NUL)
-			break;
-		if (c != ' ' && !BB_ispunct(c)) {
-			/* we reached a "word" delimited by spaces/punct.
-			 * go to its end + 1 */
-			while (1) {
-				input_forward();
-				c = command[cursor];
-				if (c == BB_NUL || c == ' ' || BB_ispunct(c))
-					break;
-			}
-			break;
-		}
-		input_forward();
-	}
-}
-
 
 /*
  * read_line_input and its helpers
  */
-
-#if ENABLE_FEATURE_EDITING_ASK_TERMINAL
-static void ask_terminal(void)
-{
-	/* Ask terminal where is the cursor now.
-	 * lineedit_read_key handles response and corrects
-	 * our idea of current cursor position.
-	 * Testcase: run "echo -n long_line_long_line_long_line",
-	 * then type in a long, wrapping command and try to
-	 * delete it using backspace key.
-	 * Note: we print it _after_ prompt, because
-	 * prompt may contain CR. Example: PS1='\[\r\n\]\w '
-	 */
-	/* Problem: if there is buffered input on stdin,
-	 * the response will be delivered later,
-	 * possibly to an unsuspecting application.
-	 * Testcase: "sleep 1; busybox ash" + press and hold [Enter].
-	 * Result:
-	 * ~/srcdevel/bbox/fix/busybox.t4 #
-	 * ~/srcdevel/bbox/fix/busybox.t4 #
-	 * ^[[59;34~/srcdevel/bbox/fix/busybox.t4 #  <-- garbage
-	 * ~/srcdevel/bbox/fix/busybox.t4 #
-	 *
-	 * Checking for input with poll only makes the race narrower,
-	 * I still can trigger it. Strace:
-	 *
-	 * write(1, "~/srcdevel/bbox/fix/busybox.t4 # ", 33) = 33
-	 * poll([{fd=0, events=POLLIN}], 1, 0) = 0 (Timeout)  <-- no input exists
-	 * write(1, "\33[6n", 4) = 4  <-- send the ESC sequence, quick!
-	 * poll([{fd=0, events=POLLIN}], 1, 4294967295) = 1 ([{fd=0, revents=POLLIN}])
-	 * read(0, "\n", 1)      = 1  <-- oh crap, user's input got in first
-	 */
-	struct pollfd pfd;
-
-	pfd.fd = STDIN_FILENO;
-	pfd.events = POLLIN;
-	if (safe_poll(&pfd, 1, 0) == 0) {
-		S.sent_ESC_br6n = 1;
-		fputs("\033" "[6n", stdout);
-		fflush_all(); /* make terminal see it ASAP! */
-	}
-}
-#else
-#define ask_terminal() ((void)0)
-#endif
 
 #if !ENABLE_FEATURE_EDITING_FANCY_PROMPT
 static void parse_and_put_prompt(const char *prmt_ptr)
@@ -1774,113 +1566,74 @@ static void cmdedit_setwidth(unsigned w, int redraw_flg)
 		int new_y = (cursor + cmdedit_prmt_len) / w;
 		/* redraw */
 		redraw((new_y >= cmdedit_y ? new_y : cmdedit_y), command_len - cursor);
-		fflush_all();
+		fflush(stdout);
 	}
 }
 
 static void win_changed(int nsig)
 {
-	int sv_errno = errno;
 	unsigned width;
 	get_terminal_width_height(0, &width, NULL);
 	cmdedit_setwidth(width, nsig /* - just a yes/no flag */);
 	if (nsig == SIGWINCH)
 		signal(SIGWINCH, win_changed); /* rearm ourself */
-	errno = sv_errno;
 }
 
-static int lineedit_read_key(char *read_key_buffer, int timeout)
+static int lineedit_read_key(char *read_key_buffer)
 {
 	int64_t ic;
-#if ENABLE_UNICODE_SUPPORT
+	struct pollfd pfd;
+	int delay = -1;
+#if ENABLE_FEATURE_ASSUME_UNICODE
 	char unicode_buf[MB_CUR_MAX + 1];
 	int unicode_idx = 0;
 #endif
 
-	while (1) {
-		/* Wait for input. TIMEOUT = -1 makes read_key wait even
-		 * on nonblocking stdin, TIMEOUT = 50 makes sure we won't
-		 * insist on full MB_CUR_MAX buffer to declare input like
-		 * "\xff\n",pause,"ls\n" invalid and thus won't lose "ls".
-		 *
-		 * Note: read_key sets errno to 0 on success.
-		 */
-		ic = read_key(STDIN_FILENO, read_key_buffer, timeout);
-		if (errno) {
-#if ENABLE_UNICODE_SUPPORT
-			if (errno == EAGAIN && unicode_idx != 0)
-				goto pushback;
-#endif
-			break;
+	pfd.fd = STDIN_FILENO;
+	pfd.events = POLLIN;
+	do {
+ poll_again:
+		if (read_key_buffer[0] == 0) {
+			/* Wait for input. Can't just call read_key,
+			 * it returns at once if stdin
+			 * is in non-blocking mode. */
+			safe_poll(&pfd, 1, delay);
 		}
-
-#if ENABLE_FEATURE_EDITING_ASK_TERMINAL
-		if ((int32_t)ic == KEYCODE_CURSOR_POS
-		 && S.sent_ESC_br6n
+		/* Note: read_key sets errno to 0 on success: */
+		ic = read_key(STDIN_FILENO, read_key_buffer);
+		if (ENABLE_FEATURE_EDITING_ASK_TERMINAL
+		 && (int32_t)ic == KEYCODE_CURSOR_POS
 		) {
-			S.sent_ESC_br6n = 0;
-			if (cursor == 0) { /* otherwise it may be bogus */
-				int col = ((ic >> 32) & 0x7fff) - 1;
-				if (col > cmdedit_prmt_len) {
-					cmdedit_x += (col - cmdedit_prmt_len);
-					while (cmdedit_x >= cmdedit_termw) {
-						cmdedit_x -= cmdedit_termw;
-						cmdedit_y++;
-					}
+			int col = ((ic >> 32) & 0x7fff) - 1;
+			if (col > cmdedit_prmt_len) {
+				cmdedit_x += (col - cmdedit_prmt_len);
+				while (cmdedit_x >= cmdedit_termw) {
+					cmdedit_x -= cmdedit_termw;
+					cmdedit_y++;
 				}
 			}
-			continue;
+			goto poll_again;
 		}
-#endif
 
-#if ENABLE_UNICODE_SUPPORT
-		if (unicode_status == UNICODE_ON) {
+#if ENABLE_FEATURE_ASSUME_UNICODE
+		{
 			wchar_t wc;
 
 			if ((int32_t)ic < 0) /* KEYCODE_xxx */
-				break;
-			// TODO: imagine sequence like: 0xff,<left-arrow>: we are currently losing 0xff...
-
+				return ic;
 			unicode_buf[unicode_idx++] = ic;
 			unicode_buf[unicode_idx] = '\0';
-			if (mbstowcs(&wc, unicode_buf, 1) != 1) {
-				/* Not (yet?) a valid unicode char */
-				if (unicode_idx < MB_CUR_MAX) {
-					timeout = 50;
-					continue;
-				}
- pushback:
-				/* Invalid sequence. Save all "bad bytes" except first */
-				read_key_ungets(read_key_buffer, unicode_buf + 1, unicode_idx - 1);
-# if !ENABLE_UNICODE_PRESERVE_BROKEN
-				ic = CONFIG_SUBST_WCHAR;
-# else
-				ic = unicode_mark_raw_byte(unicode_buf[0]);
-# endif
-			} else {
-				/* Valid unicode char, return its code */
-				ic = wc;
+			if (mbstowcs(&wc, unicode_buf, 1) != 1 && unicode_idx < MB_CUR_MAX) {
+				delay = 50;
+				goto poll_again;
 			}
+			ic = wc;
 		}
 #endif
-		break;
-	}
+	} while (errno == EAGAIN);
 
 	return ic;
 }
-
-#if ENABLE_UNICODE_BIDI_SUPPORT
-static int isrtl_str(void)
-{
-	int idx = cursor;
-
-	while (idx < command_len && unicode_bidi_is_neutral_wchar(command_ps[idx]))
-		idx++;
-	return unicode_bidi_isrtl(command_ps[idx]);
-}
-#else
-# define isrtl_str() 0
-#endif
 
 /* leave out the "vi-mode"-only case labels if vi editing isn't
  * configured. */
@@ -1896,7 +1649,7 @@ static int isrtl_str(void)
  * 0  on ctrl-C (the line entered is still returned in 'command'),
  * >0 length of input string, including terminating '\n'
  */
-int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *command, int maxsize, int timeout)
+int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, line_input_t *st)
 {
 	int len;
 #if ENABLE_FEATURE_TAB_COMPLETION
@@ -1917,7 +1670,7 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 	) {
 		/* Happens when e.g. stty -echo was run before */
 		parse_and_put_prompt(prompt);
-		/* fflush_all(); - done by parse_and_put_prompt */
+		fflush(stdout);
 		if (fgets(command, maxsize, stdin) == NULL)
 			len = -1; /* EOF or error */
 		else
@@ -1926,7 +1679,7 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 		return len;
 	}
 
-	init_unicode();
+	check_unicode_in_env();
 
 // FIXME: audit & improve this
 	if (maxsize > MAX_LINELEN)
@@ -1948,7 +1701,7 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 	/* prepare before init handlers */
 	cmdedit_y = 0;  /* quasireal y, not true if line > xt*yt */
 	command_len = 0;
-#if ENABLE_UNICODE_SUPPORT
+#if ENABLE_FEATURE_ASSUME_UNICODE
 	command_ps = xzalloc(maxsize * sizeof(command_ps[0]));
 #else
 	command_ps = command;
@@ -1970,6 +1723,7 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 	new_settings.c_cc[VINTR] = _POSIX_VDISABLE;
 	tcsetattr_stdin_TCSANOW(&new_settings);
 
+	/* Now initialize things */
 	previous_SIGWINCH_handler = signal(SIGWINCH, win_changed);
 	win_changed(0); /* do initial resizing */
 #if ENABLE_FEATURE_GETUSERNAME_AND_HOMEDIR
@@ -1990,9 +1744,8 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 	bb_error_msg("cur_history:%d cnt_history:%d", state->cur_history, state->cnt_history);
 #endif
 
-	/* Print out the command prompt, optionally ask where cursor is */
+	/* Print out the command prompt */
 	parse_and_put_prompt(prompt);
-	ask_terminal();
 
 	read_key_buffer[0] = 0;
 	while (1) {
@@ -2008,10 +1761,10 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 			VI_CMDMODE_BIT = 0x40000000,
 			/* 0x80000000 bit flags KEYCODE_xxx */
 		};
-		int32_t ic, ic_raw;
+		int32_t ic;
 
-		fflush_all();
-		ic = ic_raw = lineedit_read_key(read_key_buffer, timeout);
+		fflush(NULL);
+		ic = lineedit_read_key(read_key_buffer);
 
 #if ENABLE_FEATURE_EDITING_VI
 		newdelflag = 1;
@@ -2038,32 +1791,47 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 			break;
 		case CTRL('B'):
 		vi_case('h'|VI_CMDMODE_BIT:)
-		vi_case('\b'|VI_CMDMODE_BIT:) /* ^H */
+		vi_case('\b'|VI_CMDMODE_BIT:)
 		vi_case('\x7f'|VI_CMDMODE_BIT:) /* DEL */
-			input_backward(1); /* Move back one character */
+			/* Control-b -- Move back one character */
+			input_backward(1);
+			break;
+		case CTRL('C'):
+		vi_case(CTRL('C')|VI_CMDMODE_BIT:)
+			/* Control-c -- stop gathering input */
+			goto_new_line();
+			command_len = 0;
+			break_out = -1; /* "do not append '\n'" */
+			break;
+		case CTRL('D'):
+			/* Control-d -- Delete one character, or exit
+			 * if the len=0 and no chars to delete */
+			if (command_len == 0) {
+				errno = 0;
+#if ENABLE_FEATURE_EDITING_VI
+ prepare_to_die:
+#endif
+				/* to control stopped jobs */
+				break_out = command_len = -1;
+				break;
+			}
+			input_delete(0);
 			break;
 		case CTRL('E'):
 		vi_case('$'|VI_CMDMODE_BIT:)
 			/* Control-e -- End of line */
-			put_till_end_and_adv_cursor();
+			input_end();
 			break;
 		case CTRL('F'):
 		vi_case('l'|VI_CMDMODE_BIT:)
 		vi_case(' '|VI_CMDMODE_BIT:)
-			input_forward(); /* Move forward one character */
+			/* Control-f -- Move forward one character */
+			input_forward();
 			break;
-		case '\b':   /* ^H */
+		case '\b':
 		case '\x7f': /* DEL */
-			if (!isrtl_str())
-				input_backspace();
-			else
-				input_delete(0);
-			break;
-		case KEYCODE_DELETE:
-			if (!isrtl_str())
-				input_delete(0);
-			else
-				input_backspace();
+			/* Control-h and DEL */
+			input_backspace();
 			break;
 #if ENABLE_FEATURE_TAB_COMPLETION
 		case '\t':
@@ -2074,12 +1842,12 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 			/* Control-k -- clear to end of line */
 			command_ps[cursor] = BB_NUL;
 			command_len = cursor;
-			printf(SEQ_CLEAR_TILL_END_OF_SCREEN);
+			printf("\033[J");
 			break;
 		case CTRL('L'):
 		vi_case(CTRL('L')|VI_CMDMODE_BIT:)
 			/* Control-l -- clear screen */
-			printf("\033[H"); /* cursor to top,left */
+			printf("\033[H");
 			redraw(0, command_len - cursor);
 			break;
 #if MAX_HISTORY > 0
@@ -2130,7 +1898,7 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 			vi_cmdmode = 0;
 			break;
 		case 'A'|VI_CMDMODE_BIT:
-			put_till_end_and_adv_cursor();
+			input_end();
 			vi_cmdmode = 0;
 			break;
 		case 'x'|VI_CMDMODE_BIT:
@@ -2171,17 +1939,21 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 			/* fall through */
 		case 'd'|VI_CMDMODE_BIT: {
 			int nc, sc;
+			int prev_ic;
 
-			ic = lineedit_read_key(read_key_buffer, timeout);
+			sc = cursor;
+			prev_ic = ic;
+
+			ic = lineedit_read_key(read_key_buffer);
 			if (errno) /* error */
 				goto prepare_to_die;
-			if (ic == ic_raw) { /* "cc", "dd" */
+
+			if ((ic | VI_CMDMODE_BIT) == prev_ic) {
+				/* "cc", "dd" */
 				input_backward(cursor);
 				goto clear_to_eol;
 				break;
 			}
-
-			sc = cursor;
 			switch (ic) {
 			case 'w':
 			case 'W':
@@ -2235,8 +2007,7 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 			put();
 			break;
 		case 'r'|VI_CMDMODE_BIT:
-//FIXME: unicode case?
-			ic = lineedit_read_key(read_key_buffer, timeout);
+			ic = lineedit_read_key(read_key_buffer);
 			if (errno) /* error */
 				goto prepare_to_die;
 			if (ic < ' ' || ic > 255) {
@@ -2280,47 +2051,17 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 		case KEYCODE_LEFT:
 			input_backward(1);
 			break;
-		case KEYCODE_CTRL_LEFT:
-			ctrl_left();
-			break;
-		case KEYCODE_CTRL_RIGHT:
-			ctrl_right();
+		case KEYCODE_DELETE:
+			input_delete(0);
 			break;
 		case KEYCODE_HOME:
 			input_backward(cursor);
 			break;
 		case KEYCODE_END:
-			put_till_end_and_adv_cursor();
+			input_end();
 			break;
 
 		default:
-			if (initial_settings.c_cc[VINTR] != 0
-			 && ic_raw == initial_settings.c_cc[VINTR]
-			) {
-				/* Ctrl-C (usually) - stop gathering input */
-				goto_new_line();
-				command_len = 0;
-				break_out = -1; /* "do not append '\n'" */
-				break;
-			}
-			if (initial_settings.c_cc[VEOF] != 0
-			 && ic_raw == initial_settings.c_cc[VEOF]
-			) {
-				/* Ctrl-D (usually) - delete one character,
-				 * or exit if len=0 and no chars to delete */
-				if (command_len == 0) {
-					errno = 0;
-
-		case -1:  /* error (e.g. EIO when tty is destroyed) */
-#if ENABLE_FEATURE_EDITING_VI
- prepare_to_die:
-#endif
-					break_out = command_len = -1;
-					break;
-				}
-				input_delete(0);
-				break;
-			}
 //			/* Control-V -- force insert of next char */
 //			if (c == CTRL('V')) {
 //				if (safe_read(STDIN_FILENO, &c, 1) < 1)
@@ -2331,11 +2072,11 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 //				}
 //			}
 			if (ic < ' '
-			 || (!ENABLE_UNICODE_SUPPORT && ic >= 256)
-			 || (ENABLE_UNICODE_SUPPORT && ic >= VI_CMDMODE_BIT)
+			 || (!ENABLE_FEATURE_ASSUME_UNICODE && ic >= 256)
+			 || (ENABLE_FEATURE_ASSUME_UNICODE && ic >= VI_CMDMODE_BIT)
 			) {
 				/* If VI_CMDMODE_BIT is set, ic is >= 256
-				 * and vi mode ignores unexpected chars.
+				 * and command mode ignores unexpected chars.
 				 * Otherwise, we are here if ic is a
 				 * control char or an unhandled ESC sequence,
 				 * which is also ignored.
@@ -2352,9 +2093,7 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 				/* We are at the end, append */
 				command_ps[cursor] = ic;
 				command_ps[cursor + 1] = BB_NUL;
-				put_cur_glyph_and_inc_cursor();
-				if (unicode_bidi_isrtl(ic))
-					input_backward(1);
+				cmdedit_set_out_char(' ');
 			} else {
 				/* In the middle, insert */
 				int sc = cursor;
@@ -2362,44 +2101,29 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 				memmove(command_ps + sc + 1, command_ps + sc,
 					(command_len - sc) * sizeof(command_ps[0]));
 				command_ps[sc] = ic;
-				/* is right-to-left char, or neutral one (e.g. comma) was just added to rtl text? */
-				if (!isrtl_str())
-					sc++; /* no */
-				put_till_end_and_adv_cursor();
+				sc++;
+				/* rewrite from cursor */
+				input_end();
 				/* to prev x pos + 1 */
 				input_backward(cursor - sc);
 			}
 			break;
-		} /* switch (ic) */
+		} /* switch (input_key) */
 
 		if (break_out)
 			break;
 
 #if ENABLE_FEATURE_TAB_COMPLETION
-		if (ic_raw != '\t')
+		ic &= ~VI_CMDMODE_BIT;
+		if (ic != '\t')
 			lastWasTab = FALSE;
 #endif
 	} /* while (1) */
 
-#if ENABLE_FEATURE_EDITING_ASK_TERMINAL
-	if (S.sent_ESC_br6n) {
-		/* "sleep 1; busybox ash" + hold [Enter] to trigger.
-		 * We sent "ESC [ 6 n", but got '\n' first, and
-		 * KEYCODE_CURSOR_POS response is now buffered from terminal.
-		 * It's bad already and not much can be done with it
-		 * (it _will_ be visible for the next process to read stdin),
-		 * but without this delay it even shows up on the screen
-		 * as garbage because we restore echo settings with tcsetattr
-		 * before it comes in. UGLY!
-		 */
-		usleep(20*1000);
-	}
-#endif
-
 /* Stop bug catching using "command_must_not_be_used" trick */
 #undef command
 
-#if ENABLE_UNICODE_SUPPORT
+#if ENABLE_FEATURE_ASSUME_UNICODE
 	command[0] = '\0';
 	if (command_len > 0)
 		command_len = save_string(command, maxsize - 1);
@@ -2422,7 +2146,7 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 	tcsetattr_stdin_TCSANOW(&initial_settings);
 	/* restore SIGWINCH handler */
 	signal(SIGWINCH, previous_SIGWINCH_handler);
-	fflush_all();
+	fflush(stdout);
 
 	len = command_len;
 	DEINIT_S();
@@ -2436,7 +2160,7 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 int FAST_FUNC read_line_input(const char* prompt, char* command, int maxsize)
 {
 	fputs(prompt, stdout);
-	fflush_all();
+	fflush(stdout);
 	fgets(command, maxsize, stdin);
 	return strlen(command);
 }
@@ -2466,6 +2190,9 @@ int main(int argc, char **argv)
 		"% ";
 #endif
 
+#if ENABLE_FEATURE_NONPRINTABLE_INVERSE_PUT
+	setlocale(LC_ALL, "");
+#endif
 	while (1) {
 		int l;
 		l = read_line_input(prompt, buff);

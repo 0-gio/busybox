@@ -374,7 +374,9 @@ void blkid_read_cache(blkid_cache cache)
 	DBG(DEBUG_CACHE, printf("reading cache file %s\n",
 				cache->bic_filename));
 
-	file = xfdopen_for_read(fd);
+	file = fdopen(fd, "r");
+	if (!file)
+		goto errout;
 
 	while (fgets(buf, sizeof(buf), file)) {
 		blkid_dev dev;

@@ -31,7 +31,7 @@ static void klogd_signal(int sig)
 	kill_myself_with_sig(sig);
 }
 
-char log_buffer[6 * 1024 + 1];	/* Big enough to not lose msgs at bootup */
+#define log_buffer bb_common_bufsiz1
 enum {
 	KLOGD_LOGBUF_SIZE = sizeof(log_buffer),
 	OPT_LEVEL      = (1 << 0),
@@ -44,8 +44,7 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 	int i = 0;
 	char *opt_c;
 	int opt;
-	int used;
-	unsigned int cnt;
+	int used = 0;
 
 	opt = getopt32(argv, "c:n", &opt_c);
 	if (opt & OPT_LEVEL) {
@@ -71,13 +70,10 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 
 	syslog(LOG_NOTICE, "klogd started: %s", bb_banner);
 
-	used = 0;
-	cnt = 0;
 	while (1) {
 		int n;
 		int priority;
 		char *start;
-		char *eor;
 
 		/* "2 -- Read from the log." */
 		start = log_buffer + used;
@@ -90,24 +86,23 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 			break;
 		}
 		start[n] = '\0';
-		eor = &start[n];
 
+		/* klogctl buffer parsing modelled after code in dmesg.c */
 		/* Process each newline-terminated line in the buffer */
 		start = log_buffer;
 		while (1) {
 			char *newline = strchrnul(start, '\n');
 
 			if (*newline == '\0') {
-				/* This line is incomplete */
-
-				/* move it to the front of the buffer */
-				overlapping_strcpy(log_buffer, start);
-				used = newline - start;
-				if (used < KLOGD_LOGBUF_SIZE-1) {
-					/* buffer isn't full */
+				/* This line is incomplete... */
+				if (start != log_buffer) {
+					/* move it to the front of the buffer */
+					overlapping_strcpy(log_buffer, start);
+					used = newline - start;
+					/* don't log it yet */
 					break;
 				}
-				/* buffer is full, log it anyway */
+				/* ...but if buffer is full, log it anyway */
 				used = 0;
 				newline = NULL;
 			} else {
@@ -127,13 +122,8 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 					start++;
 			}
 			/* Log (only non-empty lines) */
-			if (*start) {
+			if (*start)
 				syslog(priority, "%s", start);
-				/* give syslog time to catch up */
-				++cnt;
-				if ((cnt & 0x07) == 0 && (cnt < 300 || (eor - start) > 200))
-					usleep(50 * 1000);
-			}
 
 			if (!newline)
 				break;

@@ -30,30 +30,26 @@
 #include "libbb.h"
 
 #if ENABLE_PING6
-# include <netinet/icmp6.h>
+#include <netinet/icmp6.h>
 /* I see RENUMBERED constants in bits/in.h - !!?
  * What a fuck is going on with libc? Is it a glibc joke? */
-# ifdef IPV6_2292HOPLIMIT
-#  undef IPV6_HOPLIMIT
-#  define IPV6_HOPLIMIT IPV6_2292HOPLIMIT
-# endif
-# if IPV6_PMTUDISC_DONT != IP_PMTUDISC_DONT || \
-     IPV6_PMTUDISC_WANT != IP_PMTUDISC_WANT || \
-     IPV6_PMTUDISC_DO != IP_PMTUDISC_DO
-#  error IPV6_PMTUDISC_* & IP_PMTUDISC_* constants mismatch
-# endif
+#ifdef IPV6_2292HOPLIMIT
+#undef IPV6_HOPLIMIT
+#define IPV6_HOPLIMIT IPV6_2292HOPLIMIT
+#endif
 #endif
 
 enum {
 	DEFDATALEN = 56,
 	MAXIPLEN = 60,
 	MAXICMPLEN = 76,
+	MAXPACKET = 65468,
 	MAX_DUP_CHK = (8 * 128),
 	MAXWAIT = 10,
 	PINGINTERVAL = 1, /* 1 second */
 };
 
-/* Common routines */
+/* common routines */
 
 static int in_cksum(unsigned short *buf, int sz)
 {
@@ -80,41 +76,40 @@ static int in_cksum(unsigned short *buf, int sz)
 
 #if !ENABLE_FEATURE_FANCY_PING
 
-/* Simple version */
+/* simple version */
 
-struct globals {
-	char *hostname;
-	char packet[DEFDATALEN + MAXIPLEN + MAXICMPLEN];
-} FIX_ALIASING;
-#define G (*(struct globals*)&bb_common_bufsiz1)
-#define INIT_G() do { } while (0)
+static char *hostname;
 
 static void noresp(int ign UNUSED_PARAM)
 {
-	printf("No response from %s\n", G.hostname);
+	printf("No response from %s\n", hostname);
 	exit(EXIT_FAILURE);
 }
 
 static void ping4(len_and_sockaddr *lsa)
 {
+	struct sockaddr_in pingaddr;
 	struct icmp *pkt;
 	int pingsock, c;
+	char packet[DEFDATALEN + MAXIPLEN + MAXICMPLEN];
 
 	pingsock = create_icmp_socket();
+	pingaddr = lsa->u.sin;
 
-	pkt = (struct icmp *) G.packet;
-	memset(pkt, 0, sizeof(G.packet));
+	pkt = (struct icmp *) packet;
+	memset(pkt, 0, sizeof(packet));
 	pkt->icmp_type = ICMP_ECHO;
-	pkt->icmp_cksum = in_cksum((unsigned short *) pkt, sizeof(G.packet));
+	pkt->icmp_cksum = in_cksum((unsigned short *) pkt, sizeof(packet));
 
-	xsendto(pingsock, G.packet, DEFDATALEN + ICMP_MINLEN, &lsa->u.sa, lsa->len);
+	c = xsendto(pingsock, packet, DEFDATALEN + ICMP_MINLEN,
+			   (struct sockaddr *) &pingaddr, sizeof(pingaddr));
 
 	/* listen for replies */
 	while (1) {
 		struct sockaddr_in from;
 		socklen_t fromlen = sizeof(from);
 
-		c = recvfrom(pingsock, G.packet, sizeof(G.packet), 0,
+		c = recvfrom(pingsock, packet, sizeof(packet), 0,
 				(struct sockaddr *) &from, &fromlen);
 		if (c < 0) {
 			if (errno != EINTR)
@@ -122,9 +117,9 @@ static void ping4(len_and_sockaddr *lsa)
 			continue;
 		}
 		if (c >= 76) {			/* ip + icmp */
-			struct iphdr *iphdr = (struct iphdr *) G.packet;
+			struct iphdr *iphdr = (struct iphdr *) packet;
 
-			pkt = (struct icmp *) (G.packet + (iphdr->ihl << 2));	/* skip ip hdr */
+			pkt = (struct icmp *) (packet + (iphdr->ihl << 2));	/* skip ip hdr */
 			if (pkt->icmp_type == ICMP_ECHOREPLY)
 				break;
 		}
@@ -136,35 +131,39 @@ static void ping4(len_and_sockaddr *lsa)
 #if ENABLE_PING6
 static void ping6(len_and_sockaddr *lsa)
 {
+	struct sockaddr_in6 pingaddr;
 	struct icmp6_hdr *pkt;
 	int pingsock, c;
 	int sockopt;
+	char packet[DEFDATALEN + MAXIPLEN + MAXICMPLEN];
 
 	pingsock = create_icmp6_socket();
+	pingaddr = lsa->u.sin6;
 
-	pkt = (struct icmp6_hdr *) G.packet;
-	memset(pkt, 0, sizeof(G.packet));
+	pkt = (struct icmp6_hdr *) packet;
+	memset(pkt, 0, sizeof(packet));
 	pkt->icmp6_type = ICMP6_ECHO_REQUEST;
 
 	sockopt = offsetof(struct icmp6_hdr, icmp6_cksum);
 	setsockopt(pingsock, SOL_RAW, IPV6_CHECKSUM, &sockopt, sizeof(sockopt));
 
-	xsendto(pingsock, G.packet, DEFDATALEN + sizeof(struct icmp6_hdr), &lsa->u.sa, lsa->len);
+	c = xsendto(pingsock, packet, DEFDATALEN + sizeof (struct icmp6_hdr),
+			   (struct sockaddr *) &pingaddr, sizeof(pingaddr));
 
 	/* listen for replies */
 	while (1) {
 		struct sockaddr_in6 from;
 		socklen_t fromlen = sizeof(from);
 
-		c = recvfrom(pingsock, G.packet, sizeof(G.packet), 0,
+		c = recvfrom(pingsock, packet, sizeof(packet), 0,
 				(struct sockaddr *) &from, &fromlen);
 		if (c < 0) {
 			if (errno != EINTR)
 				bb_perror_msg("recvfrom");
 			continue;
 		}
-		if (c >= ICMP_MINLEN) {			/* icmp6_hdr */
-			pkt = (struct icmp6_hdr *) G.packet;
+		if (c >= 8) {			/* icmp6_hdr */
+			pkt = (struct icmp6_hdr *) packet;
 			if (pkt->icmp6_type == ICMP6_ECHO_REPLY)
 				break;
 		}
@@ -174,16 +173,13 @@ static void ping6(len_and_sockaddr *lsa)
 }
 #endif
 
-#if !ENABLE_PING6
-# define common_ping_main(af, argv) common_ping_main(argv)
-#endif
-static int common_ping_main(sa_family_t af, char **argv)
+int ping_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
+int ping_main(int argc UNUSED_PARAM, char **argv)
 {
 	len_and_sockaddr *lsa;
-
-	INIT_G();
-
 #if ENABLE_PING6
+	sa_family_t af = AF_UNSPEC;
+
 	while ((++argv)[0] && argv[0][0] == '-') {
 		if (argv[0][1] == '4') {
 			af = AF_INET;
@@ -199,14 +195,14 @@ static int common_ping_main(sa_family_t af, char **argv)
 	argv++;
 #endif
 
-	G.hostname = *argv;
-	if (!G.hostname)
+	hostname = *argv;
+	if (!hostname)
 		bb_show_usage();
 
 #if ENABLE_PING6
-	lsa = xhost_and_af2sockaddr(G.hostname, 0, af);
+	lsa = xhost_and_af2sockaddr(hostname, 0, af);
 #else
-	lsa = xhost_and_af2sockaddr(G.hostname, 0, AF_INET);
+	lsa = xhost_and_af2sockaddr(hostname, 0, AF_INET);
 #endif
 	/* Set timer _after_ DNS resolution */
 	signal(SIGALRM, noresp);
@@ -218,7 +214,7 @@ static int common_ping_main(sa_family_t af, char **argv)
 	else
 #endif
 		ping4(lsa);
-	printf("%s is alive!\n", G.hostname);
+	printf("%s is alive!\n", hostname);
 	return EXIT_SUCCESS;
 }
 
@@ -226,21 +222,19 @@ static int common_ping_main(sa_family_t af, char **argv)
 #else /* FEATURE_FANCY_PING */
 
 
-/* Full(er) version */
+/* full(er) version */
 
-#define OPT_STRING ("qvc:s:t:w:W:I:M:4" IF_PING6("6"))
+#define OPT_STRING ("qvc:s:w:W:I:4" IF_PING6("6"))
 enum {
 	OPT_QUIET = 1 << 0,
 	OPT_VERBOSE = 1 << 1,
 	OPT_c = 1 << 2,
 	OPT_s = 1 << 3,
-	OPT_t = 1 << 4,
-	OPT_w = 1 << 5,
-	OPT_W = 1 << 6,
-	OPT_I = 1 << 7,
-	OPT_M = 1 << 8,
-	OPT_IPV4 = 1 << 9,
-	OPT_IPV6 = (1 << 10) * ENABLE_PING6,
+	OPT_w = 1 << 4,
+	OPT_W = 1 << 5,
+	OPT_I = 1 << 6,
+	OPT_IPV4 = 1 << 7,
+	OPT_IPV6 = (1 << 8) * ENABLE_PING6,
 };
 
 
@@ -251,8 +245,6 @@ struct globals {
 	len_and_sockaddr *source_lsa;
 	unsigned datalen;
 	unsigned pingcount; /* must be int-sized */
-	unsigned opt_ttl;
-	int pmtudisc;
 	unsigned long ntransmitted, nreceived, nrepeats;
 	uint16_t myid;
 	unsigned tmin, tmax; /* in us */
@@ -260,9 +252,6 @@ struct globals {
 	unsigned deadline;
 	unsigned timeout;
 	unsigned total_secs;
-	unsigned sizeof_rcv_packet;
-	char *rcv_packet; /* [datalen + MAXIPLEN + MAXICMPLEN] */
-	void *snd_packet; /* [datalen + ipv4/ipv6_const] */
 	const char *hostname;
 	const char *dotted;
 	union {
@@ -273,7 +262,7 @@ struct globals {
 #endif
 	} pingaddr;
 	char rcvd_tbl[MAX_DUP_CHK / 8];
-} FIX_ALIASING;
+};
 #define G (*(struct globals*)&bb_common_bufsiz1)
 #define pingsock     (G.pingsock    )
 #define if_index     (G.if_index    )
@@ -284,8 +273,6 @@ struct globals {
 #define nreceived    (G.nreceived   )
 #define nrepeats     (G.nrepeats    )
 #define pingcount    (G.pingcount   )
-#define opt_ttl      (G.opt_ttl     )
-#define pmtudisc     (G.pmtudisc    )
 #define myid         (G.myid        )
 #define tmin         (G.tmin        )
 #define tmax         (G.tmax        )
@@ -305,7 +292,6 @@ void BUG_ping_globals_too_big(void);
 	datalen = DEFDATALEN; \
 	timeout = MAXWAIT; \
 	tmin = UINT_MAX; \
-	pmtudisc = -1; \
 } while (0)
 
 
@@ -383,20 +369,19 @@ static void sendping_tail(void (*sp)(int), const void *pkt, int size_pkt)
 
 static void sendping4(int junk UNUSED_PARAM)
 {
-	struct icmp *pkt = G.snd_packet;
+	/* +4 reserves a place for timestamp, which may end up sitting
+	 * *after* packet. Saves one if() */
+	struct icmp *pkt = alloca(datalen + ICMP_MINLEN + 4);
 
-	//memset(pkt, 0, datalen + ICMP_MINLEN + 4); - G.snd_packet was xzalloced
+	memset(pkt, 0, datalen + ICMP_MINLEN + 4);
 	pkt->icmp_type = ICMP_ECHO;
 	/*pkt->icmp_code = 0;*/
-	pkt->icmp_cksum = 0; /* cksum is calculated with this field set to 0 */
+	/*pkt->icmp_cksum = 0;*/
 	pkt->icmp_seq = htons(ntransmitted); /* don't ++ here, it can be a macro */
 	pkt->icmp_id = myid;
 
-	/* If datalen < 4, we store timestamp _past_ the packet,
-	 * but it's ok - we allocated 4 extra bytes in xzalloc() just in case.
-	 */
+	/* We don't do hton, because we will read it back on the same machine */
 	/*if (datalen >= 4)*/
-		/* No hton: we'll read it back on the same machine */
 		*(uint32_t*)&pkt->icmp_dun = monotonic_us();
 
 	pkt->icmp_cksum = in_cksum((unsigned short *) pkt, datalen + ICMP_MINLEN);
@@ -408,7 +393,7 @@ static void sendping6(int junk UNUSED_PARAM)
 {
 	struct icmp6_hdr *pkt = alloca(datalen + sizeof(struct icmp6_hdr) + 4);
 
-	//memset(pkt, 0, datalen + sizeof(struct icmp6_hdr) + 4);
+	memset(pkt, 0, datalen + sizeof(struct icmp6_hdr) + 4);
 	pkt->icmp6_type = ICMP6_ECHO_REQUEST;
 	/*pkt->icmp6_code = 0;*/
 	/*pkt->icmp6_cksum = 0;*/
@@ -417,8 +402,6 @@ static void sendping6(int junk UNUSED_PARAM)
 
 	/*if (datalen >= 4)*/
 		*(uint32_t*)(&pkt->icmp6_data8[4]) = monotonic_us();
-
-	//TODO? pkt->icmp_cksum = in_cksum(...);
 
 	sendping_tail(sendping6, pkt, datalen + sizeof(struct icmp6_hdr));
 }
@@ -508,7 +491,7 @@ static void unpack_tail(int sz, uint32_t *tp,
 	if (tp)
 		printf(" time=%u.%03u ms", triptime / 1000, triptime % 1000);
 	puts(dupmsg);
-	fflush_all();
+	fflush(stdout);
 }
 static void unpack4(char *buf, int sz, struct sockaddr_in *from)
 {
@@ -577,6 +560,7 @@ static void unpack6(char *packet, int sz, /*struct sockaddr_in6 *from,*/ int hop
 
 static void ping4(len_and_sockaddr *lsa)
 {
+	char packet[datalen + MAXIPLEN + MAXICMPLEN];
 	int sockopt;
 
 	pingsock = create_icmp_socket();
@@ -598,21 +582,6 @@ static void ping4(len_and_sockaddr *lsa)
 	sockopt = (datalen * 2) + 7 * 1024; /* giving it a bit of extra room */
 	setsockopt(pingsock, SOL_SOCKET, SO_RCVBUF, &sockopt, sizeof(sockopt));
 
-	if (opt_ttl != 0) {
-		setsockopt(pingsock, IPPROTO_IP, IP_TTL, &opt_ttl, sizeof(opt_ttl));
-		/* above doesnt affect packets sent to bcast IP, so... */
-		setsockopt(pingsock, IPPROTO_IP, IP_MULTICAST_TTL, &opt_ttl, sizeof(opt_ttl));
-	}
-
-	if (IN_MULTICAST(ntohl(pingaddr.sin.sin_addr.s_addr))) {
-		if (myid && pmtudisc >= 0 && pmtudisc != IPV6_PMTUDISC_DO)
-			bb_error_msg_and_die("multicast ping does not fragment");
-		if (pmtudisc < 0)
-			pmtudisc = IPV6_PMTUDISC_DO;
-	}
-	if (pmtudisc >= 0)
-		setsockopt(pingsock, SOL_IP, IP_MTU_DISCOVER, &pmtudisc, sizeof(pmtudisc));
-
 	signal(SIGINT, print_stats_and_exit);
 
 	/* start the ping's going ... */
@@ -624,14 +593,14 @@ static void ping4(len_and_sockaddr *lsa)
 		socklen_t fromlen = (socklen_t) sizeof(from);
 		int c;
 
-		c = recvfrom(pingsock, G.rcv_packet, G.sizeof_rcv_packet, 0,
+		c = recvfrom(pingsock, packet, sizeof(packet), 0,
 				(struct sockaddr *) &from, &fromlen);
 		if (c < 0) {
 			if (errno != EINTR)
 				bb_perror_msg("recvfrom");
 			continue;
 		}
-		unpack4(G.rcv_packet, c, &from);
+		unpack4(packet, c, &from);
 		if (pingcount && nreceived >= pingcount)
 			break;
 	}
@@ -640,6 +609,7 @@ static void ping4(len_and_sockaddr *lsa)
 extern int BUG_bad_offsetof_icmp6_cksum(void);
 static void ping6(len_and_sockaddr *lsa)
 {
+	char packet[datalen + MAXIPLEN + MAXICMPLEN];
 	int sockopt;
 	struct msghdr msg;
 	struct sockaddr_in6 from;
@@ -682,25 +652,11 @@ static void ping6(len_and_sockaddr *lsa)
 		BUG_bad_offsetof_icmp6_cksum();
 	setsockopt(pingsock, SOL_RAW, IPV6_CHECKSUM, &sockopt, sizeof(sockopt));
 
-	if (opt_ttl != 0) {
-		setsockopt(pingsock, IPPROTO_IPV6, IPV6_UNICAST_HOPS, &opt_ttl, sizeof(opt_ttl));
-		setsockopt(pingsock, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, &opt_ttl, sizeof(opt_ttl));
-	}
-
 	/* request ttl info to be returned in ancillary data */
 	setsockopt(pingsock, SOL_IPV6, IPV6_HOPLIMIT, &const_int_1, sizeof(const_int_1));
 
 	if (if_index)
 		pingaddr.sin6.sin6_scope_id = if_index;
-
-	if ((pingaddr.sin6.sin6_addr.s6_addr16[0] & htons(0xff00)) == htons(0xff00)) {
-		if (myid && pmtudisc >= 0 && pmtudisc != IPV6_PMTUDISC_DO)
-			bb_error_msg_and_die("multicast ping does not fragment");
-		if (pmtudisc < 0)
-			pmtudisc = IPV6_PMTUDISC_DO;
-	}
-	if (pmtudisc >= 0)
-		setsockopt(pingsock, SOL_IPV6, IPV6_MTU_DISCOVER, &pmtudisc, sizeof(pmtudisc));
 
 	signal(SIGINT, print_stats_and_exit);
 
@@ -713,8 +669,8 @@ static void ping6(len_and_sockaddr *lsa)
 	msg.msg_iov = &iov;
 	msg.msg_iovlen = 1;
 	msg.msg_control = control_buf;
-	iov.iov_base = G.rcv_packet;
-	iov.iov_len = G.sizeof_rcv_packet;
+	iov.iov_base = packet;
+	iov.iov_len = sizeof(packet);
 	while (1) {
 		int c;
 		struct cmsghdr *mp;
@@ -733,11 +689,10 @@ static void ping6(len_and_sockaddr *lsa)
 			 /* don't check len - we trust the kernel: */
 			 /* && mp->cmsg_len >= CMSG_LEN(sizeof(int)) */
 			) {
-				/*hoplimit = *(int*)CMSG_DATA(mp); - unaligned access */
-				move_from_unaligned_int(hoplimit, CMSG_DATA(mp));
+				hoplimit = *(int*)CMSG_DATA(mp);
 			}
 		}
-		unpack6(G.rcv_packet, c, /*&from,*/ hoplimit);
+		unpack6(packet, c, /*&from,*/ hoplimit);
 		if (pingcount && nreceived >= pingcount)
 			break;
 	}
@@ -753,32 +708,26 @@ static void ping(len_and_sockaddr *lsa)
 	}
 	printf(": %d data bytes\n", datalen);
 
-	G.sizeof_rcv_packet = datalen + MAXIPLEN + MAXICMPLEN;
-	G.rcv_packet = xzalloc(G.sizeof_rcv_packet);
 #if ENABLE_PING6
-	if (lsa->u.sa.sa_family == AF_INET6) {
-		/* +4 reserves a place for timestamp, which may end up sitting
-		 * _after_ packet. Saves one if() - see sendping4/6() */
-		G.snd_packet = xzalloc(datalen + sizeof(struct icmp6_hdr) + 4);
+	if (lsa->u.sa.sa_family == AF_INET6)
 		ping6(lsa);
-	} else
+	else
 #endif
-	{
-		G.snd_packet = xzalloc(datalen + ICMP_MINLEN + 4);
 		ping4(lsa);
-	}
 }
 
-static int common_ping_main(int opt, char **argv)
+int ping_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
+int ping_main(int argc UNUSED_PARAM, char **argv)
 {
 	len_and_sockaddr *lsa;
-	char *str_s, *str_M;
+	char *str_s;
+	int opt;
 
 	INIT_G();
 
-	/* exactly one argument needed; -v and -q don't mix; -c NUM, -t NUM, -w NUM, -W NUM */
-	opt_complementary = "=1:q--v:v--q:c+:t+:w+:W+";
-	opt |= getopt32(argv, OPT_STRING, &pingcount, &str_s, &opt_ttl, &deadline, &timeout, &str_I, &str_M);
+	/* exactly one argument needed; -v and -q don't mix; -c NUM, -w NUM, -W NUM */
+	opt_complementary = "=1:q--v:v--q:c+:w+:W+";
+	opt = getopt32(argv, OPT_STRING, &pingcount, &str_s, &deadline, &timeout, &str_I);
 	if (opt & OPT_s)
 		datalen = xatou16(str_s); // -s
 	if (opt & OPT_I) { // -I
@@ -803,14 +752,6 @@ static int common_ping_main(int opt, char **argv)
 #else
 	lsa = xhost_and_af2sockaddr(hostname, 0, AF_INET);
 #endif
-	if (opt & OPT_M) { // -M
-		if (strcmp(str_M, "do") == 0)
-			pmtudisc = IP_PMTUDISC_DO;
-		else if (strcmp(str_M, "dont") == 0)
-			pmtudisc = IP_PMTUDISC_DONT;
-		else if (strcmp(str_M, "want") == 0)
-			pmtudisc = IP_PMTUDISC_WANT;
-	}
 
 	if (source_lsa && source_lsa->u.sa.sa_family != lsa->u.sa.sa_family)
 		/* leaking it here... */
@@ -824,25 +765,13 @@ static int common_ping_main(int opt, char **argv)
 #endif /* FEATURE_FANCY_PING */
 
 
-int ping_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int ping_main(int argc UNUSED_PARAM, char **argv)
-{
-#if !ENABLE_FEATURE_FANCY_PING
-	return common_ping_main(AF_UNSPEC, argv);
-#else
-	return common_ping_main(0, argv);
-#endif
-}
-
 #if ENABLE_PING6
 int ping6_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int ping6_main(int argc UNUSED_PARAM, char **argv)
 {
-# if !ENABLE_FEATURE_FANCY_PING
-	return common_ping_main(AF_INET6, argv);
-# else
-	return common_ping_main(OPT_IPV6, argv);
-# endif
+	argv[0] = (char*)"-6";
+	return ping_main(0 /* argc+1 - but it's unused anyway */,
+			argv - 1);
 }
 #endif
 

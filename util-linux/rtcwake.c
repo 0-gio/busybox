@@ -30,13 +30,16 @@
 #define SYS_POWER_PATH "/sys/power/state"
 #define DEFAULT_MODE   "standby"
 
-static NOINLINE bool may_wakeup(const char *rtcname)
+static time_t rtc_time;
+
+static bool may_wakeup(const char *rtcname)
 {
 	ssize_t ret;
 	char buf[128];
 
-	/* strip "/dev/" from the rtcname here */
-	rtcname = skip_dev_pfx(rtcname);
+	/* strip the '/dev/' from the rtcname here */
+	if (!strncmp(rtcname, "/dev/", 5))
+		rtcname += 5;
 
 	snprintf(buf, sizeof(buf), SYS_RTC_PATH, rtcname);
 	ret = open_read_close(buf, buf, sizeof(buf));
@@ -47,9 +50,9 @@ static NOINLINE bool may_wakeup(const char *rtcname)
 	return strncmp(buf, "enabled\n", 8) == 0;
 }
 
-static NOINLINE void setup_alarm(int fd, time_t *wakeup, time_t rtc_time)
+static void setup_alarm(int fd, time_t *wakeup)
 {
-	struct tm *ptm;
+	struct tm *tm;
 	struct linux_rtc_wkalrm	wake;
 
 	/* The wakeup time is in POSIX time (more or less UTC).
@@ -62,14 +65,14 @@ static NOINLINE void setup_alarm(int fd, time_t *wakeup, time_t rtc_time)
 	 * Else mode is local so the time given to the RTC
 	 * will instead use the local time zone.
 	 */
-	ptm = localtime(wakeup);
+	tm = localtime(wakeup);
 
-	wake.time.tm_sec = ptm->tm_sec;
-	wake.time.tm_min = ptm->tm_min;
-	wake.time.tm_hour = ptm->tm_hour;
-	wake.time.tm_mday = ptm->tm_mday;
-	wake.time.tm_mon = ptm->tm_mon;
-	wake.time.tm_year = ptm->tm_year;
+	wake.time.tm_sec = tm->tm_sec;
+	wake.time.tm_min = tm->tm_min;
+	wake.time.tm_hour = tm->tm_hour;
+	wake.time.tm_mday = tm->tm_mday;
+	wake.time.tm_mon = tm->tm_mon;
+	wake.time.tm_year = tm->tm_year;
 	/* wday, yday, and isdst fields are unused by Linux */
 	wake.time.tm_wday = -1;
 	wake.time.tm_yday = -1;
@@ -99,8 +102,6 @@ static NOINLINE void setup_alarm(int fd, time_t *wakeup, time_t rtc_time)
 int rtcwake_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int rtcwake_main(int argc UNUSED_PARAM, char **argv)
 {
-	time_t rtc_time;
-
 	unsigned opt;
 	const char *rtcname = NULL;
 	const char *suspend;
@@ -140,7 +141,7 @@ int rtcwake_main(int argc UNUSED_PARAM, char **argv)
 		seconds = xatoi(opt_seconds);
 	if (opt & RTCWAKE_OPT_TIME)
 		/* alarm time, time_t (absolute, seconds since 1/1 1970 UTC) */
-		alarm_time = xatol(opt_time);
+		alarm_time = xatoi(opt_time);
 
 	if (!alarm_time && !seconds)
 		bb_error_msg_and_die("must provide wake time");
@@ -159,12 +160,9 @@ int rtcwake_main(int argc UNUSED_PARAM, char **argv)
 
 	/* relative or absolute alarm time, normalized to time_t */
 	sys_time = time(NULL);
-	{
-		struct tm tm_time;
-		rtc_read_tm(&tm_time, fd);
-		rtc_time = rtc_tm2time(&tm_time, utc);
-	}
-
+	if (sys_time == (time_t)-1)
+		bb_perror_msg_and_die("read system time");
+	rtc_time = rtc_read_time(fd, utc);
 
 	if (alarm_time) {
 		if (alarm_time < sys_time)
@@ -172,11 +170,11 @@ int rtcwake_main(int argc UNUSED_PARAM, char **argv)
 		alarm_time += sys_time - rtc_time;
 	} else
 		alarm_time = rtc_time + seconds + 1;
-	setup_alarm(fd, &alarm_time, rtc_time);
+	setup_alarm(fd, &alarm_time);
 
 	sync();
 	printf("wakeup from \"%s\" at %s", suspend, ctime(&alarm_time));
-	fflush_all();
+	fflush(stdout);
 	usleep(10 * 1000);
 
 	if (strcmp(suspend, "on"))

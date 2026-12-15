@@ -20,8 +20,8 @@
  *
  *  Caveat: this versions of expand and unexpand don't accept tab lists.
  */
+
 #include "libbb.h"
-#include "unicode.h"
 
 enum {
 	OPT_INITIAL     = 1 << 0,
@@ -30,41 +30,35 @@ enum {
 };
 
 #if ENABLE_EXPAND
-static void expand(FILE *file, unsigned tab_size, unsigned opt)
+static void expand(FILE *file, int tab_size, unsigned opt)
 {
 	char *line;
 
-	while ((line = xmalloc_fgets(file)) != NULL) {
-		unsigned char c;
-		char *ptr;
-		char *ptr_strbeg;
+	tab_size = -tab_size;
 
-		ptr = ptr_strbeg = line;
+	while ((line = xmalloc_fgets(file)) != NULL) {
+		int pos;
+		unsigned char c;
+		char *ptr = line;
+
+		goto start;
 		while ((c = *ptr) != '\0') {
 			if ((opt & OPT_INITIAL) && !isblank(c)) {
-				/* not space or tab */
+				fputs(ptr, stdout);
 				break;
 			}
-			if (c == '\t') {
-				unsigned len;
-				*ptr = '\0';
-# if ENABLE_UNICODE_SUPPORT
-				{
-					uni_stat_t uni_stat;
-					printable_string(&uni_stat, ptr_strbeg);
-					len = uni_stat.unicode_width;
-				}
-# else
-				len = ptr - ptr_strbeg;
-# endif
-				len = tab_size - (len % tab_size);
-				/*while (ptr[1] == '\t') { ptr++; len += tab_size; } - can handle many tabs at once */
-				printf("%s%*s", ptr_strbeg, len, "");
-				ptr_strbeg = ptr + 1;
-			}
 			ptr++;
+			if (c == '\t') {
+				c = ' ';
+				while (++pos < 0)
+					bb_putchar(c);
+			}
+			bb_putchar(c);
+			if (++pos >= 0) {
+ start:
+				pos = tab_size;
+			}
 		}
-		fputs(ptr_strbeg, stdout);
 		free(line);
 	}
 }
@@ -81,13 +75,11 @@ static void unexpand(FILE *file, unsigned tab_size, unsigned opt)
 
 		while (*ptr) {
 			unsigned n;
-			unsigned len = 0;
 
 			while (*ptr == ' ') {
+				column++;
 				ptr++;
-				len++;
 			}
-			column += len;
 			if (*ptr == '\t') {
 				column += tab_size - (column % tab_size);
 				ptr++;
@@ -95,33 +87,18 @@ static void unexpand(FILE *file, unsigned tab_size, unsigned opt)
 			}
 
 			n = column / tab_size;
-			if (n) {
-				len = column = column % tab_size;
-				while (n--)
-					putchar('\t');
-			}
+			column = column % tab_size;
+			while (n--)
+				putchar('\t');
 
 			if ((opt & OPT_INITIAL) && ptr != line) {
-				printf("%*s%s", len, "", ptr);
+				printf("%*s%s", column, "", ptr);
 				break;
 			}
 			n = strcspn(ptr, "\t ");
-			printf("%*s%.*s", len, "", n, ptr);
-# if ENABLE_UNICODE_SUPPORT
-			{
-				char c;
-				uni_stat_t uni_stat;
-				c = ptr[n];
-				ptr[n] = '\0';
-				printable_string(&uni_stat, ptr);
-				len = uni_stat.unicode_width;
-				ptr[n] = c;
-			}
-# else
-			len = n;
-# endif
+			printf("%*s%.*s", column, "", n, ptr);
 			ptr += n;
-			column = (column + len) % tab_size;
+			column = (column + n) % tab_size;
 		}
 		free(line);
 	}
@@ -153,7 +130,6 @@ int expand_main(int argc UNUSED_PARAM, char **argv)
 		"all\0"              No_argument       "a"
 	;
 #endif
-	init_unicode();
 
 	if (ENABLE_EXPAND && (!ENABLE_UNEXPAND || applet_name[0] == 'e')) {
 		IF_FEATURE_EXPAND_LONG_OPTIONS(applet_long_options = expand_longopts);

@@ -36,8 +36,8 @@
 #include <sys/types.h>
 #include <netinet/if_ether.h>
 #endif
-#include "libbb.h"
 #include "inet_common.h"
+#include "libbb.h"
 
 #if ENABLE_FEATURE_IFCONFIG_SLIP
 # include <net/if_slip.h>
@@ -260,7 +260,7 @@ static int in_ether(const char *bufp, struct sockaddr *sap);
  * Our main function.
  */
 int ifconfig_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int ifconfig_main(int argc UNUSED_PARAM, char **argv)
+int ifconfig_main(int argc, char **argv)
 {
 	struct ifreq ifr;
 	struct sockaddr_in sai;
@@ -291,17 +291,19 @@ int ifconfig_main(int argc UNUSED_PARAM, char **argv)
 
 	/* skip argv[0] */
 	++argv;
+	--argc;
 
 #if ENABLE_FEATURE_IFCONFIG_STATUS
-	if (argv[0] && (argv[0][0] == '-' && argv[0][1] == 'a' && !argv[0][2])) {
+	if (argc > 0 && (argv[0][0] == '-' && argv[0][1] == 'a' && !argv[0][2])) {
 		interface_opt_a = 1;
+		--argc;
 		++argv;
 	}
 #endif
 
-	if (!argv[0] || !argv[1]) { /* one or no args */
+	if (argc <= 1) {
 #if ENABLE_FEATURE_IFCONFIG_STATUS
-		return display_interfaces(argv[0] /* can be NULL */);
+		return display_interfaces(argc ? *argv : NULL);
 #else
 		bb_error_msg_and_die("no support for status display");
 #endif

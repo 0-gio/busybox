@@ -17,10 +17,10 @@
  * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
  */
 
-#include "libbb.h"
-/* After libbb.h, since it needs sys/types.h on some systems */
 #include <sys/utsname.h>
 #include <fnmatch.h>
+
+#include "libbb.h"
 
 #define MAX_OPT_DEPTH 10
 #define EUNBALBRACK 10001
@@ -106,7 +106,7 @@ enum {
 struct globals {
 	char **my_environ;
 	const char *startup_PATH;
-} FIX_ALIASING;
+};
 #define G (*(struct globals*)&bb_common_bufsiz1)
 #define INIT_G() do { } while (0)
 
@@ -522,7 +522,7 @@ static int FAST_FUNC dhcp_up(struct interface_defn_t *ifd, execfn *exec)
 	bb_error_msg("no dhcp clients found");
 	return 0;
 }
-#elif ENABLE_UDHCPC
+#elif ENABLE_APP_UDHCPC
 static int FAST_FUNC dhcp_up(struct interface_defn_t *ifd, execfn *exec)
 {
 #if ENABLE_FEATURE_IFUPDOWN_IP
@@ -569,14 +569,12 @@ static int FAST_FUNC dhcp_down(struct interface_defn_t *ifd, execfn *exec)
 	result += static_down(ifd, exec);
 	return ((result == 3) ? 3 : 0);
 }
-#elif ENABLE_UDHCPC
+#elif ENABLE_APP_UDHCPC
 static int FAST_FUNC dhcp_down(struct interface_defn_t *ifd, execfn *exec)
 {
 	int result;
-	result = execute(
-		"test -f /var/run/udhcpc.%iface%.pid && "
-		"kill `cat /var/run/udhcpc.%iface%.pid` 2>/dev/null",
-		ifd, exec);
+	result = execute("kill "
+	               "`cat /var/run/udhcpc.%iface%.pid` 2>/dev/null", ifd, exec);
 	/* Also bring the hardware interface down since
 	   killing the dhcp client alone doesn't do it.
 	   This enables consecutive ifup->ifdown->ifup */
@@ -646,9 +644,6 @@ static const struct address_family_t addr_inet = {
 
 #endif	/* if ENABLE_FEATURE_IFUPDOWN_IPV4 */
 
-/* Returns pointer to the next word, or NULL.
- * In 1st case, advances *buf to the word after this one.
- */
 static char *next_word(char **buf)
 {
 	unsigned length;
@@ -668,7 +663,7 @@ static char *next_word(char **buf)
 	if (word[length] != '\0')
 		word[length++] = '\0';
 
-	*buf = skip_whitespace(word + length);
+	*buf = word + length;
 
 	return word;
 }
@@ -971,7 +966,7 @@ static int doit(char *str)
 		pid_t child;
 		int status;
 
-		fflush_all();
+		fflush(NULL);
 		child = vfork();
 		switch (child) {
 		case -1: /* failure */
@@ -1040,23 +1035,26 @@ static int popen2(FILE **in, FILE **out, char *command, char *param)
 	xpiped_pair(infd);
 	xpiped_pair(outfd);
 
-	fflush_all();
-	pid = xvfork();
+	fflush(NULL);
+	pid = vfork();
 
-	if (pid == 0) {
-		/* Child */
+	switch (pid) {
+	case -1:  /* failure */
+		bb_perror_msg_and_die("vfork");
+	case 0:  /* child */
 		/* NB: close _first_, then move fds! */
 		close(infd.wr);
 		close(outfd.rd);
 		xmove_fd(infd.rd, 0);
 		xmove_fd(outfd.wr, 1);
-		BB_EXECVP_or_die(argv);
+		BB_EXECVP(command, argv);
+		_exit(127);
 	}
 	/* parent */
 	close(infd.rd);
 	close(outfd.wr);
-	*in = xfdopen_for_write(infd.wr);
-	*out = xfdopen_for_read(outfd.rd);
+	*in = fdopen(infd.wr, "w");
+	*out = fdopen(outfd.rd, "r");
 	return pid;
 }
 
@@ -1141,7 +1139,7 @@ static llist_t *read_iface_state(void)
 
 
 int ifupdown_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int ifupdown_main(int argc UNUSED_PARAM, char **argv)
+int ifupdown_main(int argc, char **argv)
 {
 	int (*cmds)(struct interface_defn_t *);
 	struct interfaces_file_t *defn;
@@ -1160,8 +1158,7 @@ int ifupdown_main(int argc UNUSED_PARAM, char **argv)
 	}
 
 	getopt32(argv, OPTION_STR, &interfaces);
-	argv += optind;
-	if (argv[0]) {
+	if (argc - optind > 0) {
 		if (DO_ALL) bb_show_usage();
 	} else {
 		if (!DO_ALL) bb_show_usage();
@@ -1175,7 +1172,7 @@ int ifupdown_main(int argc UNUSED_PARAM, char **argv)
 	if (DO_ALL) {
 		target_list = defn->autointerfaces;
 	} else {
-		llist_add_to_end(&target_list, argv[0]);
+		llist_add_to_end(&target_list, argv[optind]);
 	}
 
 	/* Update the interfaces */

@@ -24,18 +24,13 @@ struct kbentry {
 #define MAX_NR_KEYMAPS 256
 
 int dumpkmap_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int dumpkmap_main(int argc UNUSED_PARAM, char **argv)
+int dumpkmap_main(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 {
 	struct kbentry ke;
 	int i, j, fd;
-	RESERVE_CONFIG_BUFFER(flags, MAX_NR_KEYMAPS);
+	RESERVE_CONFIG_BUFFER(flags,MAX_NR_KEYMAPS);
 
-	/* When user accidentally runs "dumpkmap FILE"
-	 * instead of "dumpkmap >FILE", we'd dump binary stuff to tty.
-	 * Let's prevent it: */
-	if (argv[1])
-		bb_show_usage();
-/*	bb_warn_ignoring_args(argv[1]);*/
+/*	bb_warn_ignoring_args(argc>=2);*/
 
 	fd = get_console_fd_or_die();
 
