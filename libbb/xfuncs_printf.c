@@ -22,10 +22,14 @@
 
 #include "libbb.h"
 
-
 /* All the functions starting with "x" call bb_error_msg_and_die() if they
  * fail, so callers never need to check for errors.  If it returned, it
  * succeeded. */
+
+void FAST_FUNC bb_die_memory_exhausted(void)
+{
+	bb_simple_error_msg_and_die(bb_msg_memory_exhausted);
+}
 
 #ifndef DMALLOC
 /* dmalloc provides variants of these that do abort() on failure.
@@ -235,16 +239,8 @@ void FAST_FUNC xwrite(int fd, const void *buf, size_t count)
 {
 	if (count) {
 		ssize_t size = full_write(fd, buf, count);
-		if ((size_t)size != count) {
-			/*
-			 * Two cases: write error immediately;
-			 * or some writes succeeded, then we hit an error.
-			 * In either case, errno is set.
-			 */
-			bb_perror_msg_and_die(
-				size >= 0 ? "short write" : "write error"
-			);
-		}
+		if ((size_t)size != count)
+			bb_error_msg_and_die("short write");
 	}
 }
 void FAST_FUNC xwrite_str(int fd, const char *str)

@@ -18,6 +18,9 @@
 /* http://www.opengroup.org/onlinepubs/009695399/utilities/tr.html
  * TODO: graph, print
  */
+
+//kbuild:lib-$(CONFIG_TR) += tr.o
+
 //config:config TR
 //config:	bool "tr"
 //config:	default y
@@ -43,10 +46,6 @@
 //config:	  replace all instances of 'a' with 'xyz'. This option is mainly
 //config:	  useful for cases when no other way of expressing a character
 //config:	  is possible.
-
-//applet:IF_TR(APPLET(tr, BB_DIR_USR_BIN, BB_SUID_DROP))
-
-//kbuild:lib-$(CONFIG_TR) += tr.o
 
 //usage:#define tr_trivial_usage
 //usage:       "[-cds] STRING1 [STRING2]"

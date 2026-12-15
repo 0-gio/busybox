@@ -11,8 +11,7 @@
 //config:config LOGREAD
 //config:	bool "logread"
 //config:	default y
-//WRONG: it should be compilable without SYSLOG=y:
-//WRONG:	depends on FEATURE_IPC_SYSLOG
+//config:	depends on FEATURE_IPC_SYSLOG
 //config:	help
 //config:	  If you enabled Circular Buffer support, you almost
 //config:	  certainly want to enable this feature as well. This
@@ -24,7 +23,7 @@
 //config:	default y
 //config:	depends on LOGREAD
 //config:	help
-//config:	  'logread' output to slow serial terminals can have
+//config:	  'logread' ouput to slow serial terminals can have
 //config:	  side effects on syslog because of the semaphore.
 //config:	  This option make logread to double buffer copy
 //config:	  from circular buffer, minimizing semaphore
@@ -159,7 +158,7 @@ int logread_main(int argc UNUSED_PARAM, char **argv)
 					cur, shbuf_tail, shbuf_size);
 
 		if (!(follow & 1)) { /* not -f */
-			/* if -F, "convert" it to -f, so that we don't
+			/* if -F, "convert" it to -f, so that we dont
 			 * dump the entire buffer on each iteration
 			 */
 			follow >>= 1;

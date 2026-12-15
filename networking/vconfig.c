@@ -9,17 +9,6 @@
 
 /* BB_AUDIT SUSv3 N/A */
 
-//config:config VCONFIG
-//config:	bool "vconfig"
-//config:	default y
-//config:	select PLATFORM_LINUX
-//config:	help
-//config:	  Creates, removes, and configures VLAN interfaces
-
-//applet:IF_VCONFIG(APPLET(vconfig, BB_DIR_SBIN, BB_SUID_DROP))
-
-//kbuild:lib-$(CONFIG_VCONFIG) += vconfig.o
-
 //usage:#define vconfig_trivial_usage
 //usage:       "COMMAND [OPTIONS]"
 //usage:#define vconfig_full_usage "\n\n"
@@ -34,9 +23,6 @@
 #include "libbb.h"
 #include <net/if.h>
 
-/* Broadcom */
-#define CONFIG_BCM_KF_VLAN 1
-
 /* Stuff from linux/if_vlan.h, kernel version 2.4.23 */
 enum vlan_ioctl_cmds {
 	ADD_VLAN_CMD,
@@ -46,12 +32,7 @@ enum vlan_ioctl_cmds {
 	GET_VLAN_INGRESS_PRIORITY_CMD,
 	GET_VLAN_EGRESS_PRIORITY_CMD,
 	SET_VLAN_NAME_TYPE_CMD,
-	SET_VLAN_FLAG_CMD,
-	GET_VLAN_REALDEV_NAME_CMD,
-	GET_VLAN_VID_CMD,
-#if CONFIG_BCM_KF_VLAN
-	SET_VLAN_NFMARK_TO_PRIORITY_CMD,
-#endif
+	SET_VLAN_FLAG_CMD
 };
 enum vlan_name_types {
 	VLAN_NAME_TYPE_PLUS_VID, /* Name will look like:  vlan0005 */
@@ -72,9 +53,6 @@ struct vlan_ioctl_args {
 		unsigned int name_type;
 		unsigned int bind_type;
 		unsigned int flag; /* Matches vlan_dev_info flags */
-#if CONFIG_BCM_KF_VLAN
-		int nfmark_to_priority;
-#endif
 	} u;
 
 	short vlan_qos;
@@ -105,10 +83,6 @@ static const char cmds[] ALIGN1 = {
 	's','e','t','_','n','a','m','e','_','t','y','p','e',0,
 	5, SET_VLAN_FLAG_CMD, 12,
 	's','e','t','_','f','l','a','g',0,
-#if CONFIG_BCM_KF_VLAN
-	4, SET_VLAN_NFMARK_TO_PRIORITY_CMD, 22,
-	'n','f','m','a','r','k','_','t','o','_','p','r','i','o','r','i','t','y',0,
-#endif
 	5, SET_VLAN_EGRESS_PRIORITY_CMD, 18,
 	's','e','t','_','e','g','r','e','s','s','_','m','a','p',0,
 	5, SET_VLAN_INGRESS_PRIORITY_CMD, 0,
@@ -153,7 +127,7 @@ int vconfig_main(int argc, char **argv)
 		/* I suppose one could try to combine some of the function calls below,
 		 * since ifr.u.flag, ifr.u.VID, and ifr.u.skb_priority are all same-sized
 		 * (unsigned) int members of a unions.  But because of the range checking,
-		 * doing so wouldn't save that much space and would also make maintenance
+		 * doing so wouldn't save that much space and would also make maintainence
 		 * more of a pain.
 		 */
 		if (ifr.cmd == SET_VLAN_FLAG_CMD) {
@@ -161,11 +135,6 @@ int vconfig_main(int argc, char **argv)
 			ifr.u.flag = xatou_range(p, 0, 1);
 			/* DM: in order to set reorder header, qos must be set */
 			ifr.vlan_qos = xatou_range(argv[3], 0, 7);
-#if CONFIG_BCM_KF_VLAN
-		} else if (ifr.cmd == SET_VLAN_NFMARK_TO_PRIORITY_CMD) {
-			/* nfmark_to_priority */
-			ifr.u.nfmark_to_priority = xatoul_range(p, 0, 29);
-#endif
 		} else if (ifr.cmd == ADD_VLAN_CMD) {
 			/* add */
 			ifr.u.VID = xatou_range(p, 0, VLAN_GROUP_ARRAY_LEN - 1);

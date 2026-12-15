@@ -24,7 +24,7 @@
 //config:	  will not be cleaned up.
 //config:
 //config:config LOGIN_SCRIPTS
-//config:	bool "Support login scripts"
+//config:	bool "Support for login scripts"
 //config:	depends on LOGIN
 //config:	default y
 //config:	help
@@ -32,7 +32,7 @@
 //config:	  just prior to switching from root to logged-in user.
 //config:
 //config:config FEATURE_NOLOGIN
-//config:	bool "Support /etc/nologin"
+//config:	bool "Support for /etc/nologin"
 //config:	default y
 //config:	depends on LOGIN
 //config:	help
@@ -40,7 +40,7 @@
 //config:	  If it exists, non-root logins are prohibited.
 //config:
 //config:config FEATURE_SECURETTY
-//config:	bool "Support /etc/securetty"
+//config:	bool "Support for /etc/securetty"
 //config:	default y
 //config:	depends on LOGIN
 //config:	help
@@ -69,9 +69,7 @@
 #if ENABLE_SELINUX
 # include <selinux/selinux.h>  /* for is_selinux_enabled()  */
 # include <selinux/get_context_list.h> /* for get_default_context() */
-# /* from deprecated <selinux/flask.h>: */
-# undef  SECCLASS_CHR_FILE
-# define SECCLASS_CHR_FILE 10
+# include <selinux/flask.h> /* for security class definitions  */
 #endif
 
 #if ENABLE_PAM
@@ -177,6 +175,25 @@ static void die_if_nologin(void)
 }
 #else
 # define die_if_nologin() ((void)0)
+#endif
+
+#if ENABLE_FEATURE_SECURETTY && !ENABLE_PAM
+static int check_securetty(const char *short_tty)
+{
+	char *buf = (char*)"/etc/securetty"; /* any non-NULL is ok */
+	parser_t *parser = config_open2("/etc/securetty", fopen_for_read);
+	while (config_read(parser, &buf, 1, 1, "# \t", PARSE_NORMAL)) {
+		if (strcmp(buf, short_tty) == 0)
+			break;
+		buf = NULL;
+	}
+	config_close(parser);
+	/* buf != NULL here if config file was not found, empty
+	 * or line was found which equals short_tty */
+	return buf != NULL;
+}
+#else
+static ALWAYS_INLINE int check_securetty(const char *short_tty UNUSED_PARAM) { return 1; }
 #endif
 
 #if ENABLE_SELINUX
@@ -514,7 +531,7 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 		if (opt & LOGIN_OPT_f)
 			break; /* -f USER: success without asking passwd */
 
-		if (pw->pw_uid == 0 && !is_tty_secure(short_tty))
+		if (pw->pw_uid == 0 && !check_securetty(short_tty))
 			goto auth_failed;
 
 		/* Don't check the password if password entry is empty (!) */
@@ -601,10 +618,10 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 	setup_environment(pw->pw_shell,
 			(!(opt & LOGIN_OPT_p) * SETUP_ENV_CLEARENV) + SETUP_ENV_CHANGEENV,
 			pw);
-	IF_FEATURE_TELNETD_CLIENT_TO_ENV({
-		char *env = xasprintf("%s=%s %s", "TELNET_CLIENT", telnet_addr, telnet_port);
-		putenv(env);
-	})
+#if ENABLE_FEATURE_TELNETD_CLIENT_TO_ENV
+	if (telnet_addr)
+		putenv(xasprintf("%s=%s %s", "TELNET_CLIENT", telnet_addr, telnet_port ? : ""));
+#endif
 
 #if ENABLE_PAM
 	/* Modules such as pam_env will setup the PAM environment,
@@ -651,7 +668,7 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 	signal(SIGINT, SIG_DFL);
 
 	/* Exec login shell with no additional parameters */
-	run_shell(pw->pw_shell, 1, NULL);
+	run_shell(pw->pw_shell, 1, NULL, NULL);
 
 	/* return EXIT_FAILURE; - not reached */
 }

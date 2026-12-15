@@ -34,7 +34,7 @@
 
 struct child;
 
-#if ENABLE_FEATURE_SHOW_THREADS
+#ifdef ENABLE_FEATURE_SHOW_THREADS
 /* For threads, we add {...} around the comm, so we need two extra bytes */
 # define COMM_DISP_LEN (COMM_LEN + 2)
 #else
@@ -357,9 +357,7 @@ static void handle_thread(const char *comm, pid_t pid, pid_t ppid, uid_t uid)
 static void mread_proc(void)
 {
 	procps_status_t *p = NULL;
-#if ENABLE_FEATURE_SHOW_THREADS
 	pid_t parent = 0;
-#endif
 	int flags = PSSCAN_COMM | PSSCAN_PID | PSSCAN_PPID | PSSCAN_UIDGID | PSSCAN_TASKS;
 
 	while ((p = procps_scan(p, flags)) != NULL) {
@@ -370,9 +368,7 @@ static void mread_proc(void)
 #endif
 		{
 			add_proc(p->comm, p->pid, p->ppid, p->uid/*, 0*/);
-#if ENABLE_FEATURE_SHOW_THREADS
 			parent = p->pid;
-#endif
 		}
 	}
 }

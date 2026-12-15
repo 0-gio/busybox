@@ -8,7 +8,8 @@
  * bugfixes and cleanup by Bernhard Reutner-Fischer
  *
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
- */
+*/
+
 /* This 'date' command supports only 2 time setting formats,
    all the GNU strftime stuff (its in libc, lets use it),
    setting time using UTC and displaying it, as well as
@@ -17,6 +18,10 @@
 
 /* Input parsing code is always bulky - used heavy duty libc stuff as
    much as possible, missed out a lot of bounds checking */
+
+//applet:IF_DATE(APPLET(date, BB_DIR_BIN, BB_SUID_DROP))
+
+//kbuild:lib-$(CONFIG_DATE) += date.o
 
 //config:config DATE
 //config:	bool "date"
@@ -57,10 +62,6 @@
 //config:	  With this option off, 'date DATE' is 'date -s DATE' support
 //config:	  the same format. With it on, 'date DATE' additionally supports
 //config:	  MMDDhhmm[[YY]YY][.ss] format.
-
-//applet:IF_DATE(APPLET(date, BB_DIR_BIN, BB_SUID_DROP))
-
-//kbuild:lib-$(CONFIG_DATE) += date.o
 
 /* GNU coreutils 6.9 man page:
  * date [OPTION]... [+FORMAT]
@@ -323,7 +324,7 @@ int date_main(int argc UNUSED_PARAM, char **argv)
 			i = sizeof("%a, %d %b %Y %H:%M:%S ")-1;
 			goto format_utc;
 		} else { /* default case */
-			fmt_dt2str = (char*)"%a %b %e %H:%M:%S %z %Y";
+			fmt_dt2str = (char*)"%a %b %e %H:%M:%S %Z %Y";
 		}
 	}
 #if ENABLE_FEATURE_DATE_NANO
