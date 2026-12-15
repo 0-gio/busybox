@@ -205,11 +205,11 @@ static int read_staticlease(const char *const_line, void *arg)
 
 static const struct config_keyword keywords[] = {
 	/* keyword	handler   variable address		default */
-	{"start",	read_ip,  &(server_config.start),	"192.168.0.20"},
-	{"end",		read_ip,  &(server_config.end),		"192.168.0.254"},
+	{"start",		read_ip,  &(server_config.start),	"192.168.1.100"/*"192.168.0.20"*/},
+	{"end",			read_ip,  &(server_config.end),		"192.168.1.199"/*"192.168.0.254"*/},
 	{"interface",	read_str, &(server_config.interface),	"eth0"},
-	{"option",	read_opt, &(server_config.options),	""},
-	{"opt",		read_opt, &(server_config.options),	""},
+	{"option",		read_opt, &(server_config.options),		""},
+	{"opt",			read_opt, &(server_config.options),		""},
 	{"max_leases",	read_u32, &(server_config.max_leases),	"254"},
 	{"remaining",	read_yn,  &(server_config.remaining),	"yes"},
 	{"auto_time",	read_u32, &(server_config.auto_time),	"7200"},
@@ -218,10 +218,10 @@ static const struct config_keyword keywords[] = {
 	{"offer_time",	read_u32, &(server_config.offer_time),	"60"},
 	{"min_lease",	read_u32, &(server_config.min_lease),	"60"},
 	{"lease_file",	read_str, &(server_config.lease_file),	LEASES_FILE},
-	{"pidfile",	read_str, &(server_config.pidfile),	"/var/run/udhcpd.pid"},
+	{"pidfile",		read_str, &(server_config.pidfile),		"/var/run/udhcpd.pid"},
 	{"notify_file", read_str, &(server_config.notify_file),	""},
-	{"siaddr",	read_ip,  &(server_config.siaddr),	"0.0.0.0"},
-	{"sname",	read_str, &(server_config.sname),	""},
+	{"siaddr",		read_ip,  &(server_config.siaddr),		"0.0.0.0"},
+	{"sname",		read_str, &(server_config.sname),		""},
 	{"boot_file",	read_str, &(server_config.boot_file),	""},
 	{"static_lease",read_staticlease, &(server_config.static_leases),	""},
 	/*ADDME: static lease */
@@ -280,6 +280,62 @@ int read_config(const char *file)
 
 void write_leases(void)
 {
+	int i = 0;
+	int index = 0;
+
+	for (i = 0; i < server_config.max_leases; i++)
+	{
+		if (leases[i].yiaddr != 0)
+		{
+			/* only record when remaining is true */
+			if (server_config.remaining)
+			{
+				if (lease_expired(&(leases[i])))
+				{
+					//printf("lease %d expired\n", i);
+					memset(&leases[i], 0, sizeof(struct dhcpOfferedAddr));
+					//memset(&leases_shm[i], 0, sizeof(struct dhcpOfferedAddr));
+				}
+				else	/* record those not expired */
+				{
+					if (leases[i].host_name[0] == 0 || 
+						(leases[i].chaddr[0] == 0 &&
+						leases[i].chaddr[1] == 0 &&
+						leases[i].chaddr[2] == 0 &&
+						leases[i].chaddr[3] == 0 &&
+						leases[i].chaddr[4] == 0 &&
+						leases[i].chaddr[5] == 0) )
+					{
+						//printf("lease %d hostname or mac null\n", i);
+						continue;
+					}
+					
+					if (leases[i].state != DHCPACK)
+					{
+						//printf("lease %d not ack yet\n", i);
+						continue;
+					}
+					
+					leases_shm[index] = leases[i];
+					//printf("lease %d valid\n", i);
+					if (leases_shm[index].expires != 0xFFFFFFFF)
+						leases_shm[index].expires -= uptime()/*time(0)*/;
+					
+					index ++;
+				}
+			}
+			//else
+			//	printf("no remaining\n");
+		}
+		//else
+		//	printf("lease %d no ip ", i);
+	}
+
+	//printf("total leases num : %d\n", index);
+	
+	memset(&leases_shm[index], 0, sizeof(struct dhcpOfferedAddr));
+	
+#if 0
 	FILE *fp;
 	unsigned int i;
 	char buf[255];
@@ -303,10 +359,20 @@ void write_leases(void)
 				else leases[i].expires -= curr;
 			} /* else stick with the time we got */
 			leases[i].expires = htonl(leases[i].expires);
-			fwrite(&leases[i], sizeof(struct dhcpOfferedAddr), 1, fp);
 
-			/* Then restore it when done. */
-			leases[i].expires = tmp_time;
+			/* 25JuL07 lishaozhang edited */
+			if (leases[i].expires > 0)
+			{
+				fwrite(&leases[i], sizeof(struct dhcpOfferedAddr), 1, fp);
+				/* Then restore it when done. */
+				leases[i].expires = tmp_time;
+			}
+			else
+			{
+				/* discard the expired ones */
+				memset(&leases[i], 0, sizeof(struct dhcpOfferedAddr));
+			}	
+			
 		}
 	}
 	fclose(fp);
@@ -315,8 +381,11 @@ void write_leases(void)
 		sprintf(buf, "%s %s", server_config.notify_file, server_config.lease_file);
 		system(buf);
 	}
+#endif
+
 }
 
+#if 0
 
 void read_leases(const char *file)
 {
@@ -334,7 +403,7 @@ void read_leases(const char *file)
 		if (lease.yiaddr >= server_config.start && lease.yiaddr <= server_config.end) {
 			lease.expires = ntohl(lease.expires);
 			if (!server_config.remaining) lease.expires -= time(0);
-			if (!(add_lease(lease.chaddr, lease.yiaddr, lease.expires))) {
+			if (!(add_lease(lease.host_name, lease.chaddr, lease.yiaddr, lease.expires))) {
 				LOG(LOG_WARNING, "Too many leases while loading %s\n", file);
 				break;
 			}
@@ -344,3 +413,5 @@ void read_leases(const char *file)
 	DEBUG(LOG_INFO, "Read %d leases", i);
 	fclose(fp);
 }
+#endif
+

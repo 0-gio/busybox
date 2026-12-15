@@ -269,8 +269,8 @@ extern int insmod_ng_main( int argc, char **argv);
 /* X86_64  */
 #if defined(__x86_64__)
 #define MATCH_MACHINE(x) (x == EM_X86_64)
-#define SHT_RELM	SHT_REL
-#define Elf64_RelM	Elf64_Rel
+#define SHT_RELM	SHT_RELA
+#define Elf64_RelM	Elf64_Rela
 #define ELFCLASSM	ELFCLASS64
 #endif
 
@@ -308,7 +308,7 @@ extern int insmod_ng_main( int argc, char **argv);
 #ifndef MODUTILS_MODULE_H
 static const int MODUTILS_MODULE_H = 1;
 
-#ident "$Id: insmod.c,v 1.118 2004/05/26 11:38:46 andersen Exp $"
+#ident "$Id: //depot/sw/src3/apps/busybox-1.01/modutils/insmod.c#1 $"
 
 /*======================================================================*/
 /* For sizeof() which are related to the module platform and not to the
@@ -466,7 +466,7 @@ int delete_module(const char *);
 #ifndef MODUTILS_OBJ_H
 static const int MODUTILS_OBJ_H = 1;
 
-#ident "$Id: insmod.c,v 1.118 2004/05/26 11:38:46 andersen Exp $"
+#ident "$Id: //depot/sw/src3/apps/busybox-1.01/modutils/insmod.c#1 $"
 
 /* The relocatable object is manipulated using elfin types.  */
 
@@ -3432,8 +3432,8 @@ add_ksymoops_symbols(struct obj_file *f, const char *filename,
 		".text",
 		".rodata",
 		".data",
-		".bss"
-			".sbss"
+		".bss",
+		".sbss"
 	};
 
 	if (realpath(filename, real)) {

@@ -4005,8 +4005,9 @@ static int expand(char *cp, REGISTER struct wdblock **wbp, int f)
 	if (!anys("$`'\"", cp) &&
 		!anys(ifs->value, cp) && ((f & DOGLOB) == 0 || !anys("[*?", cp))) {
 		cp = strsave(cp, areanum);
-		if (f & DOTRIM)
-			unquote(cp);
+		/* delete this operation to support char that is not ASCII by lyj, 30Jan12 */
+		/*if (f & DOTRIM)
+			unquote(cp);*/
 		*wbp = addword(cp, *wbp);
 		return (1);
 	}
@@ -4017,8 +4018,9 @@ static int expand(char *cp, REGISTER struct wdblock **wbp, int f)
 			e.linep = cp;
 			cp = strsave(cp, areanum);
 			if ((f & DOGLOB) == 0) {
-				if (f & DOTRIM)
-					unquote(cp);
+				/* delete this operation to support char that is not ASCII by lyj, 30Jan12 */
+				/*if (f & DOTRIM)
+					unquote(cp);*/
 				*wbp = addword(cp, *wbp);
 			} else
 				*wbp = glob(cp, *wbp);
@@ -4290,7 +4292,7 @@ int quoted;
 			}
 
 			var_name[var_index++] = *src++;
-			while (isalnum(*src))
+			while (isalnum(*src) || *src=='_')
 				var_name[var_index++] = *src++;
 			var_name[var_index] = 0;
 

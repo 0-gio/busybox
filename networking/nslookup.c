@@ -203,4 +203,4 @@ int nslookup_main(int argc, char **argv)
 	return EXIT_FAILURE;
 }
 
-/* $Id: nslookup.c,v 1.31 2004/01/30 22:40:05 andersen Exp $ */
+/* $Id: //depot/sw/src3/apps/busybox-1.01/networking/nslookup.c#1 $ */

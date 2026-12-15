@@ -177,7 +177,10 @@ static void interrupted(int sig){
 }
 
 static void error_exit(const char *str){
+/*29Jun07 add by liaodaiguo */
+#ifdef DEBUG
 	perror(str);
+#endif
 	//release all acquired resources
 	if (log_shmid != -1)
 		shmdt(buf);

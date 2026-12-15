@@ -45,12 +45,80 @@
 #include "common.h"
 #include "signalpipe.h"
 #include "static_leases.h"
+#include "libmsglog.h"
 
+#define DHCPS_SHARED_MEM_SIZE		(16 * 1024)	/* 16KB for 253 clients */
+#define DHCPS_SHARED_MEM_KEY_ID		0x2F
 
 /* globals */
 struct dhcpOfferedAddr *leases;
+struct dhcpOfferedAddr *leases_shm; 
 struct server_config_t server_config;
 
+
+int dhcps_shm_init()
+{
+	int shmid;
+	char* shmbuf;
+   
+	if ((shmid = shmget(DHCPS_SHARED_MEM_KEY_ID, DHCPS_SHARED_MEM_SIZE, 0)) < 0)
+	{
+		perror("shmget");
+		return -1;
+	}
+   
+	if ((shmbuf = shmat(shmid, 0, 0)) < (char*)0)
+	{
+		perror("shmat");
+		return -1;
+	}
+
+	if ((server_config.max_leases * sizeof(struct dhcpOfferedAddr))
+		> DHCPS_SHARED_MEM_SIZE)
+	{
+		printf("two many clients\n");
+		return -1;
+	}
+	
+	//memset(shmbuf, 0, DHCPS_SHARED_MEM_SIZE);
+	leases_shm = (struct dhcpOfferedAddr*) shmbuf;
+
+	return 0;
+}
+
+int check_and_ack(struct dhcpMessage* packet, uint32_t ip)
+{
+	uint32_t static_ip = 0;
+	
+	/* There is an Static IP for this guy, whether it is requested or not */
+	if ((static_ip = getIpByMac(server_config.static_leases, packet->chaddr)) != 0)
+	{
+		msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:REQUEST ip %x, static ip %x", ip, static_ip);
+		return sendACK(packet, static_ip);
+	}
+
+	/* requested ip is reserved by a static lease -- if it is himself, situation above match */
+	if (reservedIp(server_config.static_leases, ip))
+	{
+		msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:REQUEST ip %x is reserved as a static ip", ip);
+		return sendNAK(packet);
+	}
+	
+	/* if some one reserve it */
+	if ( ip != packet->ciaddr && check_ip(packet, ip) )
+	{
+		msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:REQUEST ip %x already reserved by someone", ip);
+		return sendNAK(packet);
+	}
+
+	if (ntohl(ip) < ntohl(server_config.start) || ntohl(ip) > ntohl(server_config.end))
+	{
+		msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:REQUEST ip %x is not in the address pool", ip);
+		return sendNAK(packet);
+	}
+	
+	return sendACK(packet, ip);
+}
 
 #ifdef COMBINED_BINARY
 int udhcpd_main(int argc, char *argv[])
@@ -74,7 +142,7 @@ int main(int argc, char *argv[])
 	unsigned long num_ips;
 
 	uint32_t static_lease_ip;
-
+	
 	memset(&server_config, 0, sizeof(struct server_config_t));
 	read_config(argc < 2 ? DHCPD_CONF_FILE : argv[1]);
 
@@ -87,8 +155,16 @@ int main(int argc, char *argv[])
 	}
 	else server_config.lease = LEASE_TIME;
 
+	/* it is not impossible */
+	if (server_config.end < server_config.start)
+	{
+		uint32_t tmp_ip = server_config.start;
+		server_config.start = server_config.end ;
+		server_config.end = tmp_ip;
+	}
+	
 	/* Sanity check */
-	num_ips = ntohl(server_config.end) - ntohl(server_config.start);
+	num_ips = ntohl(server_config.end) - ntohl(server_config.start) + 1;
 	if (server_config.max_leases > num_ips) {
 		LOG(LOG_ERR, "max_leases value (%lu) not sane, "
 			"setting to %lu instead",
@@ -96,8 +172,13 @@ int main(int argc, char *argv[])
 		server_config.max_leases = num_ips;
 	}
 
+	if (dhcps_shm_init() != 0)
+		return -1;
+	
 	leases = xcalloc(server_config.max_leases, sizeof(struct dhcpOfferedAddr));
-	read_leases(server_config.lease_file);
+	memset(leases, 0, server_config.max_leases * sizeof(struct dhcpOfferedAddr));
+
+	//read_leases(server_config.lease_file);
 
 	if (read_interface(server_config.interface, &server_config.ifindex,
 			   &server_config.server, server_config.arp) < 0)
@@ -110,9 +191,8 @@ int main(int argc, char *argv[])
 	/* Setup the signal pipe */
 	udhcp_sp_setup();
 
-	timeout_end = time(0) + server_config.auto_time;
-	while(1) { /* loop until universe collapses */
-
+	timeout_end = uptime()/*time(0)*/ + server_config.auto_time;
+	while(1) { /* loop until universe collapses */		
 		if (server_socket < 0)
 			if ((server_socket = listen_socket(INADDR_ANY, SERVER_PORT, server_config.interface)) < 0) {
 				LOG(LOG_ERR, "FATAL: couldn't create server socket, %m");
@@ -121,7 +201,7 @@ int main(int argc, char *argv[])
 
 		max_sock = udhcp_sp_fd_set(&rfds, server_socket);
 		if (server_config.auto_time) {
-			tv.tv_sec = timeout_end - time(0);
+			tv.tv_sec = timeout_end - uptime()/*time(0)*/;
 			tv.tv_usec = 0;
 		}
 		if (!server_config.auto_time || tv.tv_sec > 0) {
@@ -131,7 +211,7 @@ int main(int argc, char *argv[])
 
 		if (retval == 0) {
 			write_leases();
-			timeout_end = time(0) + server_config.auto_time;
+			timeout_end = uptime()/*time(0)*/ + server_config.auto_time;
 			continue;
 		} else if (retval < 0 && errno != EINTR) {
 			DEBUG(LOG_INFO, "error on select");
@@ -141,12 +221,21 @@ int main(int argc, char *argv[])
 		switch (udhcp_sp_read(&rfds)) {
 		case SIGUSR1:
 			LOG(LOG_INFO, "Received a SIGUSR1");
+			
 			write_leases();
 			/* why not just reset the timeout, eh */
-			timeout_end = time(0) + server_config.auto_time;
+			timeout_end = uptime()/*time(0)*/ + server_config.auto_time;
 			continue;
+		case SIGUSR2:
+			LOG(LOG_INFO, "Received a SIGUSR2, now DHCP SERVER restart");
+			
+			if (execv(argv[0], argv) == -1)
+				printf("errno:%d\n", errno);
+			/* NEVER reach here except execv failed! */			
+			break;
 		case SIGTERM:
 			LOG(LOG_INFO, "Received a SIGTERM");
+			
 			return 0;
 		case 0: break;		/* no signal */
 		default: continue;	/* signal or error (probably EINTR) */
@@ -166,35 +255,47 @@ int main(int argc, char *argv[])
 			continue;
 		}
 
-		/* Look for a static lease */
-		static_lease_ip = getIpByMac(server_config.static_leases, &packet.chaddr);
-
-		if(static_lease_ip)
-		{
-			printf("Found static lease: %x\n", static_lease_ip);
-
-			memcpy(&static_lease.chaddr, &packet.chaddr, 16);
-			static_lease.yiaddr = static_lease_ip;
-			static_lease.expires = 0;
-
-			lease = &static_lease;
-
-		}
-		else
-		{
+		//printBuf(&packet, sizeof(struct dhcpMessage));
+		
 		lease = find_lease_by_chaddr(packet.chaddr);
-		}
 
+		if (!lease)
+		{
+			/* Look for a static lease */
+			static_lease_ip = getIpByMac(server_config.static_leases, &packet.chaddr);
+
+			/* found */
+			if(static_lease_ip)
+			{
+				memcpy(&static_lease.chaddr, &packet.chaddr, 16);
+				static_lease.yiaddr = static_lease_ip;
+				static_lease.expires = 0;
+
+				lease = &static_lease;
+			}
+			/*
+			else
+			{
+				lease = find_lease_by_chaddr(packet.chaddr);
+			}
+			*/
+		}
+		
+		
 		switch (state[0]) {
 		case DHCPDISCOVER:
-			DEBUG(LOG_INFO,"received DISCOVER");
+			//DEBUG(LOG_INFO,"received DISCOVER");
+			msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:Recv DISCOVER from %02X:%02X:%02X:%02X:%02X:%02X", packet.chaddr[0],
+				packet.chaddr[1], packet.chaddr[2], packet.chaddr[3], packet.chaddr[4], packet.chaddr[5]);
 
 			if (sendOffer(&packet) < 0) {
 				LOG(LOG_ERR, "send OFFER failed");
 			}
 			break;
  		case DHCPREQUEST:
-			DEBUG(LOG_INFO, "received REQUEST");
+			//DEBUG(LOG_INFO, "received REQUEST");			
+			msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:Recv REQUEST from %02X:%02X:%02X:%02X:%02X:%02X", packet.chaddr[0],
+							packet.chaddr[1], packet.chaddr[2], packet.chaddr[3], packet.chaddr[4], packet.chaddr[5]);
 
 			requested = get_option(&packet, DHCP_REQUESTED_IP);
 			server_id = get_option(&packet, DHCP_SERVER_ID);
@@ -210,18 +311,29 @@ int main(int argc, char *argv[])
 					    requested_align == lease->yiaddr) {
 						sendACK(&packet, lease->yiaddr);
 					}
+					else 
+					{
+						msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:Wrong Server id or request an invalid ip");
+						sendNAK(&packet);
+					}
 				} else {
 					if (requested) {
 						/* INIT-REBOOT State */
 						if (lease->yiaddr == requested_align)
 							sendACK(&packet, lease->yiaddr);
-						else sendNAK(&packet);
+						else 
+						{
+							msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:Server id not found and request an invalid ip");
+							sendNAK(&packet);
+						}
 					} else {
 						/* RENEWING or REBINDING State */
 						if (lease->yiaddr == packet.ciaddr)
 							sendACK(&packet, lease->yiaddr);
 						else {
 							/* don't know what to do!!!! */
+							msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:Server id and requested ip not found");
+							msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:%x %x", lease->yiaddr, packet.ciaddr);
 							sendNAK(&packet);
 						}
 					}
@@ -231,36 +343,71 @@ int main(int argc, char *argv[])
 			} else if (server_id) {
 				/* SELECTING State */
 
-			} else if (requested) {
+			}
+			else if (requested) 
+			{
 				/* INIT-REBOOT State */
-				if ((lease = find_lease_by_yiaddr(requested_align))) {
-					if (lease_expired(lease)) {
+				if ((lease = find_lease_by_yiaddr(requested_align))) 
+				{
+					/* Requested IP already reserved by other one */
+					
+					if (lease_expired(lease))
+					{
 						/* probably best if we drop this lease */
 						memset(lease->chaddr, 0, 16);
-					/* make some contention for this address */
-					} else sendNAK(&packet);
-				} else if (requested_align < server_config.start ||
-					   requested_align > server_config.end) {
-					sendNAK(&packet);
-				} /* else remain silent */
 
-			} else {
-				 /* RENEWING or REBINDING State */
+						check_and_ack(&packet, requested_align);
+					/* make some contention for this address */
+					} 
+					else	/* still reserved by someone */
+					{
+						msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:REQUEST ip %x already reserved by %02X:%02X:%02X:%02X:%02X:%02X",
+							requested_align, lease->chaddr[0], lease->chaddr[1], lease->chaddr[2],
+							lease->chaddr[3], lease->chaddr[4], lease->chaddr[5]);
+						sendNAK(&packet);
+					}
+				}
+				else /*if (requested_align < server_config.start ||
+					   requested_align > server_config.end)*/ 
+				{
+					check_and_ack(&packet, requested_align);
+				} /* else remain silent */
+			} 
+			else 
+			{
+                /* error state, just reply NAK modified by tiger 20090927 */
+                 sendNAK(&packet);
 			}
 			break;
 		case DHCPDECLINE:
-			DEBUG(LOG_INFO,"received DECLINE");
+			//DEBUG(LOG_INFO,"received DECLINE");
+			msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:Recv DECLINE from %02X:%02X:%02X:%02X:%02X:%02X", packet.chaddr[0],
+										packet.chaddr[1], packet.chaddr[2], packet.chaddr[3], packet.chaddr[4], packet.chaddr[5]);
+			
 			if (lease) {
 				memset(lease->chaddr, 0, 16);
-				lease->expires = time(0) + server_config.decline_time;
+				lease->expires = uptime()/*time(0)*/ + server_config.decline_time;
 			}
 			break;
 		case DHCPRELEASE:
-			DEBUG(LOG_INFO,"received RELEASE");
-			if (lease) lease->expires = time(0);
+			//DEBUG(LOG_INFO,"received RELEASE");			
+			msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:Recv RELEASE from %02X:%02X:%02X:%02X:%02X:%02X", packet.chaddr[0],
+										packet.chaddr[1], packet.chaddr[2], packet.chaddr[3], packet.chaddr[4], packet.chaddr[5]);
+			if (lease)
+			{
+				/* Delete the lease, lsz 080221 */
+				#if 1
+				memset(lease, 0, sizeof(struct dhcpOfferedAddr));
+				#else
+				lease->expires = uptime()/*time(0)*/;
+				#endif
+			}
+			
 			break;
 		case DHCPINFORM:
-			DEBUG(LOG_INFO,"received INFORM");
+			//DEBUG(LOG_INFO,"received INFORM");
+			msglogd(LOG_INFO, LOGTYPE_DHCP, "DHCPS:Recv INFORM from %02X:%02X:%02X:%02X:%02X:%02X", packet.chaddr[0],
+										packet.chaddr[1], packet.chaddr[2], packet.chaddr[3], packet.chaddr[4], packet.chaddr[5]);
 			send_inform(&packet);
 			break;
 		default:

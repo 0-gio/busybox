@@ -1,6 +1,6 @@
 /* vi: set sw=4 ts=4: */
 /*
- * $Id: hostname.c,v 1.35 2003/03/19 09:12:37 mjn3 Exp $
+ * $Id: //depot/sw/src3/apps/busybox-1.01/networking/hostname.c#1 $
  * Mini hostname implementation for busybox
  *
  * Copyright (C) 1999 by Randolph Chung <tausq@debian.org>

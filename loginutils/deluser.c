@@ -65,4 +65,4 @@ int deluser_main(int argc, char **argv)
 	return (EXIT_SUCCESS);
 }
 
-/* $Id: deluser.c,v 1.3 2003/03/19 09:12:20 mjn3 Exp $ */
+/* $Id: //depot/sw/src3/apps/busybox-1.01/loginutils/deluser.c#1 $ */

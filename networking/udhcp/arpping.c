@@ -29,10 +29,10 @@
  */
 
 /* FIXME: match response against chaddr */
-int arpping(uint32_t yiaddr, uint32_t ip, uint8_t *mac, char *interface)
+int arpping(uint32_t yiaddr, uint8_t *chaddr, uint32_t ip, uint8_t *mac, char *interface)
 {
 
-	int	timeout = 2;
+	int	timeout = 1;	/* 2; speed up -- lsz 090403 */
 	int 	optval = 1;
 	int	s;			/* socket */
 	int	rv = 1;			/* return value */
@@ -90,9 +90,12 @@ int arpping(uint32_t yiaddr, uint32_t ip, uint8_t *mac, char *interface)
 		} else if (FD_ISSET(s, &fdset)) {
 			if (recv(s, &arp, sizeof(arp), 0) < 0 ) rv = 0;
 			if (arp.operation == htons(ARPOP_REPLY) &&
-			    bcmp(arp.tHaddr, mac, 6) == 0 &&
-			    *((uint32_t *) arp.sInaddr) == yiaddr) {
-				DEBUG(LOG_INFO, "Valid arp reply receved for this address");
+                /* don't check it: Linux doesn't return proper tHaddr (fixed in 2.6.24?) and vista windows7 don't return tHaddr */
+			    /* bcmp(arp.tHaddr, mac, 6) == 0 && */
+			    *((uint32_t *) arp.sInaddr) == yiaddr &&
+			    (chaddr == NULL || 0 != memcmp(chaddr, arp.sHaddr, 6))) {
+				
+DEBUG(LOG_INFO, "Valid arp reply receved for this address");
 				rv = 0;
 				break;
 			}
@@ -104,3 +107,4 @@ int arpping(uint32_t yiaddr, uint32_t ip, uint8_t *mac, char *interface)
 	DEBUG(LOG_INFO, "%salid arp replies for this address", rv ? "No v" : "V");	
 	return rv;
 }
+

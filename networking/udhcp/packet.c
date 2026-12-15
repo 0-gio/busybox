@@ -13,6 +13,7 @@
 #include <linux/if_ether.h>
 #endif
 #include <errno.h>
+#include <stddef.h>
 
 #include "packet.h"
 #include "dhcpd.h"
@@ -28,6 +29,10 @@ void init_header(struct dhcpMessage *packet, char type)
 	case DHCPREQUEST:
 	case DHCPRELEASE:
 	case DHCPINFORM:
+	/* fix bug 16528,when wan port gets an IP which has been obtain by
+	another PC from dhcp server, our dut can't get new IP because this DECLINE
+	packet has no message type, so I add it here,by chenwenhui, 2012-2-8 */
+	case DHCPDECLINE:		
 		packet->op = BOOTREQUEST;
 		break;
 	case DHCPOFFER:
@@ -60,6 +65,15 @@ int get_packet(struct dhcpMessage *packet, int fd)
 		DEBUG(LOG_INFO, "couldn't read on listening socket, ignoring");
 		return -1;
 	}
+
+    /* 
+     * this funciton is used on kernel socket when leasing
+     * UDP packet will be truncated if it is too long 
+     * at most time, ACK length will not be truncated because raw socket has checked its length in DISCOVER phrase
+     * truncated option will be checked in get_option because it check the length of option 
+     * so there do not check truncation
+     * commented by tiger 20090922
+     */
 
 	if (ntohl(packet->cookie) != DHCP_MAGIC) {
 		LOG(LOG_ERR, "received bogus message, ignoring");
@@ -121,7 +135,14 @@ int raw_packet(struct dhcpMessage *payload, uint32_t source_ip, int source_port,
 	int result;
 	struct sockaddr_ll dest;
 	struct udp_dhcp_packet packet;
+	int opt_padding_len = 0;//this original code, following is to fix FR5300 -- lsz 081126
+							//sizeof(payload->options) - (end_option(payload->options) + 1);
 
+    enum {
+		IP_UPD_DHCP_SIZE = sizeof(struct udp_dhcp_packet) - UDHCPC_SLACK_FOR_BUGGY_SERVERS,
+		UPD_DHCP_SIZE    = IP_UPD_DHCP_SIZE - offsetof(struct udp_dhcp_packet, udp),
+	};
+                            
 	if ((fd = socket(PF_PACKET, SOCK_DGRAM, htons(ETH_P_IP))) < 0) {
 		DEBUG(LOG_ERR, "socket call failed: %m");
 		return -1;
@@ -146,18 +167,23 @@ int raw_packet(struct dhcpMessage *payload, uint32_t source_ip, int source_port,
 	packet.ip.daddr = dest_ip;
 	packet.udp.source = htons(source_port);
 	packet.udp.dest = htons(dest_port);
-	packet.udp.len = htons(sizeof(packet.udp) + sizeof(struct dhcpMessage)); /* cheat on the psuedo-header */
+	packet.udp.len = htons(UPD_DHCP_SIZE - opt_padding_len); /* cheat on the psuedo-header */
 	packet.ip.tot_len = packet.udp.len;
-	memcpy(&(packet.data), payload, sizeof(struct dhcpMessage));
-	packet.udp.check = checksum(&packet, sizeof(struct udp_dhcp_packet));
+	memcpy(&(packet.data), payload, sizeof(struct dhcpMessage) - opt_padding_len);
+	packet.udp.check = checksum(&packet, IP_UPD_DHCP_SIZE - opt_padding_len);
 
-	packet.ip.tot_len = htons(sizeof(struct udp_dhcp_packet));
+	packet.ip.tot_len = htons(IP_UPD_DHCP_SIZE - opt_padding_len);
 	packet.ip.ihl = sizeof(packet.ip) >> 2;
 	packet.ip.version = IPVERSION;
 	packet.ip.ttl = IPDEFTTL;
+
+	/* set ip identification, lsz 14Nov08 */
+	srand(uptime());
+	packet.ip.id = (uint16_t)rand();
+	
 	packet.ip.check = checksum(&(packet.ip), sizeof(packet.ip));
 
-	result = sendto(fd, &packet, sizeof(struct udp_dhcp_packet), 0, (struct sockaddr *) &dest, sizeof(dest));
+	result = sendto(fd, &packet, IP_UPD_DHCP_SIZE - opt_padding_len, 0, (struct sockaddr *) &dest, sizeof(dest));
 	if (result <= 0) {
 		DEBUG(LOG_ERR, "write on socket failed: %m");
 	}
@@ -173,7 +199,13 @@ int kernel_packet(struct dhcpMessage *payload, uint32_t source_ip, int source_po
 	int n = 1;
 	int fd, result;
 	struct sockaddr_in client;
+	int opt_padding_len = 0;//this original code, following is to fix FR5300 -- lsz 081126
+							//sizeof(payload->options) - (end_option(payload->options) + 1);
 
+    enum {
+		DHCP_SIZE = sizeof(struct dhcpMessage) - UDHCPC_SLACK_FOR_BUGGY_SERVERS,
+	};
+                            
 	if ((fd = socket(PF_INET, SOCK_DGRAM, IPPROTO_UDP)) < 0)
 		return -1;
 
@@ -196,7 +228,7 @@ int kernel_packet(struct dhcpMessage *payload, uint32_t source_ip, int source_po
 	if (connect(fd, (struct sockaddr *)&client, sizeof(struct sockaddr)) == -1)
 		return -1;
 
-	result = write(fd, payload, sizeof(struct dhcpMessage));
+	result = write(fd, payload, DHCP_SIZE - opt_padding_len);
 	close(fd);
 	return result;
 }

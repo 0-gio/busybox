@@ -30,6 +30,6 @@ struct arpMsg {
 } __attribute__ ((packed));
 
 /* function prototypes */
-int arpping(uint32_t yiaddr, uint32_t ip, uint8_t *arp, char *interface);
+int arpping(uint32_t yiaddr, uint8_t *chaddr, uint32_t ip, uint8_t *arp, char *interface);
 
 #endif

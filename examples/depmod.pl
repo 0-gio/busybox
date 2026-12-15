@@ -233,5 +233,5 @@ David Schleef <ds@schleef.org>
 
 =cut
 
-# $Id: depmod.pl,v 1.3 2003/07/14 21:20:51 andersen Exp $
+# $Id: //depot/sw/src3/apps/busybox-1.01/examples/depmod.pl#1 $
 

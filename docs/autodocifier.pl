@@ -271,4 +271,4 @@ John BEPPU <b@ax9.org>
 
 =cut
 
-# $Id: autodocifier.pl,v 1.25 2004/03/13 08:32:14 andersen Exp $
+# $Id: //depot/sw/src3/apps/busybox-1.01/docs/autodocifier.pl#1 $

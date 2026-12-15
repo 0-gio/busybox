@@ -59,4 +59,4 @@ int delgroup_main(int argc, char **argv)
 	return (EXIT_SUCCESS);
 }
 
-/* $Id: delgroup.c,v 1.1 2003/07/14 20:20:45 andersen Exp $ */
+/* $Id: //depot/sw/src3/apps/busybox-1.01/loginutils/delgroup.c#1 $ */

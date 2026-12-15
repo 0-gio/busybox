@@ -18,6 +18,12 @@ config CONFIG_ARPING
 	help
 	  Ping hosts by ARP packets
 
+config CONFIG_BRCTL
+	bool "brctl"
+	default n
+	help
+	  Configure ethernet bridge
+
 config CONFIG_FTPGET
 	bool "ftpget"
 	default n

@@ -44,7 +44,10 @@ void background(const char *pidfile);
 void start_log_and_pid(const char *client_server, const char *pidfile);
 void background(const char *pidfile);
 void udhcp_logging(int level, const char *fmt, ...);
-                                                            
+
+/* Add by lsz, 080429 */
+void printBuf(char *buf, int len);
+
 #define LOG(level, str, args...) udhcp_logging(level, str, ## args)
 
 #ifdef UDHCP_DEBUG

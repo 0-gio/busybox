@@ -4,7 +4,7 @@
  *
  * Heavily modified by Manuel Novoa III       Mar 12, 2001
  *
- * Version:     $Id: inet_common.c,v 1.7 2003/07/14 21:20:55 andersen Exp $
+ * Version:     $Id: //depot/sw/src3/apps/busybox-1.01/libbb/inet_common.c#1 $
  *
  */
 

@@ -13,35 +13,43 @@
 
 
 /* supported options are easily added here */
+/* Changed by lsz 080424, adjust according to Windows xp and wr642g */
 struct dhcp_option dhcp_options[] = {
 	/* name[10]	flags					code */
-	{"subnet",	OPTION_IP | OPTION_REQ,			0x01},
-	{"timezone",	OPTION_S32,				0x02},
+	{"subnet",	OPTION_IP | OPTION_REQ,					0x01},
+	{"timezone",	OPTION_S32,							0x02},
 	{"router",	OPTION_IP | OPTION_LIST | OPTION_REQ,	0x03},
-	{"timesvr",	OPTION_IP | OPTION_LIST,		0x04},
-	{"namesvr",	OPTION_IP | OPTION_LIST,		0x05},
+	{"timesvr",	OPTION_IP | OPTION_LIST,				0x04},
+	{"namesvr",	OPTION_IP | OPTION_LIST,				0x05},
 	{"dns",		OPTION_IP | OPTION_LIST | OPTION_REQ,	0x06},
-	{"logsvr",	OPTION_IP | OPTION_LIST,		0x07},
-	{"cookiesvr",	OPTION_IP | OPTION_LIST,		0x08},
-	{"lprsvr",	OPTION_IP | OPTION_LIST,		0x09},
-	{"hostname",	OPTION_STRING | OPTION_REQ,		0x0c},
-	{"bootsize",	OPTION_U16,				0x0d},
-	{"domain",	OPTION_STRING | OPTION_REQ,		0x0f},
-	{"swapsvr",	OPTION_IP,				0x10},
-	{"rootpath",	OPTION_STRING,				0x11},
-	{"ipttl",	OPTION_U8,				0x17},
-	{"mtu",		OPTION_U16,				0x1a},
-	{"broadcast",	OPTION_IP | OPTION_REQ,			0x1c},
-	{"ntpsrv",	OPTION_IP | OPTION_LIST,		0x2a},
-	{"wins",	OPTION_IP | OPTION_LIST,		0x2c},
-	{"requestip",	OPTION_IP,				0x32},
-	{"lease",	OPTION_U32,				0x33},
-	{"dhcptype",	OPTION_U8,				0x35},
-	{"serverid",	OPTION_IP,				0x36},
-	{"message",	OPTION_STRING,				0x38},
-	{"tftp",	OPTION_STRING,				0x42},
-	{"bootfile",	OPTION_STRING,				0x43},
-	{"",		0x00,				0x00}
+	{"logsvr",	OPTION_IP | OPTION_LIST,				0x07},
+	{"cookiesvr",	OPTION_IP | OPTION_LIST,			0x08},
+	{"lprsvr",	OPTION_IP | OPTION_LIST,				0x09},
+	{"hostname",	OPTION_STRING/* | OPTION_REQ */,	0x0c},
+	{"bootsize",	OPTION_U16,							0x0d},
+	{"domain",	OPTION_STRING | OPTION_REQ,				0x0f},
+	{"swapsvr",	OPTION_IP,								0x10},
+	{"rootpath",	OPTION_STRING,						0x11},
+	{"ipttl",	OPTION_U8,								0x17},
+	{"mtu",		OPTION_U16,								0x1a},
+	{"broadcast",	OPTION_IP/* | OPTION_REQ */,		0x1c},
+	{"srouter", OPTION_U8 | OPTION_LIST | OPTION_REQ,   0x21},  /* static router options added by tiger 20090902 */
+	{"ntpsrv",	OPTION_IP | OPTION_LIST,				0x2a},
+	{"vsinfo",	OPTION_U8 | OPTION_LIST | OPTION_REQ,	0x2b},	/* Vendor-specific infomation */
+	{"wins",	OPTION_IP | OPTION_LIST | OPTION_REQ,	0x2c},
+	{"nbnt",	OPTION_U8 | OPTION_REQ,					0x2e},	/* NetBIOS over TCP/IP Node Type */
+	{"nbs",		OPTION_U8 | OPTION_LIST | OPTION_REQ,	0x2f},	/* NetBIOS over TCP/IP Scope */
+	{"requestip",	OPTION_IP,							0x32},
+	{"lease",	OPTION_U32,								0x33},
+	{"dhcptype",	OPTION_U8,							0x35},
+	{"serverid",	OPTION_IP,							0x36},
+	{"message",	OPTION_STRING,							0x38},
+	{"maxsize",	OPTION_U16,								0x39},	/* Maximum DHCP message size */
+	{"tftp",	OPTION_STRING,							0x42},
+	{"bootfile",	OPTION_STRING,						0x43},
+	{"csrouter",OPTION_U8 | OPTION_LIST | OPTION_REQ,   0x79},  /* classless static router options added by tiger 20090902 */
+	{"mscsrouter",OPTION_U8 | OPTION_LIST | OPTION_REQ, 0xf9},  /* Microsoft classless static router options 249, added by lqt 2010.6.21 */
+	{"",		0x00,									0x00}
 };
 
 /* Lengths of the different option types */
@@ -67,7 +75,7 @@ uint8_t *get_option(struct dhcpMessage *packet, int code)
 
 	optionptr = packet->options;
 	i = 0;
-	length = 308;
+	length = sizeof(packet->options); /* 308; options buffer length should be exactly what it is, added by tiger 20090922 */
 	while (!done) {
 		if (i >= length) {
 			LOG(LOG_WARNING, "bogus packet, option fields too long.");
@@ -89,8 +97,8 @@ uint8_t *get_option(struct dhcpMessage *packet, int code)
 				LOG(LOG_WARNING, "bogus packet, option fields too long.");
 				return NULL;
 			}
-			over = optionptr[i + 3];
-			i += optionptr[OPT_LEN] + 2;
+			over = optionptr[i + OPT_DATA];     /* optionptr[i + 3]; get overload value error, fixed by tiger 20090922 */
+			i += optionptr[i + OPT_LEN] + 2;    /* optionptr[OPT_LEN] + 2; i calculation error fixed by tiger 20090922 */
 			break;
 		case DHCP_END:
 			if (curr == OPTION_FIELD && over & FILE_FIELD) {

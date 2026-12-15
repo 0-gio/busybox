@@ -65,20 +65,60 @@ unsigned long random_xid(void)
 	return rand();
 }
 
+/*
+ * added by tiger, for DHCP unicast or broadcast mode setting
+ */
+static dhcp_flags_t bootp_flags = 0; 
+
+void set_runtime_dhcp_flags (dhcp_flags_t flags)
+{
+	bootp_flags = flags;
+}
+
+int get_runtime_dhcp_flags (void)
+{
+	return bootp_flags;
+}
+
+void invert_runtime_dhcp_flags (void)
+{
+    if (DHCP_FLAGS_UNICAST == bootp_flags)
+        bootp_flags = DHCP_FLAGS_BROADCAST;
+    else
+        bootp_flags = DHCP_FLAGS_UNICAST;
+}
 
 /* initialize a packet with the proper defaults */
 static void init_packet(struct dhcpMessage *packet, char type)
 {
 	struct vendor  {
 		char vendor, length;
-		char str[sizeof("udhcp "VERSION)];
-	} vendor_id = { DHCP_VENDOR,  sizeof("udhcp "VERSION) - 1, "udhcp "VERSION};
+		char str[sizeof("MSFT 5.0")];
+	} vendor_id = { DHCP_VENDOR,  sizeof("MSFT 5.0") - 1, "MSFT 5.0"};
+	/* Changed by lsz 080424, cheat server:"I am Windows XP" */
+	//vendor_id = { DHCP_VENDOR,  sizeof("udhcp "VERSION) - 1, "udhcp "VERSION};
+	
 
-	init_header(packet, type);
+	init_header(packet, type);	/* message type */
 	memcpy(packet->chaddr, client_config.arp, 6);
-	add_option_string(packet->options, client_config.clientid);
-	if (client_config.hostname) add_option_string(packet->options, client_config.hostname);
-	add_option_string(packet->options, (uint8_t *) &vendor_id);
+
+	/* moved by tiger 20090304, from send_discover, flags should be setting for all packet in that mode */
+	/* Modified by Li Shaozhang, 070707 */
+	if (DHCP_FLAGS_UNICAST == get_runtime_dhcp_flags())			/* server reply mode choose */
+		packet->flags &= htons(0x7FFF);	/* set first bit to 0, just AND 0111 1111 1111 1111 */
+	else						/* server reply in broadcast mode */
+		packet->flags |= htons(0x8000);	/* set first bit to 1, just OR  1000 0000 0000 0000 */
+
+	/* 080501, add maximum size option --- lsz */
+    /* Explicitly saying that we want RFC-compliant packets helps
+	 * some buggy DHCP servers to NOT send bigger packets */
+	add_simple_option(packet->options, DHCP_MAX_SIZE, htons(DHCP_MAX_MSG_SIZE));
+	
+	if (client_config.clientid)
+	    add_option_string(packet->options, client_config.clientid);/* client id */
+	if (client_config.hostname) 
+		add_option_string(packet->options, client_config.hostname);/* hostname */
+	add_option_string(packet->options, (uint8_t *) &vendor_id);	/* vendor id */
 }
 
 
@@ -107,11 +147,16 @@ int send_discover(unsigned long xid, unsigned long requested)
 
 	init_packet(&packet, DHCPDISCOVER);
 	packet.xid = xid;
+
+	/* 080424, del by lsz, cauz some server may ignore our request with an requested ip */
+	#if 0
 	if (requested)
 		add_simple_option(packet.options, DHCP_REQUESTED_IP, requested);
-
+	#endif
+	
 	add_requests(&packet);
 	LOG(LOG_DEBUG, "Sending discover...");
+
 	return raw_packet(&packet, INADDR_ANY, CLIENT_PORT, INADDR_BROADCAST,
 				SERVER_PORT, MAC_BCAST_ADDR, client_config.ifindex);
 }
@@ -173,6 +218,19 @@ int send_release(unsigned long server, unsigned long ciaddr)
 	return kernel_packet(&packet, ciaddr, CLIENT_PORT, server, SERVER_PORT);
 }
 
+/* send broadcast when GARP checking failed added by tiger 20090825 */
+int send_decline(uint32_t xid, uint32_t server, uint32_t requested)
+{
+	struct dhcpMessage packet;
+
+	init_packet(&packet, DHCPDECLINE);
+	packet.xid = xid;
+	add_simple_option(packet.options, DHCP_REQUESTED_IP, requested);
+	add_simple_option(packet.options, DHCP_SERVER_ID, server);
+
+    return raw_packet(&packet, INADDR_ANY, CLIENT_PORT, INADDR_BROADCAST,
+				SERVER_PORT, MAC_BCAST_ADDR, client_config.ifindex);	
+}
 
 /* return -1 on errors that are fatal for the socket, -2 for those that aren't */
 int get_raw_packet(struct dhcpMessage *payload, int fd)

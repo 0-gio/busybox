@@ -64,6 +64,7 @@ uint32_t getIpByMac(struct static_lease *lease_struct, void *arg)
 		if(memcmp(cur->mac, mac, 6) == 0)
 		{
 			return_ip = *(cur->ip);
+			break;
 		}
 
 		cur = cur->next;

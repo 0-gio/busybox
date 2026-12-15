@@ -34,7 +34,7 @@ static int signal_pipe[2];
 static void signal_handler(int sig)
 {
 	if (send(signal_pipe[1], &sig, sizeof(sig), MSG_DONTWAIT) < 0)
-		DEBUG(LOG_ERR, "Could not send signal: %m");
+		DEBUG(LOG_ERR, "Could not send signal: %d", sig);
 }
 
 
@@ -75,4 +75,11 @@ int udhcp_sp_read(fd_set *rfds)
 		return -1;
 
 	return sig;
+}
+
+/* if msg queue has some data, we inform dhcp using pipe */
+void udhcp_sp_ipc_inform(int cmd)
+{
+	if (send(signal_pipe[1], &cmd, sizeof(cmd), MSG_DONTWAIT) < 0)
+		perror("udhcp_sp_ipc_inform send");
 }

@@ -49,6 +49,7 @@
 #define DHCP_IP_TTL		0x17
 #define DHCP_MTU		0x1a
 #define DHCP_BROADCAST		0x1c
+#define DHCP_STATIC_ROUTE  0X21
 #define DHCP_NTP_SERVER		0x2a
 #define DHCP_WINS_SERVER	0x2c
 #define DHCP_REQUESTED_IP	0x32
@@ -63,6 +64,8 @@
 #define DHCP_T2			0x3b
 #define DHCP_VENDOR		0x3c
 #define DHCP_CLIENT_ID		0x3d
+#define DHCP_CLASSLESS_STATIC_ROUTE 0x79
+#define DHCP_MS_CLASSLESS_STATIC_ROUTE 0xF9
 
 #define DHCP_END		0xFF
 
@@ -81,6 +84,7 @@
 #define DHCPNAK			6
 #define DHCPRELEASE		7
 #define DHCPINFORM		8
+#define DHCPNULL		9	/* add by lsz 23Aug07 for those ips are token(but not by dhcp) */
 
 #define BROADCAST_FLAG		0x8000
 
@@ -135,6 +139,7 @@ struct server_config_t {
 
 extern struct server_config_t server_config;
 extern struct dhcpOfferedAddr *leases;
+extern struct dhcpOfferedAddr *leases_shm;
 
 
 #endif

@@ -12,6 +12,11 @@ struct config_keyword {
 
 int read_config(const char *file);
 void write_leases(void);
-void read_leases(const char *file);
+/*
+ * we think that if the dhcp server is restarted, 
+ * the information saved last time has no sense
+ * any more, so it is no need to read the leases files
+ */
+// void read_leases(const char *file);
 
 #endif

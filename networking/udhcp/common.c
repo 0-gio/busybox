@@ -68,7 +68,7 @@ void background(const char *pidfile)
 
 	/* hold lock during fork. */
 	pid_fd = pidfile_acquire(pidfile);
-	if (daemon(0, 0) == -1) {
+	if (daemon(1, 1) == -1) {
 		perror("fork");
 		exit(1);
 	}
@@ -78,7 +78,7 @@ void background(const char *pidfile)
 }
 
 
-#ifdef UDHCP_SYSLOG
+#if 0 //def UDHCP_SYSLOG
 void udhcp_logging(int level, const char *fmt, ...)
 {
 	va_list p;
@@ -158,5 +158,25 @@ void start_log_and_pid(const char *client_server, const char *pidfile)
 
 	udhcp_logging(LOG_INFO, "%s (v%s) started", client_server, VERSION);
 }
+
+
+void printBuf(char *buf, int len)
+{
+	int i;
+	unsigned char *p = buf;
+
+	printf("\n\r\n\rbuf = %08X, len=%d", (uint32_t) buf, len);
+	for (i=0; i<len; i++, p++)
+	{
+		if (i % 16 == 0)
+			printf("\n\r%02X ", *p);
+		else if (i % 8 == 0)
+			printf("- %02X ", *p);
+		else
+			printf("%02X ", *p);
+	}
+}
+
+
 #endif
 

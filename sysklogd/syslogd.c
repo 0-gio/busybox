@@ -47,10 +47,20 @@
 
 #include "busybox.h"
 
+
+/*29Jun07 add by liaodaiguo */
+#define IF_HAVE_PIFILE  0
+
 /* SYSLOG_NAMES defined to pull some extra junk from syslog.h */
 #define SYSLOG_NAMES
 #include <sys/syslog.h>
 #include <sys/uio.h>
+
+/*29Jun07 add by liaodaiguo */
+int localLogLevel=-1;
+int remoteLogLevel=-1;
+/*add end*/
+
 
 /* Path for the file where all log messages are written */
 #define __LOG_FILE "/var/log/messages"
@@ -69,7 +79,10 @@ static int logFileRotate = 1;
 #endif
 
 /* interval between marks in seconds */
-static int MarkInterval = 20 * 60;
+/*29Jun07 add by liaodaiguo */
+/*static int MarkInterval = 20 * 60; */
+static int MarkInterval = 60 * 60;
+/*add end*/
 
 /* localhost's name */
 static char LocalHostName[64];
@@ -129,6 +142,8 @@ static int s_semid = -1;	// ipc semaphore id
 static int shm_size = ((CONFIG_FEATURE_IPC_SYSLOG_BUFFER_SIZE)*1024);	// default shm size
 static int circular_logging = FALSE;
 
+static void init_RemoteLog(void);
+
 /*
  * sem_up - up()'s a semaphore.
  */
@@ -171,9 +186,17 @@ void ipcsyslog_init(void)
 		if ((shmid = shmget(KEY_ID, shm_size, IPC_CREAT | 1023)) == -1) {
 			bb_perror_msg_and_die("shmget");
 		}
+		else
+		{
+			printf("get share memory success.\n");
+		}
 
 		if ((buf = shmat(shmid, NULL, 0)) == NULL) {
 			bb_perror_msg_and_die("shmat");
+		}
+		else
+		{
+			printf("atttach share memary succeed. addr:%d.\n", buf);
 		}
 
 		buf->size = shm_size - sizeof(*buf);
@@ -189,7 +212,10 @@ void ipcsyslog_init(void)
 				bb_perror_msg_and_die("semget");
 			}
 		}
-	} else {
+		printf("allocated share memory \r\n");
+	}
+	else 
+	{
 		printf("Buffer already allocated just grab the semaphore?");
 	}
 }
@@ -387,7 +413,12 @@ static void init_RemoteLog(void)
 	remotefd = socket(AF_INET, SOCK_DGRAM, 0);
 
 	if (remotefd < 0) {
-		bb_error_msg("cannot create socket");
+          /* 29Jun07 liaodaiguo add */
+          if ((local_logging == FALSE) && (circular_logging == FALSE))
+		bb_error_msg_and_die("cannot create socket");
+          else
+                bb_perror_msg("cannot create socket");
+          /* add end */
 	}
 
 	remoteaddr.sin_family = AF_INET;
@@ -405,6 +436,11 @@ static void logMessage(int pri, char *msg)
 	static char line[MAXLINE + 1];
 #endif
 	CODE *c_pri, *c_fac;
+/*29Jun07 liaodaiguo add*/
+	int localLog=1;
+	int remoteLog=1;
+	int len;
+/*add end*/
 
 	if (pri != 0) {
 		for (c_fac = facilitynames;
@@ -418,11 +454,49 @@ static void logMessage(int pri, char *msg)
 		}
 	}
 
+/*29Jun07 liaodaiguo add*/
+	if ((pri != 0) && (c_pri->c_name != NULL)) {
+		if (c_pri->c_val > localLogLevel) 
+			localLog = 0;
+		if (c_pri->c_val > remoteLogLevel)
+			remoteLog = 0;
+	}
+	if (!localLog && !remoteLog)
+		return;
+/*add end*/
+
 	if (strlen(msg) < 16 || msg[3] != ' ' || msg[6] != ' ' ||
 		msg[9] != ':' || msg[12] != ':' || msg[15] != ' ') {
-		time(&now);
+	#if 1
+		now = uptime();//time(&now);
 		timestamp = ctime(&now) + 4;
 		timestamp[15] = '\0';
+	#else
+		unsigned long seconds = uptime();
+		unsigned int day = seconds / (3600 * 24) + 1;
+		unsigned int hour = (seconds % (3600 * 24)) / 3600;
+		unsigned int minute = (seconds % 3600) / 60;
+		unsigned int second = seconds % 60;	
+		static char timeStr[25];
+		memset(timeStr, 0, 25);
+		switch (day)	
+		{	
+		case 1:		
+			sprintf(timeStr, "%dst day %02d:%02d:%02d", day, hour, minute, second);		
+			break;	
+		case 2:		
+			sprintf(timeStr, "%dnd day %02d:%02d:%02d", day, hour, minute, second);	
+			break;	
+		case 3:
+			sprintf(timeStr, "%drd day %02d:%02d:%02d", day, hour, minute, second);
+			break;
+		default:
+			sprintf(timeStr, "%dth day %02d:%02d:%02d", day, hour, minute, second);
+			break;
+		}
+		timestamp = timeStr;
+	#endif
+		
 	} else {
 		timestamp = msg;
 		timestamp[15] = '\0';
@@ -455,21 +529,39 @@ static void logMessage(int pri, char *msg)
 			}
 		}
 	}
-
-	if (local_logging == TRUE)
+/*29Jun07 liaodaiguo add*/
+//	if (local_logging == TRUE)
+        /* bug fix ; circular_logging should do too; it only checked
+		 *            -L local logging.   */
+	if (((local_logging == TRUE) || (circular_logging)) && localLog) {
 #endif
-	{
-		/* now spew out the message to wherever it is supposed to go */
-		if (small)
-			message("%s %s\n", timestamp, msg);
-		else
-			message("%s %s %s %s\n", timestamp, LocalHostName, res, msg);
-	}
+        //		/* now spew out the message to wherever it is supposed to go */
+        //		message("%s %s %s %s\n", timestamp, LocalHostName, res, msg);
+        /* brcm, add len of string to do log display with latestest event displayed first */
+        /* now spew out the message to wherever it is supposed to go; 4 spaces+ \0 + \n + len(3bytes) */
+		len = (strlen(timestamp)+strlen(LocalHostName)+strlen(res)+strlen(msg)+9);
+		printf("%s %s %s %s %3i\n", timestamp, LocalHostName, res, msg, len);
+		message("%s %s %s %s %3i\n", timestamp, LocalHostName, res, msg, len);
+#ifdef CONFIG_FEATURE_REMOTE_LOG
+        }
+#endif
+/*add end*/
 }
-
 static void quit_signal(int sig)
 {
-	logMessage(LOG_SYSLOG | LOG_INFO, "System log daemon exiting.");
+/*29Jun07 liaodaiguo add */
+	char pidfilename[30];
+	/* change to priority emerg to be consistent with klogd */
+	logMessage(LOG_SYSLOG | LOG_EMERG, "System log daemon exiting.");
+        // logMessage(LOG_SYSLOG | LOG_INFO, "System log daemon exiting.");
+
+	unlink(lfile);
+#if IF_HAVE_PIFILE  /*29Jun07 liaodaiguo 暂时没有搞明白下面代码的意思，暂时去掉*/
+	sprintf (pidfilename, "%s%s.pid", _PATH_VARRUN, "syslogd");
+	unlink (pidfilename);
+#endif
+/*add end*/
+
 	unlink(lfile);
 #ifdef CONFIG_FEATURE_IPC_SYSLOG
 	ipcsyslog_cleanup();
@@ -481,8 +573,10 @@ static void quit_signal(int sig)
 static void domark(int sig)
 {
 	if (MarkInterval > 0) {
+		#if 0 /* del by lsz 1Oct07 */
 		logMessage(LOG_SYSLOG | LOG_INFO, "-- MARK --");
 		alarm(MarkInterval);
+		#endif
 	}
 }
 
@@ -491,7 +585,6 @@ static void domark(int sig)
 static int serveConnection(char *tmpbuf, int n_read)
 {
 	char *p = tmpbuf;
-
 	while (p < tmpbuf + n_read) {
 
 		int pri = (LOG_USER | LOG_NOTICE);
@@ -523,6 +616,7 @@ static int serveConnection(char *tmpbuf, int n_read)
 		}
 		*q = '\0';
 		p++;
+		
 		/* Now log it */
 		logMessage(pri, line);
 	}
@@ -534,6 +628,23 @@ static void doSyslogd(void)
 {
 	struct sockaddr_un sunx;
 	socklen_t addrLength;
+/*29Jun07 liaodaiguo add*/
+#if IF_HAVE_PIFILE /*29Jun07 add liaodaiguo 暂时不开放pidFile文件，所以用不上*/
+	FILE *pidfile;
+	char pidfilename[30];
+/* All the access to /dev/log will be redirected to /var/log/log
+ *  * which is TMPFS, memory file system.
+ **/
+#endif
+
+/*Add by lvzhuxiong*/
+/*为什么不直接定义成"/var/log"，而非要通过realpath把"/var/log/log"转换成"/var/log"?*/
+/*在这里直接定义成"/var/log"试试。*/
+/*#define TP_PATH_LOG "/var/log/log"*/
+#define TP_PATH_LOG "/var/log"
+/*...................*/
+
+/*add end*/
 
 	int sock_fd;
 	fd_set fds;
@@ -551,26 +662,52 @@ static void doSyslogd(void)
 	alarm(MarkInterval);
 
 	/* Create the syslog file so realpath() can work. */
-	if (realpath(_PATH_LOG, lfile) != NULL) {
-		unlink(lfile);
+/*29Jun07 liaodaiguo add*/
+	/*
+	if (realpath (_PATH_LOG, lfile) != NULL) {
+	*/
+/*Add byy lvzhuxiong.*/
+/*	
+	if (realpath (TP_PATH_LOG, lfile) != NULL) {
+		printf("unlink \r\n");
+		unlink (lfile);
 	}
+*/
+	strcpy(lfile, TP_PATH_LOG);
+
+	unlink (lfile);
+/*.......................*/
 
 	memset(&sunx, 0, sizeof(sunx));
 	sunx.sun_family = AF_UNIX;
 	strncpy(sunx.sun_path, lfile, sizeof(sunx.sun_path));
 	if ((sock_fd = socket(AF_UNIX, SOCK_DGRAM, 0)) < 0) {
-		bb_perror_msg_and_die("Couldn't get file descriptor for socket "
+/*29Jun07 liaodaiguo add*/
+/*		bb_perror_msg_and_die("Couldn't get file descriptor for socket "
 						   _PATH_LOG);
+*/
+		bb_error_msg_and_die ("Couldn't get file descriptor for socket " TP_PATH_LOG);
+/*add end*/
 	}
 
 	addrLength = sizeof(sunx.sun_family) + strlen(sunx.sun_path);
+	
 	if (bind(sock_fd, (struct sockaddr *) &sunx, addrLength) < 0) {
-		bb_perror_msg_and_die("Could not connect to socket " _PATH_LOG);
+/*29Jun07 liaodaiguo add*/
+/*		bb_perror_msg_and_die("Could not connect to socket " _PATH_LOG);
+ */
+		bb_error_msg_and_die ("Could not connect to socket " TP_PATH_LOG);
+/*add end*/
+	}
+	
+	if (chmod(lfile, 0666) < 0) {
+/*29Jun07 liaodaiguo add*/
+/*		bb_perror_msg_and_die("Could not set permission on " _PATH_LOG);
+ */
+		bb_error_msg_and_die ("Could not set permission on " TP_PATH_LOG);
+/*add end*/
 	}
 
-	if (chmod(lfile, 0666) < 0) {
-		bb_perror_msg_and_die("Could not set permission on " _PATH_LOG);
-	}
 #ifdef CONFIG_FEATURE_IPC_SYSLOG
 	if (circular_logging == TRUE) {
 		ipcsyslog_init();
@@ -583,13 +720,37 @@ static void doSyslogd(void)
 	}
 #endif
 
-	logMessage(LOG_SYSLOG | LOG_INFO, "syslogd started: " BB_BANNER);
+/*29Jun07 liaodaiguo add*/
+	if (localLogLevel < LOG_EMERG)
+		localLogLevel = LOG_DEBUG;
+	if (remoteLogLevel < LOG_EMERG)
+		remoteLogLevel = LOG_ERR;
+
+	/* change to priority emerg to be consistent with klogd */
+	/* logMessage(LOG_SYSLOG | LOG_INFO, "syslogd started: " BB_BANNER); */
+	/* logMessage (LOG_SYSLOG | LOG_EMERG, "sysloger  started: " BB_BANNER); */
+
+#if IF_HAVE_PIFILE /*29Jun07 add by liaodaiguo 暂时文件系统不支持，暂不开放*/
+	sprintf (pidfilename, "%s%s.pid", _PATH_VARRUN, "syslogd");
+
+	if ((pidfile = fopen (pidfilename, "w")) != NULL) {
+		fprintf (pidfile, "%d\n", getpid ());
+		(void) fclose (pidfile);
+
+	}
+	else
+	{
+
+		logMessage ((LOG_SYSLOG | LOG_ERR),("Failed to create pid file %s", pidfilename));
+	}
+#endif
+/*add end*/
 
 	for (;;) {
 
 		FD_ZERO(&fds);
 		FD_SET(sock_fd, &fds);
-
+	
 		if (select(sock_fd + 1, &fds, NULL, NULL, NULL) < 0) {
 			if (errno == EINTR) {
 				/* alarm may have happened. */
@@ -604,8 +765,9 @@ static void doSyslogd(void)
 			RESERVE_CONFIG_BUFFER(tmpbuf, MAXLINE + 1);
 
 			memset(tmpbuf, '\0', MAXLINE + 1);
-			if ((i = recv(sock_fd, tmpbuf, MAXLINE, 0)) > 0) {
+			if ((i = recvfrom(sock_fd, tmpbuf, MAXLINE, 0, NULL, NULL)) > 0) {
 				serveConnection(tmpbuf, i);
+				printf("Receive message:%s.\n", tmpbuf);
 			} else {
 				bb_perror_msg_and_die("UNIX socket error");
 			}
@@ -617,13 +779,19 @@ static void doSyslogd(void)
 extern int syslogd_main(int argc, char **argv)
 {
 	int opt;
-
+	
 	int doFork = TRUE;
-
+	
 	char *p;
 
 	/* do normal option parsing */
-	while ((opt = getopt(argc, argv, "m:nO:s:Sb:R:LC::")) > 0) {
+/*29Jun07 liaodaiguo add*/
+	/*
+	while ((opt = getopt(argc, argv, "m:nO:s:b:R:LC::")) > 0) {
+	*/
+	/* brcm, l - local log level, r - remote log level */
+	while ((opt = getopt(argc, argv, "m:nO:s:Sb:R:l:r:LC")) > 0) {
+/*add end*/
 		switch (opt) {
 		case 'm':
 			MarkInterval = atoi(optarg) * 60;
@@ -650,6 +818,7 @@ extern int syslogd_main(int argc, char **argv)
 				RemotePort = atoi(p + 1);
 				*p = '\0';
 			}
+
 			doRemoteLog = TRUE;
 			break;
 		case 'L':
@@ -657,7 +826,7 @@ extern int syslogd_main(int argc, char **argv)
 			break;
 #endif
 #ifdef CONFIG_FEATURE_IPC_SYSLOG
-		case 'C':
+		case 'C':		
 			if (optarg) {
 				int buf_size = atoi(optarg);
 				if (buf_size >= 4) {
@@ -670,6 +839,14 @@ extern int syslogd_main(int argc, char **argv)
 		case 'S':
 			small = true;
 			break;
+/*29Jun07 liaodaiguo add*/
+		case 'l':
+			localLogLevel = atoi(optarg);
+			break;
+		case 'r':
+			remoteLogLevel = atoi(optarg);
+			break; 
+/*add end*/
 		default:
 			bb_show_usage();
 		}

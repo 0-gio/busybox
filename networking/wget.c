@@ -854,7 +854,7 @@ progressmeter(int flag)
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  *
- *	$Id: wget.c,v 1.73 2004/04/08 10:27:11 bug1 Exp $
+ *	$Id: //depot/sw/src3/apps/busybox-1.01/networking/wget.c#1 $
  */
 
 

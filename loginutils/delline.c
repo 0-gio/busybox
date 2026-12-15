@@ -110,4 +110,4 @@ int del_line_matching(const char *login, const char *filename)
 }
 
 
-/* $Id: delline.c,v 1.1 2003/07/14 20:20:45 andersen Exp $ */
+/* $Id: //depot/sw/src3/apps/busybox-1.01/loginutils/delline.c#1 $ */

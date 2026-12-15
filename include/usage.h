@@ -89,6 +89,28 @@
 	"$ basename /foo/bar.txt .txt\n" \
 	"bar"
 
+#define brctl_trivial_usage \
+	"COMMAND [OPTIONS]"
+#define brctl_full_usage \
+	"Create, delete and configue ethernet bridge.\n\n" \
+	"Commands:\n" \
+	"\taddbr\t\t<bridge>\t\tadd bridge\n" \
+	"\taddif\t\t<bridge> <device>\tadd interface to bridge\n" \
+	"\tdelbr\t\t<bridge>\t\tdelete bridge\n" \
+	"\tdelif\t\t<bridge> <device>\tdelete interface from bridge\n" \
+	"\tshow\t\t\t\t\tshow a list of bridges\n" \
+	"\tshowmacs\t<bridge>\t\tshow a list of mac addrs\n" \
+	"\tshowstp\t\t<bridge>\t\tshow bridge stp info\n" \
+	"\tsetageing\t<bridge> <time>\t\tset ageing time\n" \
+	"\tsetbridgeprio\t<bridge> <prio>\t\tset bridge priority\n" \
+	"\tsetfd\t\t<bridge> <time>\t\tset bridge forward delay\n" \
+	"\tsetgcint\t<bridge> <time>\t\tset garbage collection interval\n" \
+	"\tsethello\t<bridge> <time>\t\tset hello time\n" \
+	"\tsetmaxage\t<bridge> <time>\t\tset max message age\n" \
+	"\tsetpathcost\t<bridge> <port> <cost>\tset path cost\n" \
+	"\tsetportprio\t<bridge> <port> <prio>\tset port priority\n" \
+	"\tstp\t\t<bridge> <state>\tturn stp on/off\n"
+
 #define bunzip2_trivial_usage \
 	"[OPTION]... [FILE]"
 #define bunzip2_full_usage \
@@ -204,7 +226,7 @@
 	"Copies SOURCE to DEST, or multiple SOURCE(s) to DIRECTORY.\n" \
 	"\n" \
 	"\t-a\tSame as -dpR\n" \
-	"\t-d\tPreserves links\n" \
+	"\t-d,-P\tPreserves links\n" \
 	"\t-p\tPreserves file attributes if possible\n" \
 	"\t-f\tforce (implied; ignored) - always set\n" \
 	"\t-i\tinteractive, prompt before overwrite\n" \
@@ -356,10 +378,10 @@
 #endif
 
 #define devfsd_trivial_usage \
-	"mntpnt [-v]"\
+	"devfsd [-v]"\
 	USAGE_DEVFSD_FG_NP("[-fg][-np]" )
 #define devfsd_full_usage \
-	"Optional daemon for managing devfs permissions and old device name symlinks.\n" \
+	"Obsolete daemon for managing devfs permissions and old device name symlinks.\n" \
 	"\nOptions:\n" \
 	"\tmntpnt\tThe mount point where devfs is mounted.\n\n" \
 	"\t-v\tPrint the protocol version numbers for devfsd\n" \
@@ -522,13 +544,13 @@
 	"\t-e\tinterpret backslash-escaped characters (i.e., \\t=tab)\n" \
 	"\t-E\tdisable interpretation of backslash-escaped characters")
 #define echo_example_usage \
-	"$ echo "Erik is cool"\n" \
+	"$ echo \"Erik is cool\"\n" \
 	"Erik is cool\n" \
-	USAGE_FANCY_ECHO("$  echo -e "Erik\\nis\\ncool"\n" \
+	USAGE_FANCY_ECHO("$  echo -e \"Erik\\nis\\ncool\"\n" \
 	"Erik\n" \
 	"is\n" \
 	"cool\n" \
-	"$ echo "Erik\\nis\\ncool"\n" \
+	"$ echo \"Erik\\nis\\ncool\"\n" \
 	"Erik\\nis\\ncool\n")
 
 #define env_trivial_usage \
@@ -539,6 +561,16 @@
 	"Options:\n" \
 	"\t-, -i\tstart with an empty environment\n" \
 	"\t-u\tremove variable from the environment"
+
+#define ethreg_trivial_usage \
+        "[-i ifname] [-p portnum] offset[=value]\n" \
+        "[-f]  portnum=10/100/0 [-d duplex]\n"
+#define ethreg_full_usage \
+        " Can be used to read/write both MAC and PHY registers\n" \
+        ", to change the mode and speed settings for individual PHYs\n" \
+	"Options:\n" \
+        "\t[-i ifname] [-p portnum] offset[=value]\n" \
+        "\t[-f]  portnum=10/100/0 [-d duplex]\n"
 
 #define expr_trivial_usage \
 	"EXPRESSION"
@@ -751,7 +783,7 @@
         "$ cat getopt.test\n" \
         "#!/bin/sh\n" \
         "GETOPT=`getopt -o ab:c:: --long a-long,b-long:,c-long:: \\\n" \
-        "       -n 'example.busybox' -- "$@"`\n" \
+        "       -n 'example.busybox' -- \"$@\"`\n" \
         "if [ $? != 0 ] ; then  exit 1 ; fi\n" \
         "eval set -- "$GETOPT"\n" \
         "while true ; do\n" \
@@ -1940,7 +1972,7 @@
 	"Formats and prints ARGUMENT(s) according to FORMAT,\n" \
 	"Where FORMAT controls the output exactly as in C printf."
 #define printf_example_usage \
-	"$ printf "Val=%d\\n" 5\n" \
+	"$ printf \"Val=%d\\n\" 5\n" \
 	"Val=5\n"
 
 #ifdef CONFIG_SELINUX
@@ -2610,9 +2642,10 @@
 	"/dev/tty2\n"
 
 #define udhcpc_trivial_usage \
-	"[-fbnqv] [-c CLIENTID] [-H HOSTNAME] [-i INTERFACE]\n[-p pidfile] [-r IP] [-s script]"
+	"[-Cfbnqv] [-c CLIENTID] [-H HOSTNAME] [-i INTERFACE]\n[-p pidfile] [-r IP] [-s script]"
 #define udhcpc_full_usage \
-	"\t-c,\t--clientid=CLIENTID\tClient identifier\n" \
+	"\t-c,\t--clientid=CLIENTID\tSet client identifier\n" \
+	"\t-C,\t--clientid-none\tSuppress default client identifier\n" \
 	"\t-H,\t--hostname=HOSTNAME\tClient hostname\n" \
 	"\t-h,\t                   \tAlias for -H\n" \
 	"\t-f,\t--foreground\tDo not fork after getting lease\n" \
@@ -2881,5 +2914,19 @@
 	"FILE"
 #define zcat_full_usage \
 	"Uncompress to stdout."
+
+
+#define peek_trivial_usage "peek <addr> <len>\n"
+#define peek_full_usage "peek <addr> <len>\n"
+
+#define sw_reset_trivial_usage "reset board\n"
+
+#define sw_reset_full_usage \
+	"resets board if pressed for less than 4\n" \
+	"If pressed for more than 4 seconds reinstalls default configuration\n"
+
+
+#define flash_mac_trivial_usage "flash_mac sets MAC addr\n"
+#define flash_mac_full_usage "flash_mac sets MAC addr\n"
 
 #endif /* __BB_USAGE_H__ */

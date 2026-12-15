@@ -16,6 +16,15 @@
 #define RENEW_REQUESTED 6
 #define RELEASED	7
 
+typedef enum
+{	
+	DHCPC_RENEW = 1,
+	DHCPC_RELEASE,
+	DHCPC_UNICAST_RENEW, /* addeb by tiger 20090304, for unicast and broadcast mode change */
+	DHCPC_BROADCAST_RENEW,
+	DHCPC_MAC_CLONE
+}DHCP_CLIENT_IPC_CMD;
+
 
 struct client_config_t {
 	char foreground;		/* Do not fork */

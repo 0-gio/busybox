@@ -23,6 +23,10 @@ UDHCP_DIR:=$(top_builddir)/networking/udhcp/
 endif
 srcdir=$(top_srcdir)/networking/udhcp
 
+LIBRARIES+=-lmsglog
+
+CFLAGS+=-I../../web_server/msglogd
+
 #ok, so I forgot how to do an or, but this is a quick and dirty hack
 ifeq ($(CONFIG_UDHCPC), y)
 CONFIG_UDHCP_SHARED=y
@@ -47,7 +51,7 @@ UDHCP_OBJS=$(patsubst %.c,$(UDHCP_DIR)%.o, $(UDHCP-y))
 libraries-y+=$(UDHCP_DIR)$(UDHCP_AR)
 
 $(UDHCP_DIR)$(UDHCP_AR): $(UDHCP_OBJS)
-	$(AR) -ro $@ $(UDHCP_OBJS)
+	$(AR) $(ARFLAGS) $@ $(UDHCP_OBJS)
 
 $(UDHCP_OBJS): $(UDHCP_DIR)%.o : $(srcdir)/%.c
 	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) -DIN_BUSYBOX -c $< -o $@
