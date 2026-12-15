@@ -177,6 +177,7 @@
  */
 #define RESTART     0x80
 
+
 /* A linked list of init_actions, to be read from inittab */
 struct init_action {
 	struct init_action *next;
@@ -982,21 +983,7 @@ int init_main(int argc UNUSED_PARAM, char **argv)
 	 * *and sleep forever* (which is bad!)
 	 */
 	die_sleep = 30 * 24*60*60;
-#ifdef INCLUDE_VOIP 
-	/*20100921_serena_modify*/
-	/* to_cpuset(bb_xgetularg_bnd(aff, 16, 1, ULONG_MAX),* &new_mask); */
-	unsigned i = 0;
-	unsigned long aff = 0x7;
-	cpu_set_t new_mask;
-	CPU_ZERO(&new_mask);
-	while (i < CPU_SETSIZE && aff >= (1<<i)) {
-		if ((1<<i) & aff)
-			CPU_SET(i, &new_mask);
-		++i;
-	}
-	sched_setaffinity(1, sizeof (new_mask), &new_mask);
-	/*20100921_end_serena_modify*/
-#endif /* INCLUDE_VOIP */
+
 	/* Figure out where the default console should be */
 	console_init();
 	set_sane_term();
@@ -1008,7 +995,6 @@ int init_main(int argc UNUSED_PARAM, char **argv)
 	putenv((char *) bb_PATH_root_path);
 	putenv((char *) "SHELL=/bin/sh");
 	putenv((char *) "USER=root"); /* needed? why? */
-	putenv((char *) "TMPDIR=/var/tmp"); /*add by zjj, 28Dec11, for samba IPC$*/
 
 	if (argv[1])
 		xsetenv("RUNLEVEL", argv[1]);
