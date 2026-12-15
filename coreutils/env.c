@@ -43,20 +43,21 @@ static const char env_longopts[] ALIGN1 =
 int env_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int env_main(int argc UNUSED_PARAM, char **argv)
 {
-	unsigned opts;
+	char **ep;
+	unsigned opt;
 	llist_t *unset_env = NULL;
 
 	opt_complementary = "u::";
 #if ENABLE_FEATURE_ENV_LONG_OPTIONS
 	applet_long_options = env_longopts;
 #endif
-	opts = getopt32(argv, "+iu:", &unset_env);
+	opt = getopt32(argv, "+iu:", &unset_env);
 	argv += optind;
-	if (argv[0] && LONE_DASH(argv[0])) {
-		opts |= 1;
+	if (*argv && LONE_DASH(argv[0])) {
+		opt |= 1;
 		++argv;
 	}
-	if (opts & 1) {
+	if (opt & 1) {
 		clearenv();
 	}
 	while (unset_env) {
@@ -76,15 +77,15 @@ int env_main(int argc UNUSED_PARAM, char **argv)
 		++argv;
 	}
 
-	if (argv[0]) {
-		BB_EXECVP_or_die(argv);
+	if (*argv) {
+		BB_EXECVP(*argv, argv);
+		/* SUSv3-mandated exit codes. */
+		xfunc_error_retval = (errno == ENOENT) ? 127 : 126;
+		bb_simple_perror_msg_and_die(*argv);
 	}
 
-	if (environ) { /* clearenv() may set environ == NULL! */
-		char **ep;
-		for (ep = environ; *ep; ep++) {
-			puts(*ep);
-		}
+	for (ep = environ; *ep; ep++) {
+		puts(*ep);
 	}
 
 	fflush_stdout_and_exit(EXIT_SUCCESS);

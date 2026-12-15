@@ -147,15 +147,15 @@ const char *opt_complementary
 
 Special characters:
 
- "-"    A group consisting of just a dash forces all arguments
-        to be treated as options, even if they have no leading dashes.
-        Next char in this case can't be a digit (0-9), use ':' or end of line.
-        Example:
+ "-"    A dash as the first char in a opt_complementary group forces
+        all arguments to be treated as options, even if they have
+        no leading dashes. Next char in this case can't be a digit (0-9),
+        use ':' or end of line. For example:
 
-        opt_complementary = "-:w-x:x-w"; // "-w-x:x-w" would also work,
-        getopt32(argv, "wx");            // but is less readable
+        opt_complementary = "-:w-x:x-w";
+        getopt32(argv, "wx");
 
-        This makes it possible to use options without a dash (./program w x)
+        Allows any arguments to be given without a dash (./program w x)
         as well as with a dash (./program -x).
 
         NB: getopt32() will leak a small amount of memory if you use
@@ -423,10 +423,6 @@ getopt32(char **argv, const char *applet_opts, ...)
 			c++;
  next_long: ;
 		}
-		/* Make it unnecessary to clear applet_long_options
-		 * by hand after each call to getopt32
-		 */
-		applet_long_options = NULL;
 	}
 #endif /* ENABLE_LONG_OPTS || ENABLE_FEATURE_GETOPT_LONG */
 	for (s = (const unsigned char *)opt_complementary; s && *s; s++) {
@@ -489,15 +485,15 @@ getopt32(char **argv, const char *applet_opts, ...)
 			s++;
 		}
 		pair = on_off;
-		pair_switch = &pair->switch_on;
+		pair_switch = &(pair->switch_on);
 		for (s++; *s && *s != ':'; s++) {
 			if (*s == '?') {
-				pair_switch = &pair->requires;
+				pair_switch = &(pair->requires);
 			} else if (*s == '-') {
-				if (pair_switch == &pair->switch_off)
-					pair_switch = &pair->incongruously;
+				if (pair_switch == &(pair->switch_off))
+					pair_switch = &(pair->incongruously);
 				else
-					pair_switch = &pair->switch_off;
+					pair_switch = &(pair->switch_off);
 			} else {
 				for (on_off = complementary; on_off->opt_char; on_off++)
 					if (on_off->opt_char == *s) {
@@ -508,7 +504,6 @@ getopt32(char **argv, const char *applet_opts, ...)
 		}
 		s--;
 	}
-	opt_complementary = NULL;
 	va_end(p);
 
 	if (spec_flgs & (FIRST_ARGV_IS_OPT | ALL_ARGV_IS_OPTS)) {

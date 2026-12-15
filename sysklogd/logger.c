@@ -69,42 +69,35 @@ static int pencode(char *s)
 #define strbuf bb_common_bufsiz1
 
 int logger_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int logger_main(int argc UNUSED_PARAM, char **argv)
+int logger_main(int argc, char **argv)
 {
 	char *str_p, *str_t;
 	int opt;
 	int i = 0;
-	FILE *f = NULL;
 
 	/* Fill out the name string early (may be overwritten later) */
 	str_t = uid2uname_utoa(geteuid());
 
 	/* Parse any options */
-	opt = getopt32(argv, "p:st:c", &str_p, &str_t);
+	opt = getopt32(argv, "p:st:", &str_p, &str_t);
 
 	if (opt & 0x2) /* -s */
 		i |= LOG_PERROR;
-	if (opt & 0x8) { /* -c */
-		f = fopen_for_write(DEV_CONSOLE);
-		if (!f)
-			bb_error_msg("can't open console: %d %s\n", errno, strerror(errno));
-	}
 	//if (opt & 0x4) /* -t */
 	openlog(str_t, i, 0);
-	i = LOG_USER | LOG_WARNING;
+	i = LOG_USER | LOG_NOTICE;
 	if (opt & 0x1) /* -p */
 		i = pencode(str_p);
 
+	argc -= optind;
 	argv += optind;
-	if (!argv[0]) {
+	if (!argc) {
 		while (fgets(strbuf, COMMON_BUFSIZE, stdin)) {
 			if (strbuf[0]
 			 && NOT_LONE_CHAR(strbuf, '\n')
 			) {
 				/* Neither "" nor "\n" */
 				syslog(i, "%s", strbuf);
-				if (f)
-					fprintf(f, "%s", strbuf);
 			}
 		}
 	} else {
@@ -118,13 +111,9 @@ int logger_main(int argc UNUSED_PARAM, char **argv)
 			pos = len;
 		} while (*++argv);
 		syslog(i, "%s", message + 1); /* skip leading " " */
-		if (f)
-			fprintf(f, "%s", message + 1);
 	}
 
 	closelog();
-	if (f)
-		fclose(f);
 	return EXIT_SUCCESS;
 }
 

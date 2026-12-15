@@ -34,7 +34,7 @@ static const char mkdir_longopts[] ALIGN1 =
 #endif
 
 int mkdir_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int mkdir_main(int argc UNUSED_PARAM, char **argv)
+int mkdir_main(int argc, char **argv)
 {
 	mode_t mode = (mode_t)(-1);
 	int status = EXIT_SUCCESS;
@@ -64,9 +64,11 @@ int mkdir_main(int argc UNUSED_PARAM, char **argv)
 	}
 #endif
 
-	argv += optind;
-	if (!argv[0])
+	if (optind == argc) {
 		bb_show_usage();
+	}
+
+	argv += optind;
 
 	do {
 		if (bb_make_directory(*argv, mode, flags)) {

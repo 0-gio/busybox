@@ -177,8 +177,7 @@ int makemime_main(int argc UNUSED_PARAM, char **argv)
 static const char *find_token(const char *const string_array[], const char *key, const char *defvalue)
 {
 	const char *r = NULL;
-	int i;
-	for (i = 0; string_array[i] != NULL; i++) {
+	for (int i = 0; string_array[i] != 0; i++) {
 		if (strcasecmp(string_array[i], key) == 0) {
 			r = (char *)string_array[i+1];
 			break;
@@ -288,11 +287,12 @@ static int parse(const char *boundary, char **argv)
 					xsetenv("CHARSET", charset);
 					xsetenv("ENCODING", encoding);
 					xsetenv("FILENAME", filename);
-					BB_EXECVP_or_die(argv);
+					BB_EXECVP(*argv, argv);
+					_exit(EXIT_FAILURE);
 				}
 				// parent dumps to fd[1]
 				close(fd[0]);
-				fp = xfdopen_for_write(fd[1]);
+				fp = fdopen(fd[1], "w");
 				signal(SIGPIPE, SIG_IGN); // ignore EPIPE
 			// or create a file for dump
 			} else {
@@ -356,7 +356,7 @@ static int parse(const char *boundary, char **argv)
 			if (opts & OPT_X) {
 				signal(SIGPIPE, SIG_DFL);
 				// exit if helper exited >0
-				rc = (wait4pid(pid) & 0xff);
+				rc = wait4pid(pid);
 				if (rc)
 					return rc+20;
 			}
@@ -368,7 +368,7 @@ static int parse(const char *boundary, char **argv)
 			}
 		}
  next:
-		free(line);
+ 		free(line);
 	}
 
 //bb_info_msg("ENDPARSE[%s]", boundary);

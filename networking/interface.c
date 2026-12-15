@@ -30,20 +30,17 @@
  *	    20001008 - Bernd Eckenfels, Patch from RH for setting mtu
  *			(default AF was wrong)
  */
+
 #include <net/if.h>
 #include <net/if_arp.h>
-#if (defined(__GLIBC__) && __GLIBC__ >= 2 && __GLIBC_MINOR__ >= 1) || defined(_NEWLIB_VERSION)
-# include <net/ethernet.h>
-#else
-# include <linux/if_ether.h>
-#endif
-#include "libbb.h"
 #include "inet_common.h"
+#include "libbb.h"
+
 
 #if ENABLE_FEATURE_HWIB
 /* #include <linux/if_infiniband.h> */
-# undef INFINIBAND_ALEN
-# define INFINIBAND_ALEN 20
+#undef INFINIBAND_ALEN
+#define INFINIBAND_ALEN 20
 #endif
 
 #if ENABLE_FEATURE_IPV6
@@ -56,35 +53,39 @@
 #define _PATH_PROCNET_IFINET6           "/proc/net/if_inet6"
 
 #ifdef HAVE_AFINET6
-# ifndef _LINUX_IN6_H
+
+#ifndef _LINUX_IN6_H
 /*
- * This is from linux/include/net/ipv6.h
+ *    This is in linux/include/net/ipv6.h.
  */
+
 struct in6_ifreq {
 	struct in6_addr ifr6_addr;
 	uint32_t ifr6_prefixlen;
 	unsigned int ifr6_ifindex;
 };
-# endif
+
+#endif
+
 #endif /* HAVE_AFINET6 */
 
 /* Defines for glibc2.0 users. */
 #ifndef SIOCSIFTXQLEN
-# define SIOCSIFTXQLEN      0x8943
-# define SIOCGIFTXQLEN      0x8942
+#define SIOCSIFTXQLEN      0x8943
+#define SIOCGIFTXQLEN      0x8942
 #endif
 
 /* ifr_qlen is ifru_ivalue, but it isn't present in 2.0 kernel headers */
 #ifndef ifr_qlen
-# define ifr_qlen        ifr_ifru.ifru_mtu
+#define ifr_qlen        ifr_ifru.ifru_mtu
 #endif
 
 #ifndef HAVE_TXQUEUELEN
-# define HAVE_TXQUEUELEN 1
+#define HAVE_TXQUEUELEN 1
 #endif
 
 #ifndef IFF_DYNAMIC
-# define IFF_DYNAMIC     0x8000 /* dialup device with changing addresses */
+#define IFF_DYNAMIC     0x8000	/* dialup device with changing addresses */
 #endif
 
 /* Display an Internet socket address. */
@@ -409,20 +410,20 @@ static struct interface *add_interface(char *name)
 static char *get_name(char *name, char *p)
 {
 	/* Extract <name> from nul-terminated p where p matches
-	 * <name>: after leading whitespace.
-	 * If match is not made, set name empty and return unchanged p
-	 */
-	char *nameend;
-	char *namestart = skip_whitespace(p);
+	   <name>: after leading whitespace.
+	   If match is not made, set name empty and return unchanged p */
+	int namestart = 0, nameend = 0;
 
+	while (isspace(p[namestart]))
+		namestart++;
 	nameend = namestart;
-	while (*nameend && *nameend != ':' && !isspace(*nameend))
+	while (p[nameend] && p[nameend] != ':' && !isspace(p[nameend]))
 		nameend++;
-	if (*nameend == ':') {
+	if (p[nameend] == ':') {
 		if ((nameend - namestart) < IFNAMSIZ) {
-			memcpy(name, namestart, nameend - namestart);
+			memcpy(name, &p[namestart], nameend - namestart);
 			name[nameend - namestart] = '\0';
-			p = nameend;
+			p = &p[nameend];
 		} else {
 			/* Interface name too large */
 			name[0] = '\0';
@@ -710,6 +711,14 @@ static const struct hwtype loop_hwtype = {
 	.type =		ARPHRD_LOOPBACK
 };
 
+#include <net/if_arp.h>
+
+#if (defined(__GLIBC__) && __GLIBC__ >= 2 && __GLIBC_MINOR__ >= 1) || defined(_NEWLIB_VERSION)
+#include <net/ethernet.h>
+#else
+#include <linux/if_ether.h>
+#endif
+
 /* Display an Ethernet address in readable format. */
 static char* FAST_FUNC ether_print(unsigned char *ptr)
 {
@@ -784,6 +793,8 @@ static int FAST_FUNC ether_input(const char *bufp, struct sockaddr *sap)
 	}
 	return 0;
 }
+
+#include <net/if_arp.h>
 
 static const struct hwtype ppp_hwtype = {
 	.name =		"ppp",
@@ -951,7 +962,7 @@ static void ife_print6(struct interface *ptr)
 			inet_pton(AF_INET6, addr6,
 					  (struct sockaddr *) &sap.sin6_addr);
 			sap.sin6_family = AF_INET6;
-			printf("           inet6 addr: %s/%d",
+			printf("          inet6 addr: %s/%d",
 				   INET6_sprint((struct sockaddr *) &sap, 1),
 				   plen);
 			printf(" Scope:");
@@ -982,6 +993,7 @@ static void ife_print6(struct interface *ptr)
 #define ife_print6(a) ((void)0)
 #endif
 
+
 static void ife_print(struct interface *ptr)
 {
 	const struct aftype *ap;
@@ -1002,7 +1014,7 @@ static void ife_print(struct interface *ptr)
 	if (hw == NULL)
 		hw = get_hwntype(-1);
 
-	printf("%-10s Link encap:%s  ", ptr->name, hw->title);
+	printf("%-9.9s Link encap:%s  ", ptr->name, hw->title);
 	/* For some hardware types (eg Ash, ATM) we don't print the
 	   hardware address if it's null.  */
 	if (hw->print != NULL
@@ -1020,7 +1032,7 @@ static void ife_print(struct interface *ptr)
 	bb_putchar('\n');
 
 	if (ptr->has_ip) {
-		printf("           %s addr:%s ", ap->name,
+		printf("          %s addr:%s ", ap->name,
 			   ap->sprint(&ptr->addr, 1));
 		if (ptr->flags & IFF_POINTOPOINT) {
 			printf(" P-t-P:%s ", ap->sprint(&ptr->dstaddr, 1));
@@ -1033,7 +1045,7 @@ static void ife_print(struct interface *ptr)
 
 	ife_print6(ptr);
 
-	printf("           ");
+	printf("          ");
 	/* DONT FORGET TO ADD THE FLAGS IN ife_print_short, too */
 
 	if (ptr->flags == 0) {
@@ -1101,26 +1113,26 @@ static void ife_print(struct interface *ptr)
 		 *      not for the aliases, although strictly speaking they're shared
 		 *      by all addresses.
 		 */
-		printf("           ");
+		printf("          ");
 
 		printf("RX packets:%llu errors:%lu dropped:%lu overruns:%lu frame:%lu\n",
 			   ptr->stats.rx_packets, ptr->stats.rx_errors,
 			   ptr->stats.rx_dropped, ptr->stats.rx_fifo_errors,
 			   ptr->stats.rx_frame_errors);
 		if (can_compress)
-			printf("              compressed:%lu\n",
+			printf("             compressed:%lu\n",
 				   ptr->stats.rx_compressed);
-		printf("           ");
+		printf("          ");
 		printf("TX packets:%llu errors:%lu dropped:%lu overruns:%lu carrier:%lu\n",
 			   ptr->stats.tx_packets, ptr->stats.tx_errors,
 			   ptr->stats.tx_dropped, ptr->stats.tx_fifo_errors,
 			   ptr->stats.tx_carrier_errors);
-		printf("           collisions:%lu ", ptr->stats.collisions);
+		printf("          collisions:%lu ", ptr->stats.collisions);
 		if (can_compress)
 			printf("compressed:%lu ", ptr->stats.tx_compressed);
 		if (ptr->tx_queue_len != -1)
 			printf("txqueuelen:%d ", ptr->tx_queue_len);
-		printf("\n           R");
+		printf("\n          R");
 		print_bytes_scaled(ptr->stats.rx_bytes, "  T");
 		print_bytes_scaled(ptr->stats.tx_bytes, "\n");
 	}
@@ -1128,7 +1140,7 @@ static void ife_print(struct interface *ptr)
 	if (ptr->map.irq || ptr->map.mem_start
 	 || ptr->map.dma || ptr->map.base_addr
 	) {
-		printf("           ");
+		printf("          ");
 		if (ptr->map.irq)
 			printf("Interrupt:%d ", ptr->map.irq);
 		if (ptr->map.base_addr >= 0x100)	/* Only print devices using it for
@@ -1178,6 +1190,7 @@ static int for_all_interfaces(int (*doit) (struct interface *, void *),
 		return -1;
 	for (ife = int_list; ife; ife = ife->next) {
 		int err = doit(ife, cookie);
+
 		if (err)
 			return err;
 	}
@@ -1213,15 +1226,61 @@ static int if_print(char *ifname)
 /* Input an Infiniband address and convert to binary. */
 int FAST_FUNC in_ib(const char *bufp, struct sockaddr *sap)
 {
+	unsigned char *ptr;
+	char c;
+	const char *orig;
+	int i;
+	unsigned val;
+
 	sap->sa_family = ib_hwtype.type;
-//TODO: error check?
-	hex2bin((char*)sap->sa_data, bufp, INFINIBAND_ALEN);
-# ifdef HWIB_DEBUG
-	fprintf(stderr, "in_ib(%s): %s\n", bufp, UNSPEC_print(sap->sa_data));
-# endif
+	ptr = (unsigned char *) sap->sa_data;
+
+	i = 0;
+	orig = bufp;
+	while ((*bufp != '\0') && (i < INFINIBAND_ALEN)) {
+		val = 0;
+		c = *bufp++;
+		if (isdigit(c))
+			val = c - '0';
+		else if (c >= 'a' && c <= 'f')
+			val = c - 'a' + 10;
+		else if (c >= 'A' && c <= 'F')
+			val = c - 'A' + 10;
+		else {
+			errno = EINVAL;
+			return -1;
+		}
+		val <<= 4;
+		c = *bufp;
+		if (isdigit(c))
+			val |= c - '0';
+		else if (c >= 'a' && c <= 'f')
+			val |= c - 'a' + 10;
+		else if (c >= 'A' && c <= 'F')
+			val |= c - 'A' + 10;
+		else if (c == ':' || c == 0)
+			val >>= 4;
+		else {
+			errno = EINVAL;
+			return -1;
+		}
+		if (c != 0)
+			bufp++;
+		*ptr++ = (unsigned char) (val & 0377);
+		i++;
+
+		/* We might get a semicolon here - not required. */
+		if (*bufp == ':') {
+			bufp++;
+		}
+	}
+#ifdef DEBUG
+	fprintf(stderr, "in_ib(%s): %s\n", orig, UNSPEC_print(sap->sa_data));
+#endif
 	return 0;
 }
 #endif
+
 
 int FAST_FUNC display_interfaces(char *ifname)
 {

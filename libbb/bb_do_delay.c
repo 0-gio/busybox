@@ -13,9 +13,10 @@ void FAST_FUNC bb_do_delay(int seconds)
 {
 	time_t start, now;
 
-	start = time(NULL);
-	do {
+	time(&start);
+	now = start;
+	while (difftime(now, start) < seconds) {
 		sleep(seconds);
-		now = time(NULL);
-	} while ((now - start) < seconds);
+		time(&now);
+	}
 }

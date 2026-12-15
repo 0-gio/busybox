@@ -32,10 +32,8 @@ int beep_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int beep_main(int argc, char **argv)
 {
 	int speaker = get_console_fd_or_die();
-	unsigned tickrate_div_freq = tickrate_div_freq; /* for compiler */
-	unsigned length = length;
-	unsigned delay = delay;
-	unsigned rep = rep;
+	unsigned length, delay, rep;
+	unsigned tickrate_div_freq;
 	int c;
 
 	c = 'n';
@@ -79,11 +77,11 @@ int beep_main(int argc, char **argv)
 		}
 		while (rep) {
 //bb_info_msg("rep[%d] freq=%d, length=%d, delay=%d", rep, freq, length, delay);
-			xioctl(speaker, KIOCSOUND, (void*)(uintptr_t)tickrate_div_freq);
+			xioctl(speaker, KIOCSOUND, (void*)(long)tickrate_div_freq);
 			usleep(1000 * length);
 			ioctl(speaker, KIOCSOUND, (void*)0);
 			if (--rep)
-				usleep(1000 * delay);
+				usleep(delay);
 		}
 	}
 

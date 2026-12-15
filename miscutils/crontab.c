@@ -17,22 +17,36 @@
 #define CRONUPDATE      "cron.update"
 #endif
 
+static void change_user(const struct passwd *pas)
+{
+	xsetenv("USER", pas->pw_name);
+	xsetenv("HOME", pas->pw_dir);
+	xsetenv("SHELL", DEFAULT_SHELL);
+
+	/* initgroups, setgid, setuid */
+	change_identity(pas);
+
+	if (chdir(pas->pw_dir) < 0) {
+		bb_perror_msg("chdir(%s) by %s failed",
+				pas->pw_dir, pas->pw_name);
+		xchdir("/tmp");
+	}
+}
+
 static void edit_file(const struct passwd *pas, const char *file)
 {
 	const char *ptr;
-	int pid = xvfork();
+	int pid = vfork();
 
+	if (pid < 0) /* failure */
+		bb_perror_msg_and_die("vfork");
 	if (pid) { /* parent */
 		wait4pid(pid);
 		return;
 	}
 
 	/* CHILD - change user and run editor */
-	/* initgroups, setgid, setuid */
-	change_identity(pas);
-	setup_environment(DEFAULT_SHELL,
-			SETUP_ENV_CHANGEENV | SETUP_ENV_TO_TMP,
-			pas);
+	change_user(pas);
 	ptr = getenv("VISUAL");
 	if (!ptr) {
 		ptr = getenv("EDITOR");
@@ -49,7 +63,9 @@ static int open_as_user(const struct passwd *pas, const char *file)
 	pid_t pid;
 	char c;
 
-	pid = xvfork();
+	pid = vfork();
+	if (pid < 0) /* ERROR */
+		bb_perror_msg_and_die("vfork");
 	if (pid) { /* PARENT */
 		if (wait4pid(pid) == 0) {
 			/* exitcode 0: child says it can read */
@@ -102,9 +118,9 @@ int crontab_main(int argc UNUSED_PARAM, char **argv)
 	argv += optind;
 
 	if (sanitize_env_if_suid()) { /* Clears dangerous stuff, sets PATH */
-		/* Run by non-root */
+		/* run by non-root? */
 		if (opt_ler & (OPT_u|OPT_c))
-			bb_error_msg_and_die(bb_msg_you_must_be_root);
+			bb_error_msg_and_die("only root can use -c or -u");
 	}
 
 	if (opt_ler & OPT_u) {
@@ -177,7 +193,7 @@ int crontab_main(int argc UNUSED_PARAM, char **argv)
 			close(fd);
 			xrename(new_fname, pas->pw_name);
 		} else {
-			bb_error_msg("can't create %s/%s",
+			bb_error_msg("cannot create %s/%s",
 					crontab_dir, new_fname);
 		}
 		if (tmp_fname)
@@ -204,7 +220,7 @@ int crontab_main(int argc UNUSED_PARAM, char **argv)
 		/* loop */
 	}
 	if (fd < 0) {
-		bb_error_msg("can't append to %s/%s",
+		bb_error_msg("cannot append to %s/%s",
 				crontab_dir, CRONUPDATE);
 	}
 	return 0;

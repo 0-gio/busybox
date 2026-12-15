@@ -35,7 +35,8 @@ struct globals {
 	dev_t dev_id; /* Device id where target file exists */
 	int nerr;
 	struct edir excludeArray[MAX_EXCLUDES];
-} FIX_ALIASING;
+};
+
 #define G (*(struct globals*)&bb_common_bufsiz1)
 void BUG_setfiles_globals_too_big(void);
 #define INIT_G() do { \
@@ -285,7 +286,7 @@ static int restore(const char *file)
 			if (count == 0)
 				bb_putchar('\n');
 			bb_putchar('*');
-			fflush_all();
+			fflush(stdout);
 		}
 	}
 
@@ -346,7 +347,7 @@ static int restore(const char *file)
 		 * same.  For "-vv", emit everything. */
 		if (verbose > 1 || !user_only_changed) {
 			bb_info_msg("%s: reset %s context %s->%s",
-				applet_name, my_file, context ? context : "", newcon);
+				applet_name, my_file, context ?: "", newcon);
 		}
 	}
 
@@ -489,7 +490,7 @@ static int process_one(char *name)
 }
 
 int setfiles_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int setfiles_main(int argc UNUSED_PARAM, char **argv)
+int setfiles_main(int argc, char **argv)
 {
 	struct stat sb;
 	int rc, i = 0;
@@ -548,7 +549,6 @@ int setfiles_main(int argc UNUSED_PARAM, char **argv)
 				 IF_FEATURE_SETFILES_CHECK_OPTION(&policyfile,)
 			&verbose);
 	}
-	argv += optind;
 
 #if ENABLE_FEATURE_SETFILES_CHECK_OPTION
 	if ((applet_name[0] == 's') && (flags & OPT_c)) {
@@ -595,20 +595,24 @@ int setfiles_main(int argc UNUSED_PARAM, char **argv)
 		   we can support either checking against the active policy or
 		   checking against a binary policy file. */
 		set_matchpathcon_canoncon(&canoncon);
-		if (!argv[0])
+		if (argc == 1)
 			bb_show_usage();
-		xstat(argv[0], &sb);
+		if (stat(argv[optind], &sb) < 0) {
+			bb_simple_perror_msg_and_die(argv[optind]);
+		}
 		if (!S_ISREG(sb.st_mode)) {
-			bb_error_msg_and_die("spec file %s is not a regular file", argv[0]);
+			bb_error_msg_and_die("spec file %s is not a regular file", argv[optind]);
 		}
 		/* Load the file contexts configuration and check it. */
-		rc = matchpathcon_init(argv[0]);
+		rc = matchpathcon_init(argv[optind]);
 		if (rc < 0) {
-			bb_simple_perror_msg_and_die(argv[0]);
+			bb_simple_perror_msg_and_die(argv[optind]);
 		}
+
+		optind++;
+
 		if (nerr)
 			exit(EXIT_FAILURE);
-		argv++;
 	}
 
 	if (input_filename) {
@@ -624,9 +628,9 @@ int setfiles_main(int argc UNUSED_PARAM, char **argv)
 		if (ENABLE_FEATURE_CLEAN_UP)
 			fclose_if_not_stdin(f);
 	} else {
-		if (!argv[0])
+		if (optind >= argc)
 			bb_show_usage();
-		for (i = 0; argv[i]; i++) {
+		for (i = optind; i < argc; i++) {
 			errors |= process_one(argv[i]);
 		}
 	}

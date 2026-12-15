@@ -24,7 +24,7 @@ struct mac_driver_desc {
 	uint8_t		signature[2];
 	uint16_t	block_size;
 	uint32_t	block_count;
-} PACKED;
+} __attribute__((__packed__));
 
 struct mac_partition {
 	uint8_t		signature[2];
@@ -34,9 +34,9 @@ struct mac_partition {
 	uint32_t	block_count;
 	uint8_t		name[32];
 	uint8_t		type[32];
-} PACKED;
+} __attribute__((__packed__));
 
-int FAST_FUNC volume_id_probe_mac_partition_map(struct volume_id *id, uint64_t off)
+int volume_id_probe_mac_partition_map(struct volume_id *id, uint64_t off)
 {
 	const uint8_t *buf;
 	struct mac_driver_desc *driver;

@@ -37,33 +37,29 @@
  * handle the recursion implicit in the various substitutions, especially
  * across continuation lines.
  *
+ * POSIX syntax not implemented:
+ *      aliases
+ *      <(list) and >(list) Process Substitution
+ *      Tilde Expansion
+ *
+ * Bash stuff (optionally enabled):
+ *      &> and >& redirection of stdout+stderr
+ *      Brace Expansion
+ *      reserved words: [[ ]] function select
+ *      substrings ${var:1:5}
+ *      let EXPR [EXPR...]
+ *        Each EXPR is an arithmetic expression (ARITHMETIC EVALUATION)
+ *        If the last arg evaluates to 0, let returns 1; 0 otherwise.
+ *        NB: let `echo 'a=a + 1'` - error (IOW: multi-word expansion is used)
+ *      ((EXPR))
+ *        The EXPR is evaluated according to ARITHMETIC EVALUATION.
+ *        This is exactly equivalent to let "expression".
+ *
  * TODOs:
  *      grep for "TODO" and fix (some of them are easy)
- *      special variables (done: PWD, PPID, RANDOM)
- *      tilde expansion
- *      aliases
+ *      builtins: ulimit
+ *      special variables (done: PWD)
  *      follow IFS rules more precisely, including update semantics
- *      builtins mandated by standards we don't support:
- *          [un]alias, command, fc, getopts, newgrp, readonly, times
- *      make complex ${var%...} constructs support optional
- *      make here documents optional
- *
- * Bash compat TODO:
- *      redirection of stdout+stderr: &> and >&
- *      subst operator: ${var/[/]expr/expr}
- *      brace expansion: one/{two,three,four}
- *      reserved words: function select
- *      advanced test: [[ ]]
- *      process substitution: <(list) and >(list)
- *      =~: regex operator
- *      let EXPR [EXPR...]
- *          Each EXPR is an arithmetic expression (ARITHMETIC EVALUATION)
- *          If the last arg evaluates to 0, let returns 1; 0 otherwise.
- *          NB: let `echo 'a=a + 1'` - error (IOW: multi-word expansion is used)
- *      ((EXPR))
- *          The EXPR is evaluated according to ARITHMETIC EVALUATION.
- *          This is exactly equivalent to let "EXPR".
- *      $[EXPR]: synonym for $((EXPR))
  *      export builtin should be special, its arguments are assignments
  *          and therefore expansion of them should be "one-word" expansion:
  *              $ export i=`echo 'a  b'` # export has one arg: "i=a  b"
@@ -88,15 +84,8 @@
 #if ENABLE_HUSH_CASE
 # include <fnmatch.h>
 #endif
-
-#include "shell_common.h"
 #include "math.h"
 #include "match.h"
-#if ENABLE_HUSH_RANDOM_SUPPORT
-# include "random.h"
-#else
-# define CLEAR_RANDOM_T(rnd) ((void)0)
-#endif
 #ifndef PIPE_BUF
 # define PIPE_BUF 4096  /* amount of buffering in a pipe */
 #endif
@@ -117,10 +106,6 @@
  * and therefore waitpid will return the same result as last time)
  */
 #define ENABLE_HUSH_FAST 0
-/* TODO: implement simplified code for users which do not need ${var%...} ops
- * So far ${var%...} ops are always enabled:
- */
-#define ENABLE_HUSH_DOLLAR_OPS 1
 
 
 #if BUILD_AS_NOMMU
@@ -132,16 +117,14 @@
 # define USE_FOR_MMU(...)
 #endif
 
-#include "NUM_APPLETS.h"
-#if NUM_APPLETS == 1
+#if defined SINGLE_APPLET_MAIN
 /* STANDALONE does not make sense, and won't compile */
 # undef CONFIG_FEATURE_SH_STANDALONE
 # undef ENABLE_FEATURE_SH_STANDALONE
 # undef IF_FEATURE_SH_STANDALONE
-# undef IF_NOT_FEATURE_SH_STANDALONE
-# define ENABLE_FEATURE_SH_STANDALONE 0
 # define IF_FEATURE_SH_STANDALONE(...)
 # define IF_NOT_FEATURE_SH_STANDALONE(...) __VA_ARGS__
+# define ENABLE_FEATURE_SH_STANDALONE 0
 #endif
 
 #if !ENABLE_HUSH_INTERACTIVE
@@ -172,7 +155,6 @@
 #define debug_printf_env(...)    do {} while (0)
 #define debug_printf_jobs(...)   do {} while (0)
 #define debug_printf_expand(...) do {} while (0)
-#define debug_printf_varexp(...) do {} while (0)
 #define debug_printf_glob(...)   do {} while (0)
 #define debug_printf_list(...)   do {} while (0)
 #define debug_printf_subst(...)  do {} while (0)
@@ -180,13 +162,9 @@
 
 #define ERR_PTR ((void*)(long)1)
 
-#define JOB_STATUS_FORMAT    "[%d] %-22s %.40s\n"
+#define JOB_STATUS_FORMAT "[%d] %-22s %.40s\n"
 
-#define _SPECIAL_VARS_STR     "_*@$!?#"
-#define SPECIAL_VARS_STR     ("_*@$!?#" + 1)
-#define NUMERIC_SPECVARS_STR ("_*@$!?#" + 3)
-
-#define SPECIAL_VAR_SYMBOL   3
+#define SPECIAL_VAR_SYMBOL 3
 
 struct variable;
 
@@ -471,9 +449,9 @@ struct function {
 	char *name;
 	struct command *parent_cmd;
 	struct pipe *body;
-# if !BB_MMU
+#if !BB_MMU
 	char *body_as_string;
-# endif
+#endif
 };
 #endif
 
@@ -506,11 +484,7 @@ struct globals {
 	line_input_t *line_input_state;
 #endif
 	pid_t root_pid;
-	pid_t root_ppid;
 	pid_t last_bg_pid;
-#if ENABLE_HUSH_RANDOM_SUPPORT
-	random_t random_gen;
-#endif
 #if ENABLE_HUSH_JOB
 	int run_list_level;
 	int last_jobid;
@@ -537,7 +511,6 @@ struct globals {
 	smalluint last_exitcode;
 	/* are global_argv and global_argv[1..n] malloced? (note: not [0]) */
 	smalluint global_args_malloced;
-	smalluint inherited_set_is_saved;
 	/* how many non-NULL argv's we have. NB: $# + 1 */
 	int global_argc;
 	char **global_argv;
@@ -574,7 +547,7 @@ struct globals {
 	unsigned long memleak_value;
 	int debug_indent;
 #endif
-	char user_input_buf[ENABLE_FEATURE_EDITING ? CONFIG_FEATURE_EDITING_MAX_LEN : 2];
+	char user_input_buf[ENABLE_FEATURE_EDITING ? BUFSIZ : 2];
 };
 #define G (*ptr_to_globals)
 /* Not #defining name to G.name - this quickly gets unwieldy
@@ -605,9 +578,6 @@ static int builtin_local(char **argv) FAST_FUNC;
 #if HUSH_DEBUG
 static int builtin_memleak(char **argv) FAST_FUNC;
 #endif
-#if ENABLE_PRINTF
-static int builtin_printf(char **argv) FAST_FUNC;
-#endif
 static int builtin_pwd(char **argv) FAST_FUNC;
 static int builtin_read(char **argv) FAST_FUNC;
 static int builtin_set(char **argv) FAST_FUNC;
@@ -635,10 +605,10 @@ static int builtin_return(char **argv) FAST_FUNC;
  * For example, 'unset foo | whatever' will parse and run, but foo will
  * still be set at the end. */
 struct built_in_command {
-	const char *b_cmd;
-	int (*b_function)(char **argv) FAST_FUNC;
+	const char *cmd;
+	int (*function)(char **argv) FAST_FUNC;
 #if ENABLE_HUSH_HELP
-	const char *b_descr;
+	const char *descr;
 # define BLTIN(cmd, func, help) { cmd, func, help }
 #else
 # define BLTIN(cmd, func, help) { cmd, func }
@@ -683,12 +653,9 @@ static const struct built_in_command bltins1[] = {
 #endif
 	BLTIN("set"      , builtin_set     , "Set/unset positional parameters"),
 	BLTIN("shift"    , builtin_shift   , "Shift positional parameters"),
-#if ENABLE_HUSH_BASH_COMPAT
-	BLTIN("source"   , builtin_source  , "Run commands in a file"),
-#endif
 	BLTIN("trap"     , builtin_trap    , "Trap signals"),
-	BLTIN("type"     , builtin_type    , "Show command type"),
-	BLTIN("ulimit"   , shell_builtin_ulimit  , "Control resource limits"),
+	BLTIN("type"     , builtin_type    , "Write a description of command type"),
+//	BLTIN("ulimit"   , builtin_ulimit  , "Control resource limits"),
 	BLTIN("umask"    , builtin_umask   , "Set file creation mask"),
 	BLTIN("unset"    , builtin_unset   , "Unset variables"),
 	BLTIN("wait"     , builtin_wait    , "Wait for process"),
@@ -698,9 +665,6 @@ static const struct built_in_command bltins1[] = {
 static const struct built_in_command bltins2[] = {
 	BLTIN("["        , builtin_test    , NULL),
 	BLTIN("echo"     , builtin_echo    , NULL),
-#if ENABLE_PRINTF
-	BLTIN("printf"   , builtin_printf  , NULL),
-#endif
 	BLTIN("pwd"      , builtin_pwd     , NULL),
 	BLTIN("test"     , builtin_test    , NULL),
 };
@@ -747,10 +711,6 @@ static const struct built_in_command bltins2[] = {
 # define DEBUG_EXPAND 1
 #else
 # define DEBUG_EXPAND 0
-#endif
-
-#ifndef debug_printf_varexp
-# define debug_printf_varexp(...) (indent(), fprintf(stderr, __VA_ARGS__))
 #endif
 
 #ifndef debug_printf_glob
@@ -814,10 +774,10 @@ static void xxfree(void *ptr)
 	fdprintf(2, "free %p\n", ptr);
 	free(ptr);
 }
-# define xmalloc(s)     xxmalloc(__LINE__, s)
-# define xrealloc(p, s) xxrealloc(__LINE__, p, s)
-# define xstrdup(s)     xxstrdup(__LINE__, s)
-# define free(p)        xxfree(p)
+#define xmalloc(s)     xxmalloc(__LINE__, s)
+#define xrealloc(p, s) xxrealloc(__LINE__, p, s)
+#define xstrdup(s)     xxstrdup(__LINE__, s)
+#define free(p)        xxfree(p)
 #endif
 
 
@@ -914,6 +874,28 @@ static void cmdedit_update_prompt(void);
 
 /* Utility functions
  */
+static int glob_needed(const char *s)
+{
+	while (*s) {
+		if (*s == '\\')
+			s++;
+		if (*s == '*' || *s == '[' || *s == '?')
+			return 1;
+		s++;
+	}
+	return 0;
+}
+
+static int is_well_formed_var_name(const char *s, char terminator)
+{
+	if (!s || !(isalpha(*s) || *s == '_'))
+		return 0;
+	s++;
+	while (isalnum(*s) || *s == '_')
+		s++;
+	return *s == terminator;
+}
+
 /* Replace each \x with x in place, return ptr past NUL. */
 static char *unbackslash(char *src)
 {
@@ -1065,8 +1047,7 @@ static void restore_G_args(save_arg_t *sv, char **argv)
  *
  * Trap handlers will execute even within trap handlers. (right?)
  *
- * User trap handlers are forgotten when subshell ("(cmd)") is entered,
- * except for handlers set to '' (empty string).
+ * User trap handlers are forgotten when subshell ("(cmd)") is entered.
  *
  * If job control is off, backgrounded commands ("cmd &")
  * have SIGINT, SIGQUIT set to SIG_IGN.
@@ -1122,7 +1103,7 @@ static void restore_G_args(save_arg_t *sv, char **argv)
  * after [v]fork, if we plan to be a shell:
  *    unblock signals with special interactive handling
  *    (child shell is not interactive),
- *    unset all traps except '' (note: regardless of child shell's type - {}, (), etc)
+ *    unset all traps (note: regardless of child shell's type - {}, (), etc)
  * after [v]fork, if we plan to exec:
  *    POSIX says fork clears pending signal mask in child - no need to clear it.
  *    Restore blocked signal set to one inherited by shell just prior to exec.
@@ -1134,7 +1115,7 @@ static void restore_G_args(save_arg_t *sv, char **argv)
  * Note 2 (compat):
  * Standard says "When a subshell is entered, traps that are not being ignored
  * are set to the default actions". bash interprets it so that traps which
- * are set to '' (ignore) are NOT reset to defaults. We do the same.
+ * are set to "" (ignore) are NOT reset to defaults. We do the same.
  */
 enum {
 	SPECIAL_INTERACTIVE_SIGS = 0
@@ -1161,9 +1142,9 @@ static void SIGCHLD_handler(int sig UNUSED_PARAM)
 #if ENABLE_HUSH_JOB
 
 /* After [v]fork, in child: do not restore tty pgrp on xfunc death */
-# define disable_restore_tty_pgrp_on_exit() (die_sleep = 0)
+#define disable_restore_tty_pgrp_on_exit() (die_sleep = 0)
 /* After [v]fork, in parent: restore tty pgrp on xfunc death */
-# define enable_restore_tty_pgrp_on_exit()  (die_sleep = -1)
+#define enable_restore_tty_pgrp_on_exit()  (die_sleep = -1)
 
 /* Restores tty foreground process group, and exits.
  * May be called as signal handler for fatal signal
@@ -1189,8 +1170,8 @@ static void sigexit(int sig)
 }
 #else
 
-# define disable_restore_tty_pgrp_on_exit() ((void)0)
-# define enable_restore_tty_pgrp_on_exit()  ((void)0)
+#define disable_restore_tty_pgrp_on_exit() ((void)0)
+#define enable_restore_tty_pgrp_on_exit()  ((void)0)
 
 #endif
 
@@ -1210,7 +1191,7 @@ static void hush_exit(int exitcode)
 	}
 
 #if ENABLE_HUSH_JOB
-	fflush_all();
+	fflush(NULL); /* flush all streams */
 	sigexit(- (exitcode & 0xff));
 #else
 	exit(exitcode);
@@ -1219,7 +1200,7 @@ static void hush_exit(int exitcode)
 
 static int check_and_run_traps(int sig)
 {
-	static const struct timespec zero_timespec;
+	static const struct timespec zero_timespec = { 0, 0 };
 	smalluint save_rcode;
 	int last_sig = 0;
 
@@ -1321,19 +1302,11 @@ static struct variable *get_local_var(const char *name)
 	return NULL;
 }
 
-static const char* FAST_FUNC get_local_var_value(const char *name)
+static const char *get_local_var_value(const char *name)
 {
 	struct variable **pp = get_ptr_to_local_var(name);
 	if (pp)
 		return strchr((*pp)->varstr, '=') + 1;
-	if (strcmp(name, "PPID") == 0)
-		return utoa(G.root_ppid);
-	// bash compat: UID? EUID?
-#if ENABLE_HUSH_RANDOM_SUPPORT
-	if (strcmp(name, "RANDOM") == 0) {
-		return utoa(next_random(&G.random_gen));
-	}
-#endif
 	return NULL;
 }
 
@@ -1522,9 +1495,9 @@ static void unset_vars(char **strings)
 }
 
 #if ENABLE_SH_MATH_SUPPORT
-# define is_name(c)      ((c) == '_' || isalpha((unsigned char)(c)))
-# define is_in_name(c)   ((c) == '_' || isalnum((unsigned char)(c)))
-static char* FAST_FUNC endofname(const char *name)
+#define is_name(c)      ((c) == '_' || isalpha((unsigned char)(c)))
+#define is_in_name(c)   ((c) == '_' || isalnum((unsigned char)(c)))
+static char *endofname(const char *name)
 {
 	char *p;
 
@@ -1537,13 +1510,14 @@ static char* FAST_FUNC endofname(const char *name)
 	}
 	return p;
 }
-#endif
 
-static void FAST_FUNC set_local_var_from_halves(const char *name, const char *val)
+static void arith_set_local_var(const char *name, const char *val, int flags)
 {
+	/* arith code doesnt malloc space, so do it for it */
 	char *var = xasprintf("%s=%s", name, val);
-	set_local_var(var, /*flags:*/ 0, /*lvl:*/ 0, /*ro:*/ 0);
+	set_local_var(var, flags, /*lvl:*/ 0, /*ro:*/ 0);
 }
+#endif
 
 
 /*
@@ -1607,11 +1581,10 @@ static struct variable *set_vars_and_save_old(char **strings)
  */
 static int FAST_FUNC static_get(struct in_str *i)
 {
-	int ch = *i->p;
-	if (ch != '\0') {
-		i->p++;
+	int ch = *i->p++;
+	if (ch != '\0')
 		return ch;
-	}
+	i->p--;
 	return EOF;
 }
 
@@ -1663,14 +1636,14 @@ static void get_user_input(struct in_str *i)
 	const char *prompt_str;
 
 	prompt_str = setup_prompt_string(i->promptmode);
-# if ENABLE_FEATURE_EDITING
+#if ENABLE_FEATURE_EDITING
 	/* Enable command line editing only while a command line
 	 * is actually being read */
 	do {
 		G.flag_SIGINT = 0;
 		/* buglet: SIGINT will not make new prompt to appear _at once_,
 		 * only after <Enter>. (^C will work) */
-		r = read_line_input(G.line_input_state, prompt_str, G.user_input_buf, CONFIG_FEATURE_EDITING_MAX_LEN-1, /*timeout*/ -1);
+		r = read_line_input(prompt_str, G.user_input_buf, BUFSIZ-1, G.line_input_state);
 		/* catch *SIGINT* etc (^C is handled by read_line_input) */
 		check_and_run_traps(0);
 	} while (r == 0 || G.flag_SIGINT); /* repeat if ^C or SIGINT */
@@ -1679,17 +1652,17 @@ static void get_user_input(struct in_str *i)
 		G.user_input_buf[0] = EOF; /* yes, it will be truncated, it's ok */
 		G.user_input_buf[1] = '\0';
 	}
-# else
+#else
 	do {
 		G.flag_SIGINT = 0;
 		fputs(prompt_str, stdout);
-		fflush_all();
+		fflush(stdout);
 		G.user_input_buf[0] = r = fgetc(i->file);
 		/*G.user_input_buf[1] = '\0'; - already is and never changed */
 //do we need check_and_run_traps(0)? (maybe only if stdin)
 	} while (G.flag_SIGINT);
 	i->eof_flag = (r == EOF);
-# endif
+#endif
 	i->p = G.user_input_buf;
 }
 
@@ -1828,12 +1801,11 @@ static void o_addblock(o_string *o, const char *str, int len)
 	o->data[o->length] = '\0';
 }
 
+#if !BB_MMU
 static void o_addstr(o_string *o, const char *str)
 {
 	o_addblock(o, str, strlen(str));
 }
-
-#if !BB_MMU
 static void nommu_addchr(o_string *o, int ch)
 {
 	if (o)
@@ -1853,7 +1825,7 @@ static void o_addblock_duplicate_backslash(o_string *o, const char *str, int len
 	while (len) {
 		o_addchr(o, *str);
 		if (*str++ == '\\'
-//		 && (*str != '*' && *str != '?' && *str != '[')
+		 && (*str != '*' && *str != '?' && *str != '[')
 		) {
 			o_addchr(o, '\\');
 		}
@@ -1861,31 +1833,13 @@ static void o_addblock_duplicate_backslash(o_string *o, const char *str, int len
 	}
 }
 
-#undef HUSH_BRACE_EXP
-/*
- * HUSH_BRACE_EXP code needs corresponding quoting on variable expansion side.
- * Currently, "v='{q,w}'; echo $v" erroneously expands braces in $v.
- * Apparently, on unquoted $v bash still does globbing
- * ("v='*.txt'; echo $v" prints all .txt files),
- * but NOT brace expansion! Thus, there should be TWO independent
- * quoting mechanisms on $v expansion side: one protects
- * $v from brace expansion, and other additionally protects "$v" against globbing.
- * We have only second one.
- */
-
-#ifdef HUSH_BRACE_EXP
-# define MAYBE_BRACES "{}"
-#else
-# define MAYBE_BRACES ""
-#endif
-
 /* My analysis of quoting semantics tells me that state information
  * is associated with a destination, not a source.
  */
 static void o_addqchr(o_string *o, int ch)
 {
 	int sz = 1;
-	char *found = strchr("*?[\\" MAYBE_BRACES, ch);
+	char *found = strchr("*?[\\", ch);
 	if (found)
 		sz++;
 	o_grow_by(o, sz);
@@ -1901,7 +1855,7 @@ static void o_addqchr(o_string *o, int ch)
 static void o_addQchr(o_string *o, int ch)
 {
 	int sz = 1;
-	if (o->o_escape && strchr("*?[\\" MAYBE_BRACES, ch)) {
+	if (o->o_escape && strchr("*?[\\", ch)) {
 		sz++;
 		o->data[o->length] = '\\';
 		o->length++;
@@ -1921,7 +1875,7 @@ static void o_addQstr(o_string *o, const char *str, int len)
 	while (len) {
 		char ch;
 		int sz;
-		int ordinary_cnt = strcspn(str, "*?[\\" MAYBE_BRACES);
+		int ordinary_cnt = strcspn(str, "*?[\\");
 		if (ordinary_cnt > len) /* paranoia */
 			ordinary_cnt = len;
 		o_addblock(o, str, ordinary_cnt);
@@ -1932,7 +1886,7 @@ static void o_addQstr(o_string *o, const char *str, int len)
 
 		ch = *str++;
 		sz = 1;
-		if (ch) { /* it is necessarily one of "*?[\\" MAYBE_BRACES */
+		if (ch) { /* it is necessarily one of "*?[\\" */
 			sz++;
 			o->data[o->length] = '\\';
 			o->length++;
@@ -2026,223 +1980,8 @@ static int o_get_last_ptr(o_string *o, int n)
 	return ((int)(ptrdiff_t)list[n-1]) + string_start;
 }
 
-#ifdef HUSH_BRACE_EXP
-/* There in a GNU extension, GLOB_BRACE, but it is not usable:
- * first, it processes even {a} (no commas), second,
- * I didn't manage to make it return strings when they don't match
- * existing files. Need to re-implement it.
- */
-
-/* Helper */
-static int glob_needed(const char *s)
-{
-	while (*s) {
-		if (*s == '\\') {
-			if (!s[1])
-				return 0;
-			s += 2;
-			continue;
-		}
-		if (*s == '*' || *s == '[' || *s == '?' || *s == '{')
-			return 1;
-		s++;
-	}
-	return 0;
-}
-/* Return pointer to next closing brace or to comma */
-static const char *next_brace_sub(const char *cp)
-{
-	unsigned depth = 0;
-	cp++;
-	while (*cp != '\0') {
-		if (*cp == '\\') {
-			if (*++cp == '\0')
-				break;
-			cp++;
-			continue;
-		}
-		 /*{*/ if ((*cp == '}' && depth-- == 0) || (*cp == ',' && depth == 0))
-			break;
-		if (*cp++ == '{') /*}*/
-			depth++;
-	}
-
-	return *cp != '\0' ? cp : NULL;
-}
-/* Recursive brace globber. Note: may garble pattern[]. */
-static int glob_brace(char *pattern, o_string *o, int n)
-{
-	char *new_pattern_buf;
-	const char *begin;
-	const char *next;
-	const char *rest;
-	const char *p;
-	size_t rest_len;
-
-	debug_printf_glob("glob_brace('%s')\n", pattern);
-
-	begin = pattern;
-	while (1) {
-		if (*begin == '\0')
-			goto simple_glob;
-		if (*begin == '{') /*}*/ {
-			/* Find the first sub-pattern and at the same time
-			 * find the rest after the closing brace */
-			next = next_brace_sub(begin);
-			if (next == NULL) {
-				/* An illegal expression */
-				goto simple_glob;
-			}
-			/*{*/ if (*next == '}') {
-				/* "{abc}" with no commas - illegal
-				 * brace expr, disregard and skip it */
-				begin = next + 1;
-				continue;
-			}
-			break;
-		}
-		if (*begin == '\\' && begin[1] != '\0')
-			begin++;
-		begin++;
-	}
-	debug_printf_glob("begin:%s\n", begin);
-	debug_printf_glob("next:%s\n", next);
-
-	/* Now find the end of the whole brace expression */
-	rest = next;
-	/*{*/ while (*rest != '}') {
-		rest = next_brace_sub(rest);
-		if (rest == NULL) {
-			/* An illegal expression */
-			goto simple_glob;
-		}
-		debug_printf_glob("rest:%s\n", rest);
-	}
-	rest_len = strlen(++rest) + 1;
-
-	/* We are sure the brace expression is well-formed */
-
-	/* Allocate working buffer large enough for our work */
-	new_pattern_buf = xmalloc(strlen(pattern));
-
-	/* We have a brace expression.  BEGIN points to the opening {,
-	 * NEXT points past the terminator of the first element, and REST
-	 * points past the final }.  We will accumulate result names from
-	 * recursive runs for each brace alternative in the buffer using
-	 * GLOB_APPEND.  */
-
-	p = begin + 1;
-	while (1) {
-		/* Construct the new glob expression */
-		memcpy(
-			mempcpy(
-				mempcpy(new_pattern_buf,
-					/* We know the prefix for all sub-patterns */
-					pattern, begin - pattern),
-				p, next - p),
-			rest, rest_len);
-
-		/* Note: glob_brace() may garble new_pattern_buf[].
-		 * That's why we re-copy prefix every time (1st memcpy above).
-		 */
-		n = glob_brace(new_pattern_buf, o, n);
-		/*{*/ if (*next == '}') {
-			/* We saw the last entry */
-			break;
-		}
-		p = next + 1;
-		next = next_brace_sub(next);
-	}
-	free(new_pattern_buf);
-	return n;
-
- simple_glob:
-	{
-		int gr;
-		glob_t globdata;
-
-		memset(&globdata, 0, sizeof(globdata));
-		gr = glob(pattern, 0, NULL, &globdata);
-		debug_printf_glob("glob('%s'):%d\n", pattern, gr);
-		if (gr != 0) {
-			if (gr == GLOB_NOMATCH) {
-				globfree(&globdata);
-				/* NB: garbles parameter */
-				unbackslash(pattern);
-				o_addstr_with_NUL(o, pattern);
-				debug_printf_glob("glob pattern '%s' is literal\n", pattern);
-				return o_save_ptr_helper(o, n);
-			}
-			if (gr == GLOB_NOSPACE)
-				bb_error_msg_and_die(bb_msg_memory_exhausted);
-			/* GLOB_ABORTED? Only happens with GLOB_ERR flag,
-			 * but we didn't specify it. Paranoia again. */
-			bb_error_msg_and_die("glob error %d on '%s'", gr, pattern);
-		}
-		if (globdata.gl_pathv && globdata.gl_pathv[0]) {
-			char **argv = globdata.gl_pathv;
-			while (1) {
-				o_addstr_with_NUL(o, *argv);
-				n = o_save_ptr_helper(o, n);
-				argv++;
-				if (!*argv)
-					break;
-			}
-		}
-		globfree(&globdata);
-	}
-	return n;
-}
-/* Performs globbing on last list[],
- * saving each result as a new list[].
- */
-static int o_glob(o_string *o, int n)
-{
-	char *pattern, *copy;
-
-	debug_printf_glob("start o_glob: n:%d o->data:%p\n", n, o->data);
-	if (!o->data)
-		return o_save_ptr_helper(o, n);
-	pattern = o->data + o_get_last_ptr(o, n);
-	debug_printf_glob("glob pattern '%s'\n", pattern);
-	if (!glob_needed(pattern)) {
-		/* unbackslash last string in o in place, fix length */
-		o->length = unbackslash(pattern) - o->data;
-		debug_printf_glob("glob pattern '%s' is literal\n", pattern);
-		return o_save_ptr_helper(o, n);
-	}
-
-	copy = xstrdup(pattern);
-	/* "forget" pattern in o */
-	o->length = pattern - o->data;
-	n = glob_brace(copy, o, n);
-	free(copy);
-	if (DEBUG_GLOB)
-		debug_print_list("o_glob returning", o, n);
-	return n;
-}
-
-#else /* !HUSH_BRACE_EXP */
-
-/* Helper */
-static int glob_needed(const char *s)
-{
-	while (*s) {
-		if (*s == '\\') {
-			if (!s[1])
-				return 0;
-			s += 2;
-			continue;
-		}
-		if (*s == '*' || *s == '[' || *s == '?')
-			return 1;
-		s++;
-	}
-	return 0;
-}
-/* Performs globbing on last list[],
- * saving each result as a new list[].
- */
+/* o_glob performs globbing on last list[], saving each result
+ * as a new list[]. */
 static int o_glob(o_string *o, int n)
 {
 	glob_t globdata;
@@ -2256,35 +1995,27 @@ static int o_glob(o_string *o, int n)
 	debug_printf_glob("glob pattern '%s'\n", pattern);
 	if (!glob_needed(pattern)) {
  literal:
-		/* unbackslash last string in o in place, fix length */
 		o->length = unbackslash(pattern) - o->data;
 		debug_printf_glob("glob pattern '%s' is literal\n", pattern);
 		return o_save_ptr_helper(o, n);
 	}
 
 	memset(&globdata, 0, sizeof(globdata));
-	/* Can't use GLOB_NOCHECK: it does not unescape the string.
-	 * If we glob "*.\*" and don't find anything, we need
-	 * to fall back to using literal "*.*", but GLOB_NOCHECK
-	 * will return "*.\*"!
-	 */
 	gr = glob(pattern, 0, NULL, &globdata);
 	debug_printf_glob("glob('%s'):%d\n", pattern, gr);
-	if (gr != 0) {
-		if (gr == GLOB_NOMATCH) {
-			globfree(&globdata);
-			goto literal;
-		}
-		if (gr == GLOB_NOSPACE)
-			bb_error_msg_and_die(bb_msg_memory_exhausted);
-		/* GLOB_ABORTED? Only happens with GLOB_ERR flag,
-		 * but we didn't specify it. Paranoia again. */
-		bb_error_msg_and_die("glob error %d on '%s'", gr, pattern);
+	if (gr == GLOB_NOSPACE)
+		bb_error_msg_and_die("out of memory during glob");
+	if (gr == GLOB_NOMATCH) {
+		globfree(&globdata);
+		goto literal;
+	}
+	if (gr != 0) { /* GLOB_ABORTED ? */
+		/* TODO: testcase for bad glob pattern behavior */
+		bb_error_msg("glob(3) error %d on '%s'", gr, pattern);
 	}
 	if (globdata.gl_pathv && globdata.gl_pathv[0]) {
 		char **argv = globdata.gl_pathv;
-		/* "forget" pattern in o */
-		o->length = pattern - o->data;
+		o->length = pattern - o->data; /* "forget" pattern */
 		while (1) {
 			o_addstr_with_NUL(o, *argv);
 			n = o_save_ptr_helper(o, n);
@@ -2298,8 +2029,6 @@ static int o_glob(o_string *o, int n)
 		debug_print_list("o_glob returning", o, n);
 	return n;
 }
-
-#endif /* !HUSH_BRACE_EXP */
 
 /* If o->o_glob == 1, glob the string so far remembered.
  * Otherwise, just finish current list[] and start new */
@@ -2417,29 +2146,12 @@ static char *expand_pseudo_dquoted(const char *str)
 	return exp_str;
 }
 
-#if ENABLE_SH_MATH_SUPPORT
-static arith_t expand_and_evaluate_arith(const char *arg, int *errcode_p)
-{
-	arith_eval_hooks_t hooks;
-	arith_t res;
-	char *exp_str;
-
-	hooks.lookupvar = get_local_var_value;
-	hooks.setvar = set_local_var_from_halves;
-	hooks.endofname = endofname;
-	exp_str = expand_pseudo_dquoted(arg);
-	res = arith(exp_str ? exp_str : arg, errcode_p, &hooks);
-	free(exp_str);
-	return res;
-}
-#endif
-
 /* Expand all variable references in given string, adding words to list[]
  * at n, n+1,... positions. Return updated n (so that list[n] is next one
  * to be filled). This routine is extremely tricky: has to deal with
  * variables/parameters with whitespace, $* and $@, and constructs like
  * 'echo -$*-'. If you play here, you must run testsuite afterwards! */
-static NOINLINE int expand_vars_to_list(o_string *output, int n, char *arg, char or_mask)
+static int expand_vars_to_list(o_string *output, int n, char *arg, char or_mask)
 {
 	/* or_mask is either 0 (normal case) or 0x80 -
 	 * expansion of right-hand side of assignment == 1-element expand.
@@ -2450,7 +2162,7 @@ static NOINLINE int expand_vars_to_list(o_string *output, int n, char *arg, char
 
 	ored_ch = 0;
 
-	debug_printf_expand("expand_vars_to_list: arg:'%s' or_mask:%x\n", arg, or_mask);
+	debug_printf_expand("expand_vars_to_list: arg '%s'\n", arg);
 	debug_print_list("expand_vars_to_list", output, n);
 	n = o_save_ptr(output, n);
 	debug_print_list("expand_vars_to_list[0]", output, n);
@@ -2458,7 +2170,7 @@ static NOINLINE int expand_vars_to_list(o_string *output, int n, char *arg, char
 	while ((p = strchr(arg, SPECIAL_VAR_SYMBOL)) != NULL) {
 		char first_ch;
 		int i;
-		char *to_be_freed = NULL;
+		char *dyn_val = NULL;
 		const char *val = NULL;
 #if ENABLE_HUSH_TICK
 		o_string subst_result = NULL_O_STRING;
@@ -2479,6 +2191,21 @@ static NOINLINE int expand_vars_to_list(o_string *output, int n, char *arg, char
 
 		switch (first_ch & 0x7f) {
 		/* Highest bit in first_ch indicates that var is double-quoted */
+		case '$': /* pid */
+			val = utoa(G.root_pid);
+			break;
+		case '!': /* bg pid */
+			val = G.last_bg_pid ? utoa(G.last_bg_pid) : (char*)"";
+			break;
+		case '?': /* exitcode */
+			val = utoa(G.last_exitcode);
+			break;
+		case '#': /* argc */
+			if (arg[1] != SPECIAL_VAR_SYMBOL)
+				/* actually, it's a ${#var} */
+				goto case_default;
+			val = utoa(G.global_argc ? G.global_argc-1 : 0);
+			break;
 		case '*':
 		case '@':
 			i = 1;
@@ -2537,20 +2264,28 @@ static NOINLINE int expand_vars_to_list(o_string *output, int n, char *arg, char
 			 * expanded result may need to be globbed
 			 * and $IFS-splitted */
 			debug_printf_subst("SUBST '%s' first_ch %x\n", arg, first_ch);
-			G.last_exitcode = process_command_subs(&subst_result, arg);
-			debug_printf_subst("SUBST RES:%d '%s'\n", G.last_exitcode, subst_result.data);
+			process_command_subs(&subst_result, arg);
+			debug_printf_subst("SUBST RES '%s'\n", subst_result.data);
 			val = subst_result.data;
 			goto store_val;
 #endif
 #if ENABLE_SH_MATH_SUPPORT
 		case '+': { /* <SPECIAL_VAR_SYMBOL>+cmd<SPECIAL_VAR_SYMBOL> */
+			arith_eval_hooks_t hooks;
 			arith_t res;
 			int errcode;
+			char *exp_str;
 
 			arg++; /* skip '+' */
 			*p = '\0'; /* replace trailing <SPECIAL_VAR_SYMBOL> */
 			debug_printf_subst("ARITH '%s' first_ch %x\n", arg, first_ch);
-			res = expand_and_evaluate_arith(arg, &errcode);
+
+			exp_str = expand_pseudo_dquoted(arg);
+			hooks.lookupvar = get_local_var_value;
+			hooks.setvar = arith_set_local_var;
+			hooks.endofname = endofname;
+			res = arith(exp_str ? exp_str : arg, &errcode, &hooks);
+			free(exp_str);
 
 			if (errcode < 0) {
 				const char *msg = "error in arithmetic";
@@ -2573,194 +2308,88 @@ static NOINLINE int expand_vars_to_list(o_string *output, int n, char *arg, char
 			break;
 		}
 #endif
-		default: { /* <SPECIAL_VAR_SYMBOL>varname<SPECIAL_VAR_SYMBOL> */
-			char *var;
-			char first_char;
-			char exp_op;
+		default: /* <SPECIAL_VAR_SYMBOL>varname<SPECIAL_VAR_SYMBOL> */
+		case_default: {
+			bool exp_len = false;
+			bool exp_null = false;
+			char *var = arg;
 			char exp_save = exp_save; /* for compiler */
-			char *exp_saveptr; /* points to expansion operator */
+			char exp_op = exp_op; /* for compiler */
 			char *exp_word = exp_word; /* for compiler */
+			size_t exp_off = 0;
 
-			var = arg;
 			*p = '\0';
-			exp_saveptr = arg[1] ? strchr("%#:-=+?", arg[1]) : NULL;
-			first_char = arg[0] = first_ch & 0x7f;
-			exp_op = 0;
+			arg[0] = first_ch & 0x7f;
 
-			if (first_char == '#' && arg[1] && !exp_saveptr) {
+			/* prepare for expansions */
+			if (var[0] == '#') {
 				/* handle length expansion ${#var} */
-				var++;
-				exp_op = 'L';
+				exp_len = true;
+				++var;
 			} else {
 				/* maybe handle parameter expansion */
-				if (exp_saveptr /* if 2nd char is one of expansion operators */
-				 && strchr(NUMERIC_SPECVARS_STR, first_char) /* 1st char is special variable */
-				) {
-					/* ${?:0}, ${#[:]%0} etc */
-					exp_saveptr = var + 1;
-				} else {
-					/* ${?}, ${var}, ${var:0}, ${var[:]%0} etc */
-					exp_saveptr = var+1 + strcspn(var+1, "%#:-=+?");
+				exp_off = strcspn(var, ":-=+?%#");
+				if (!var[exp_off])
+					exp_off = 0;
+				if (exp_off) {
+					exp_save = var[exp_off];
+					exp_null = exp_save == ':';
+					exp_word = var + exp_off;
+					if (exp_null)
+						++exp_word;
+					exp_op = *exp_word++;
+					var[exp_off] = '\0';
 				}
-				exp_op = exp_save = *exp_saveptr;
-				if (exp_op) {
-					exp_word = exp_saveptr + 1;
-					if (exp_op == ':') {
-						exp_op = *exp_word++;
-						if (ENABLE_HUSH_BASH_COMPAT
-						 && (exp_op == '\0' || !strchr("%#:-=+?"+3, exp_op))
-						) {
-							/* oops... it's ${var:N[:M]}, not ${var:?xxx} or some such */
-							exp_op = ':';
-							exp_word--;
-						}
-					}
-					*exp_saveptr = '\0';
-				} /* else: it's not an expansion op, but bare ${var} */
 			}
 
 			/* lookup the variable in question */
 			if (isdigit(var[0])) {
-				/* parse_dollar() should have vetted var for us */
+				/* handle_dollar() should have vetted var for us */
 				i = xatoi_u(var);
 				if (i < G.global_argc)
 					val = G.global_argv[i];
 				/* else val remains NULL: $N with too big N */
-			} else {
-				switch (var[0]) {
-				case '$': /* pid */
-					val = utoa(G.root_pid);
-					break;
-				case '!': /* bg pid */
-					val = G.last_bg_pid ? utoa(G.last_bg_pid) : (char*)"";
-					break;
-				case '?': /* exitcode */
-					val = utoa(G.last_exitcode);
-					break;
-				case '#': /* argc */
-					val = utoa(G.global_argc ? G.global_argc-1 : 0);
-					break;
-				default:
-					val = get_local_var_value(var);
-				}
-			}
+			} else
+				val = get_local_var_value(var);
 
 			/* handle any expansions */
-			if (exp_op == 'L') {
-				debug_printf_expand("expand: length(%s)=", val);
+			if (exp_len) {
+				debug_printf_expand("expand: length of '%s' = ", val);
 				val = utoa(val ? strlen(val) : 0);
 				debug_printf_expand("%s\n", val);
-			} else if (exp_op) {
+			} else if (exp_off) {
 				if (exp_op == '%' || exp_op == '#') {
-	/* Standard-mandated substring removal ops:
-	 * ${parameter%word} - remove smallest suffix pattern
-	 * ${parameter%%word} - remove largest suffix pattern
-	 * ${parameter#word} - remove smallest prefix pattern
-	 * ${parameter##word} - remove largest prefix pattern
-	 *
-	 * Word is expanded to produce a glob pattern.
-	 * Then var's value is matched to it and matching part removed.
-	 */
 					if (val) {
+						/* we need to do a pattern match */
 						bool match_at_left;
 						char *loc;
 						scan_t scan = pick_scan(exp_op, *exp_word, &match_at_left);
 						if (exp_op == *exp_word)	/* ## or %% */
-							exp_word++;
-						val = to_be_freed = xstrdup(val);
-						{
-							char *exp_exp_word = expand_pseudo_dquoted(exp_word);
-							if (exp_exp_word)
-								exp_word = exp_exp_word;
-							loc = scan(to_be_freed, exp_word, match_at_left);
-							//bb_error_msg("op:%c str:'%s' pat:'%s' res:'%s'",
-							//		exp_op, to_be_freed, exp_word, loc);
-							free(exp_exp_word);
-						}
-						if (loc) { /* match was found */
-							if (match_at_left) /* # or ## */
-								val = loc;
-							else /* % or %% */
-								*loc = '\0';
-						}
+							++exp_word;
+						val = dyn_val = xstrdup(val);
+						loc = scan(dyn_val, exp_word, match_at_left);
+						if (match_at_left) /* # or ## */
+							val = loc;
+						else if (loc) /* % or %% and match was found */
+							*loc = '\0';
 					}
-				} else if (exp_op == ':') {
-#if ENABLE_HUSH_BASH_COMPAT && ENABLE_SH_MATH_SUPPORT
-	/* It's ${var:N[:M]} bashism.
-	 * Note that in encoded form it has TWO parts:
-	 * var:N<SPECIAL_VAR_SYMBOL>M<SPECIAL_VAR_SYMBOL>
-	 */
-					arith_t beg, len;
-					int errcode = 0;
-
-					beg = expand_and_evaluate_arith(exp_word, &errcode);
-					debug_printf_varexp("beg:'%s'=%lld\n", exp_word, (long long)beg);
-					*p++ = SPECIAL_VAR_SYMBOL;
-					exp_word = p;
-					p = strchr(p, SPECIAL_VAR_SYMBOL);
-					*p = '\0';
-					len = expand_and_evaluate_arith(exp_word, &errcode);
-					debug_printf_varexp("len:'%s'=%lld\n", exp_word, (long long)len);
-
-					if (errcode >= 0 && len >= 0) { /* bash compat: len < 0 is illegal */
-						if (beg < 0) /* bash compat */
-							beg = 0;
-						debug_printf_varexp("from val:'%s'\n", val);
-						if (len == 0 || !val || beg >= strlen(val))
-							val = "";
-						else {
-							/* Paranoia. What if user entered 9999999999999
-							 * which fits in arith_t but not int? */
-							if (len >= INT_MAX)
-								len = INT_MAX;
-							val = to_be_freed = xstrndup(val + beg, len);
-						}
-						debug_printf_varexp("val:'%s'\n", val);
-					} else
-#endif
-					{
-						die_if_script("malformed ${%s:...}", var);
-						val = "";
-					}
-				} else { /* one of "-=+?" */
-	/* Standard-mandated substitution ops:
-	 * ${var?word} - indicate error if unset
-	 *      If var is unset, word (or a message indicating it is unset
-	 *      if word is null) is written to standard error
-	 *      and the shell exits with a non-zero exit status.
-	 *      Otherwise, the value of var is substituted.
-	 * ${var-word} - use default value
-	 *      If var is unset, word is substituted.
-	 * ${var=word} - assign and use default value
-	 *      If var is unset, word is assigned to var.
-	 *      In all cases, final value of var is substituted.
-	 * ${var+word} - use alternative value
-	 *      If var is unset, null is substituted.
-	 *      Otherwise, word is substituted.
-	 *
-	 * Word is subjected to tilde expansion, parameter expansion,
-	 * command substitution, and arithmetic expansion.
-	 * If word is not needed, it is not expanded.
-	 *
-	 * Colon forms (${var:-word}, ${var:=word} etc) do the same,
-	 * but also treat null var as if it is unset.
-	 */
-					int use_word = (!val || ((exp_save == ':') && !val[0]));
+				} else {
+					/* we need to do an expansion */
+					int exp_test = (!val || (exp_null && !val[0]));
 					if (exp_op == '+')
-						use_word = !use_word;
+						exp_test = !exp_test;
 					debug_printf_expand("expand: op:%c (null:%s) test:%i\n", exp_op,
-						(exp_save == ':') ? "true" : "false", use_word);
-					if (use_word) {
-						to_be_freed = expand_pseudo_dquoted(exp_word);
-						if (to_be_freed)
-							exp_word = to_be_freed;
+						exp_null ? "true" : "false", exp_test);
+					if (exp_test) {
 						if (exp_op == '?') {
+//TODO: how interactive bash aborts expansion mid-command?
+							/* ${var?[error_msg_if_unset]} */
+							/* ${var:?[error_msg_if_unset_or_null]} */
 							/* mimic bash message */
 							die_if_script("%s: %s",
 								var,
 								exp_word[0] ? exp_word : "parameter null or not set"
 							);
-//TODO: how interactive bash aborts expansion mid-command?
 						} else {
 							val = exp_word;
 						}
@@ -2777,10 +2406,10 @@ static NOINLINE int expand_vars_to_list(o_string *output, int n, char *arg, char
 							}
 						}
 					}
-				} /* one of "-=+?" */
+				}
 
-				*exp_saveptr = exp_save;
-			} /* if (exp_op) */
+				var[exp_off] = exp_save;
+			}
 
 			arg[0] = first_ch;
 #if ENABLE_HUSH_TICK
@@ -2805,7 +2434,7 @@ static NOINLINE int expand_vars_to_list(o_string *output, int n, char *arg, char
 		if (val) {
 			o_addQstr(output, val, strlen(val));
 		}
-		free(to_be_freed);
+		free(dyn_val);
 		/* Do the check to avoid writing to a const string */
 		if (*p != SPECIAL_VAR_SYMBOL)
 			*p = SPECIAL_VAR_SYMBOL;
@@ -2834,22 +2463,18 @@ static NOINLINE int expand_vars_to_list(o_string *output, int n, char *arg, char
 	return n;
 }
 
-enum {
-	EXPVAR_FLAG_GLOB = 0x200,
-	EXPVAR_FLAG_ESCAPE_VARS = 0x100,
-	EXPVAR_FLAG_SINGLEWORD = 0x80, /* must be 0x80 */
-};
-static char **expand_variables(char **argv, unsigned or_mask)
+static char **expand_variables(char **argv, int or_mask)
 {
 	int n;
 	char **list;
 	char **v;
 	o_string output = NULL_O_STRING;
 
-	/* protect against globbing for "$var"? */
-	/* (unquoted $var will temporarily switch it off) */
-	output.o_escape = 1 & (or_mask / EXPVAR_FLAG_ESCAPE_VARS);
-	output.o_glob = 1 & (or_mask / EXPVAR_FLAG_GLOB);
+	if (or_mask & 0x100) {
+		output.o_escape = 1; /* protect against globbing for "$var" */
+		/* (unquoted $var will temporarily switch it off) */
+		output.o_glob = 1;
+	}
 
 	n = 0;
 	v = argv;
@@ -2867,13 +2492,13 @@ static char **expand_variables(char **argv, unsigned or_mask)
 
 static char **expand_strvec_to_strvec(char **argv)
 {
-	return expand_variables(argv, EXPVAR_FLAG_GLOB | EXPVAR_FLAG_ESCAPE_VARS);
+	return expand_variables(argv, 0x100);
 }
 
 #if ENABLE_HUSH_BASH_COMPAT
 static char **expand_strvec_to_strvec_singleword_noglob(char **argv)
 {
-	return expand_variables(argv, EXPVAR_FLAG_SINGLEWORD);
+	return expand_variables(argv, 0x80);
 }
 #endif
 
@@ -2913,15 +2538,15 @@ static char **expand_strvec_to_strvec_singleword_noglob_cond(char **argv)
 #endif
 
 /* Used for expansion of right hand of assignments */
-/* NB: should NOT do globbing!
- * "export v=/bin/c*; env | grep ^v=" outputs "v=/bin/c*" */
+/* NB: should NOT do globbing! "export v=/bin/c*; env | grep ^v=" outputs
+ * "v=/bin/c*" */
 static char *expand_string_to_string(const char *str)
 {
 	char *argv[2], **list;
 
 	argv[0] = (char*)str;
 	argv[1] = NULL;
-	list = expand_variables(argv, EXPVAR_FLAG_ESCAPE_VARS | EXPVAR_FLAG_SINGLEWORD);
+	list = expand_variables(argv, 0x80); /* 0x80: singleword expansion */
 	if (HUSH_DEBUG)
 		if (!list[0] || list[1])
 			bb_error_msg_and_die("BUG in varexp2");
@@ -2937,7 +2562,7 @@ static char* expand_strvec_to_string(char **argv)
 {
 	char **list;
 
-	list = expand_variables(argv, EXPVAR_FLAG_SINGLEWORD);
+	list = expand_variables(argv, 0x80);
 	/* Convert all NULs to spaces */
 	if (list[0]) {
 		int n = 1;
@@ -3038,17 +2663,14 @@ static void re_execute_shell(char ***to_free, const char *s,
 		char *g_argv0, char **g_argv,
 		char **builtin_argv)
 {
-# define NOMMU_HACK_FMT ("-$%x:%x:%x:%x:%x:%llx" IF_HUSH_LOOPS(":%x"))
-	/* delims + 2 * (number of bytes in printed hex numbers) */
-	char param_buf[sizeof(NOMMU_HACK_FMT) + 2 * (sizeof(int)*6 + sizeof(long long)*1)];
+	char param_buf[sizeof("-$%x:%x:%x:%x:%x") + sizeof(unsigned) * 2];
 	char *heredoc_argv[4];
 	struct variable *cur;
-# if ENABLE_HUSH_FUNCTIONS
+#if ENABLE_HUSH_FUNCTIONS
 	struct function *funcp;
-# endif
+#endif
 	char **argv, **pp;
 	unsigned cnt;
-	unsigned long long empty_trap_mask;
 
 	if (!g_argv0) { /* heredoc */
 		argv = heredoc_argv;
@@ -3065,26 +2687,14 @@ static void re_execute_shell(char ***to_free, const char *s,
 	if (pp) while (*pp++)
 		cnt++;
 
-	empty_trap_mask = 0;
-	if (G.traps) {
-		int sig;
-		for (sig = 1; sig < NSIG; sig++) {
-			if (G.traps[sig] && !G.traps[sig][0])
-				empty_trap_mask |= 1LL << sig;
-		}
-	}
-
-	sprintf(param_buf, NOMMU_HACK_FMT
+	sprintf(param_buf, "-$%x:%x:%x:%x" IF_HUSH_LOOPS(":%x")
 			, (unsigned) G.root_pid
-			, (unsigned) G.root_ppid
 			, (unsigned) G.last_bg_pid
 			, (unsigned) G.last_exitcode
 			, cnt
-			, empty_trap_mask
 			IF_HUSH_LOOPS(, G.depth_of_loop)
 			);
-# undef NOMMU_HACK_FMT
-	/* 1:hush 2:-$<pid>:<pid>:<exitcode>:<etc...> <vars...> <funcs...>
+	/* 1:hush 2:-$<pid>:<pid>:<exitcode>:<depth> <vars...> <funcs...>
 	 * 3:-c 4:<cmd> 5:<arg0> <argN...> 6:NULL
 	 */
 	cnt += 6;
@@ -3092,10 +2702,10 @@ static void re_execute_shell(char ***to_free, const char *s,
 		if (!cur->flg_export || cur->flg_read_only)
 			cnt += 2;
 	}
-# if ENABLE_HUSH_FUNCTIONS
+#if ENABLE_HUSH_FUNCTIONS
 	for (funcp = G.top_func; funcp; funcp = funcp->next)
 		cnt += 3;
-# endif
+#endif
 	pp = g_argv;
 	while (*pp++)
 		cnt++;
@@ -3113,13 +2723,13 @@ static void re_execute_shell(char ***to_free, const char *s,
 			*pp++ = cur->varstr;
 		}
 	}
-# if ENABLE_HUSH_FUNCTIONS
+#if ENABLE_HUSH_FUNCTIONS
 	for (funcp = G.top_func; funcp; funcp = funcp->next) {
 		*pp++ = (char *) "-F";
 		*pp++ = funcp->name;
 		*pp++ = funcp->body_as_string;
 	}
-# endif
+#endif
 	/* We can pass activated traps here. Say, -Tnn:trap_string
 	 *
 	 * However, POSIX says that subshells reset signals with traps
@@ -3137,9 +2747,7 @@ static void re_execute_shell(char ***to_free, const char *s,
 	 * _inside_ group (just before echo 1), it works.
 	 *
 	 * I conclude it means we don't need to pass active traps here.
-	 * Even if we would use signal handlers instead of signal masking
-	 * in order to implement trap handling,
-	 * exec syscall below resets signals to SIG_DFL for us.
+	 * exec syscall below resets them to SIG_DFL for us.
 	 */
 	*pp++ = (char *) "-c";
 	*pp++ = (char *) s;
@@ -3216,11 +2824,15 @@ static void setup_heredoc(struct redir_struct *redir)
 #if !BB_MMU
 	to_free = NULL;
 #endif
-	pid = xvfork();
+	pid = vfork();
+	if (pid < 0)
+		bb_perror_msg_and_die("vfork");
 	if (pid == 0) {
 		/* child */
 		disable_restore_tty_pgrp_on_exit();
-		pid = BB_MMU ? xfork() : xvfork();
+		pid = BB_MMU ? fork() : vfork();
+		if (pid < 0)
+			bb_perror_msg_and_die(BB_MMU ? "fork" : "vfork");
 		if (pid != 0)
 			_exit(0);
 		/* grandchild */
@@ -3459,7 +3071,7 @@ static const struct built_in_command* find_builtin_helper(const char *name,
 		const struct built_in_command *end)
 {
 	while (x != end) {
-		if (strcmp(name, x->b_cmd) != 0) {
+		if (strcmp(name, x->cmd) != 0) {
 			x++;
 			continue;
 		}
@@ -3584,7 +3196,7 @@ static void exec_function(char ***to_free,
 	G.global_argc = n;
 	/* On MMU, funcp->body is always non-NULL */
 	n = run_list(funcp->body);
-	fflush_all();
+	fflush(NULL);
 	_exit(n);
 # else
 	re_execute_shell(to_free,
@@ -3606,9 +3218,9 @@ static int run_function(const struct function *funcp, char **argv)
 	/* "we are in function, ok to use return" */
 	sv_flg = G.flag_return_in_progress;
 	G.flag_return_in_progress = -1;
-# if ENABLE_HUSH_LOCAL
+#if ENABLE_HUSH_LOCAL
 	G.func_nest_level++;
-# endif
+#endif
 
 	/* On MMU, funcp->body is always non-NULL */
 # if !BB_MMU
@@ -3622,7 +3234,7 @@ static int run_function(const struct function *funcp, char **argv)
 		rc = run_list(funcp->body);
 	}
 
-# if ENABLE_HUSH_LOCAL
+#if ENABLE_HUSH_LOCAL
 	{
 		struct variable *var;
 		struct variable **var_pp;
@@ -3645,7 +3257,7 @@ static int run_function(const struct function *funcp, char **argv)
 		}
 		G.func_nest_level--;
 	}
-# endif
+#endif
 	G.flag_return_in_progress = sv_flg;
 
 	restore_G_args(&sv, argv);
@@ -3655,13 +3267,13 @@ static int run_function(const struct function *funcp, char **argv)
 #endif /* ENABLE_HUSH_FUNCTIONS */
 
 
-#if BB_MMU
+# if BB_MMU
 #define exec_builtin(to_free, x, argv) \
 	exec_builtin(x, argv)
-#else
+# else
 #define exec_builtin(to_free, x, argv) \
 	exec_builtin(to_free, argv)
-#endif
+# endif
 static void exec_builtin(char ***to_free,
 		const struct built_in_command *x,
 		char **argv) NORETURN;
@@ -3669,11 +3281,11 @@ static void exec_builtin(char ***to_free,
 		const struct built_in_command *x,
 		char **argv)
 {
-#if BB_MMU
-	int rcode = x->b_function(argv);
-	fflush_all();
+# if BB_MMU
+	int rcode = x->function(argv);
+	fflush(NULL);
 	_exit(rcode);
-#else
+# else
 	/* On NOMMU, we must never block!
 	 * Example: { sleep 99 | read line; } & echo Ok
 	 */
@@ -3682,19 +3294,9 @@ static void exec_builtin(char ***to_free,
 			G.global_argv[0],
 			G.global_argv + 1,
 			argv);
-#endif
+# endif
 }
 
-
-static void execvp_or_die(char **argv) NORETURN;
-static void execvp_or_die(char **argv)
-{
-	debug_printf_exec("execing '%s'\n", argv[0]);
-	sigprocmask(SIG_SETMASK, &G.inherited_set, NULL);
-	execvp(argv[0], argv);
-	bb_perror_msg("can't execute '%s'", argv[0]);
-	_exit(127); /* bash compat */
-}
 
 #if BB_MMU
 #define pseudo_exec_argv(nommu_save, argv, assignment_cnt, argv_expanded) \
@@ -3711,7 +3313,7 @@ static void execvp_or_die(char **argv)
 static void pseudo_exec_argv(nommu_save_t *nommu_save,
 		char **argv, int assignment_cnt,
 		char **argv_expanded) NORETURN;
-static NOINLINE void pseudo_exec_argv(nommu_save_t *nommu_save,
+static void pseudo_exec_argv(nommu_save_t *nommu_save,
 		char **argv, int assignment_cnt,
 		char **argv_expanded)
 {
@@ -3795,7 +3397,11 @@ static NOINLINE void pseudo_exec_argv(nommu_save_t *nommu_save,
 #if ENABLE_FEATURE_SH_STANDALONE || BB_MMU
  skip:
 #endif
-	execvp_or_die(argv);
+	debug_printf_exec("execing '%s'\n", argv[0]);
+	sigprocmask(SIG_SETMASK, &G.inherited_set, NULL);
+	execvp(argv[0], argv);
+	bb_perror_msg("can't execute '%s'", argv[0]);
+	_exit(EXIT_FAILURE);
 }
 
 /* Called after [v]fork() in run_pipe
@@ -3905,6 +3511,8 @@ static void insert_bg_job(struct pipe *pi)
 
 	if (G_interactive_fd)
 		printf("[%d] %d %s\n", job->jobid, job->cmds[0].pid, job->cmdtext);
+	/* Last command's pid goes to $! */
+	G.last_bg_pid = job->cmds[job->num_cmds - 1].pid;
 	G.last_jobid = job->jobid;
 }
 
@@ -4027,7 +3635,9 @@ static int checkjobs(struct pipe* fg_pipe)
 					fg_pipe->alive_cmds--;
 					if (i == fg_pipe->num_cmds - 1) {
 						/* last process gives overall exitstatus */
+						/* Note: is WIFSIGNALED, WEXITSTATUS = sig + 128 */
 						rcode = WEXITSTATUS(status);
+						IF_HAS_KEYWORDS(if (fg_pipe->pi_inverted) rcode = !rcode;)
 						/* bash prints killer signal's name for *last*
 						 * process in pipe (prints just newline for SIGINT).
 						 * Mimic this. Example: "sleep 5" + (^\ or kill -QUIT)
@@ -4035,11 +3645,7 @@ static int checkjobs(struct pipe* fg_pipe)
 						if (WIFSIGNALED(status)) {
 							int sig = WTERMSIG(status);
 							printf("%s\n", sig == SIGINT ? "" : get_signame(sig));
-							/* TODO: MIPS has 128 sigs (1..128), what if sig==128 here?
-							 * Maybe we need to use sig | 128? */
-							rcode = sig + 128;
 						}
-						IF_HAS_KEYWORDS(if (fg_pipe->pi_inverted) rcode = !rcode;)
 					}
 				} else {
 					fg_pipe->cmds[i].is_stopped = 1;
@@ -4144,7 +3750,7 @@ static int checkjobs_and_fg_shell(struct pipe* fg_pipe)
  * backgrounded: cmd &     { list } &
  * subshell:     ( list ) [&]
  */
-static NOINLINE int run_pipe(struct pipe *pi)
+static int run_pipe(struct pipe *pi)
 {
 	static const char *const null_ptr = NULL;
 	int i;
@@ -4228,8 +3834,7 @@ static NOINLINE int run_pipe(struct pipe *pi)
 
 		if (argv[command->assignment_cnt] == NULL) {
 			/* Assignments, but no command */
-			/* Ensure redirects take effect (that is, create files).
-			 * Try "a=t >file": */
+			/* Ensure redirects take effect. Try "a=t >file" */
 			rcode = setup_redirects(command, squirrel);
 			restore_redirects(squirrel);
 			/* Set shell variables */
@@ -4240,11 +3845,6 @@ static NOINLINE int run_pipe(struct pipe *pi)
 				set_local_var(p, /*exp:*/ 0, /*lvl:*/ 0, /*ro:*/ 0);
 				argv++;
 			}
-			/* Redirect error sets $? to 1. Othervise,
-			 * if evaluating assignment value set $?, retain it.
-			 * Try "false; q=`exit 2`; echo $?" - should print 2: */
-			if (rcode == 0)
-				rcode = G.last_exitcode;
 			/* Do we need to flag set_local_var() errors?
 			 * "assignment to readonly var" and "putenv error"
 			 */
@@ -4271,13 +3871,6 @@ static NOINLINE int run_pipe(struct pipe *pi)
 			argv_expanded = expand_strvec_to_strvec(argv + command->assignment_cnt);
 		}
 
-		/* if someone gives us an empty string: `cmd with empty output` */
-		if (!argv_expanded[0]) {
-			free(argv_expanded);
-			debug_leave();
-			return G.last_exitcode;
-		}
-
 		x = find_builtin(argv_expanded[0]);
 #if ENABLE_HUSH_FUNCTIONS
 		funcp = NULL;
@@ -4286,7 +3879,7 @@ static NOINLINE int run_pipe(struct pipe *pi)
 #endif
 		if (x || funcp) {
 			if (!funcp) {
-				if (x->b_function == builtin_exec && argv_expanded[1] == NULL) {
+				if (x->function == builtin_exec && argv_expanded[1] == NULL) {
 					debug_printf("exec with redirects only\n");
 					rcode = setup_redirects(command, NULL);
 					goto clean_up_and_ret1;
@@ -4302,9 +3895,9 @@ static NOINLINE int run_pipe(struct pipe *pi)
 				old_vars = set_vars_and_save_old(new_env);
 				if (!funcp) {
 					debug_printf_exec(": builtin '%s' '%s'...\n",
-						x->b_cmd, argv_expanded[1]);
-					rcode = x->b_function(argv_expanded) & 0xff;
-					fflush_all();
+						x->cmd, argv_expanded[1]);
+					rcode = x->function(argv_expanded) & 0xff;
+					fflush(NULL);
 				}
 #if ENABLE_HUSH_FUNCTIONS
 				else {
@@ -4389,7 +3982,6 @@ static NOINLINE int run_pipe(struct pipe *pi)
 		if (!command->pid) { /* child */
 #if ENABLE_HUSH_JOB
 			disable_restore_tty_pgrp_on_exit();
-			CLEAR_RANDOM_T(&G.random_gen); /* or else $RANDOM repeats in child */
 
 			/* Every child adds itself to new process group
 			 * with pgid == pid_of_first_child_in_pipe */
@@ -4452,7 +4044,7 @@ static NOINLINE int run_pipe(struct pipe *pi)
 		argv_expanded = NULL;
 		if (command->pid < 0) { /* [v]fork failed */
 			/* Clearly indicate, was it fork or vfork */
-			bb_perror_msg(BB_MMU ? "vfork"+1 : "vfork");
+			bb_perror_msg(BB_MMU ? "fork" : "vfork");
 		} else {
 			pi->alive_cmds++;
 #if ENABLE_HUSH_JOB
@@ -4492,30 +4084,30 @@ static void debug_print_tree(struct pipe *pi, int lvl)
 	};
 	static const char *RES[] = {
 		[RES_NONE ] = "NONE" ,
-# if ENABLE_HUSH_IF
+#if ENABLE_HUSH_IF
 		[RES_IF   ] = "IF"   ,
 		[RES_THEN ] = "THEN" ,
 		[RES_ELIF ] = "ELIF" ,
 		[RES_ELSE ] = "ELSE" ,
 		[RES_FI   ] = "FI"   ,
-# endif
-# if ENABLE_HUSH_LOOPS
+#endif
+#if ENABLE_HUSH_LOOPS
 		[RES_FOR  ] = "FOR"  ,
 		[RES_WHILE] = "WHILE",
 		[RES_UNTIL] = "UNTIL",
 		[RES_DO   ] = "DO"   ,
 		[RES_DONE ] = "DONE" ,
-# endif
-# if ENABLE_HUSH_LOOPS || ENABLE_HUSH_CASE
+#endif
+#if ENABLE_HUSH_LOOPS || ENABLE_HUSH_CASE
 		[RES_IN   ] = "IN"   ,
-# endif
-# if ENABLE_HUSH_CASE
+#endif
+#if ENABLE_HUSH_CASE
 		[RES_CASE ] = "CASE" ,
 		[RES_CASE_IN ] = "CASE_IN" ,
 		[RES_MATCH] = "MATCH",
 		[RES_CASE_BODY] = "CASE_BODY",
 		[RES_ESAC ] = "ESAC" ,
-# endif
+#endif
 		[RES_XXXX ] = "XXXX" ,
 		[RES_SNTX ] = "SNTX" ,
 	};
@@ -4523,9 +4115,9 @@ static void debug_print_tree(struct pipe *pi, int lvl)
 		"{}",
 		"()",
 		"[noglob]",
-# if ENABLE_HUSH_FUNCTIONS
+#if ENABLE_HUSH_FUNCTIONS
 		"func()",
-# endif
+#endif
 	};
 
 	int pin, prn;
@@ -4543,15 +4135,9 @@ static void debug_print_tree(struct pipe *pi, int lvl)
 					lvl*2, "", prn,
 					command->assignment_cnt);
 			if (command->group) {
-				fprintf(stderr, " group %s: (argv=%p)%s%s\n",
+				fprintf(stderr, " group %s: (argv=%p)\n",
 						CMDTYPE[command->cmd_type],
-						argv
-# if !BB_MMU
-						, " group_as_string:", command->group_as_string
-# else
-						, "", ""
-# endif
-				);
+						argv);
 				debug_print_tree(command->group, lvl+1);
 				prn++;
 				continue;
@@ -4567,7 +4153,7 @@ static void debug_print_tree(struct pipe *pi, int lvl)
 		pin++;
 	}
 }
-#endif /* debug_print_tree */
+#endif
 
 /* NB: called by pseudo_exec, and therefore must not modify any
  * global data until exec/_exit (we can be a child after vfork!) */
@@ -4827,8 +4413,6 @@ static int run_list(struct pipe *pi)
 				if (G.run_list_level == 1)
 					insert_bg_job(pi);
 #endif
-				/* Last command's pid goes to $! */
-				G.last_bg_pid = pi->cmds[pi->num_cmds - 1].pid;
 				G.last_exitcode = rcode = EXIT_SUCCESS;
 				debug_printf_exec(": cmd&: exitcode EXIT_SUCCESS\n");
 			} else {
@@ -5043,25 +4627,25 @@ struct reserved_combo {
 };
 enum {
 	FLAG_END   = (1 << RES_NONE ),
-# if ENABLE_HUSH_IF
+#if ENABLE_HUSH_IF
 	FLAG_IF    = (1 << RES_IF   ),
 	FLAG_THEN  = (1 << RES_THEN ),
 	FLAG_ELIF  = (1 << RES_ELIF ),
 	FLAG_ELSE  = (1 << RES_ELSE ),
 	FLAG_FI    = (1 << RES_FI   ),
-# endif
-# if ENABLE_HUSH_LOOPS
+#endif
+#if ENABLE_HUSH_LOOPS
 	FLAG_FOR   = (1 << RES_FOR  ),
 	FLAG_WHILE = (1 << RES_WHILE),
 	FLAG_UNTIL = (1 << RES_UNTIL),
 	FLAG_DO    = (1 << RES_DO   ),
 	FLAG_DONE  = (1 << RES_DONE ),
 	FLAG_IN    = (1 << RES_IN   ),
-# endif
-# if ENABLE_HUSH_CASE
+#endif
+#if ENABLE_HUSH_CASE
 	FLAG_MATCH = (1 << RES_MATCH),
 	FLAG_ESAC  = (1 << RES_ESAC ),
-# endif
+#endif
 	FLAG_START = (1 << RES_XXXX ),
 };
 
@@ -5073,26 +4657,26 @@ static const struct reserved_combo* match_reserved_word(o_string *word)
 	 * FLAG_START means the word must start a new compound list.
 	 */
 	static const struct reserved_combo reserved_list[] = {
-# if ENABLE_HUSH_IF
+#if ENABLE_HUSH_IF
 		{ "!",     RES_NONE,  NOT_ASSIGNMENT , 0 },
 		{ "if",    RES_IF,    WORD_IS_KEYWORD, FLAG_THEN | FLAG_START },
 		{ "then",  RES_THEN,  WORD_IS_KEYWORD, FLAG_ELIF | FLAG_ELSE | FLAG_FI },
 		{ "elif",  RES_ELIF,  WORD_IS_KEYWORD, FLAG_THEN },
 		{ "else",  RES_ELSE,  WORD_IS_KEYWORD, FLAG_FI   },
 		{ "fi",    RES_FI,    NOT_ASSIGNMENT , FLAG_END  },
-# endif
-# if ENABLE_HUSH_LOOPS
+#endif
+#if ENABLE_HUSH_LOOPS
 		{ "for",   RES_FOR,   NOT_ASSIGNMENT , FLAG_IN | FLAG_DO | FLAG_START },
 		{ "while", RES_WHILE, WORD_IS_KEYWORD, FLAG_DO | FLAG_START },
 		{ "until", RES_UNTIL, WORD_IS_KEYWORD, FLAG_DO | FLAG_START },
 		{ "in",    RES_IN,    NOT_ASSIGNMENT , FLAG_DO   },
 		{ "do",    RES_DO,    WORD_IS_KEYWORD, FLAG_DONE },
 		{ "done",  RES_DONE,  NOT_ASSIGNMENT , FLAG_END  },
-# endif
-# if ENABLE_HUSH_CASE
+#endif
+#if ENABLE_HUSH_CASE
 		{ "case",  RES_CASE,  NOT_ASSIGNMENT , FLAG_MATCH | FLAG_START },
 		{ "esac",  RES_ESAC,  NOT_ASSIGNMENT , FLAG_END  },
-# endif
+#endif
 	};
 	const struct reserved_combo *r;
 
@@ -5106,11 +4690,11 @@ static const struct reserved_combo* match_reserved_word(o_string *word)
  */
 static int reserved_word(o_string *word, struct parse_context *ctx)
 {
-# if ENABLE_HUSH_CASE
+#if ENABLE_HUSH_CASE
 	static const struct reserved_combo reserved_match = {
 		"",        RES_MATCH, NOT_ASSIGNMENT , FLAG_MATCH | FLAG_ESAC
 	};
-# endif
+#endif
 	const struct reserved_combo *r;
 
 	if (word->o_quoted)
@@ -5120,12 +4704,12 @@ static int reserved_word(o_string *word, struct parse_context *ctx)
 		return 0;
 
 	debug_printf("found reserved word %s, res %d\n", r->literal, r->res);
-# if ENABLE_HUSH_CASE
+#if ENABLE_HUSH_CASE
 	if (r->res == RES_IN && ctx->ctx_res_w == RES_CASE_IN) {
 		/* "case word IN ..." - IN part starts first MATCH part */
 		r = &reserved_match;
 	} else
-# endif
+#endif
 	if (r->flag == 0) { /* '!' */
 		if (ctx->ctx_inverted) { /* bash doesn't accept '! ! true' */
 			syntax_error("! ! command");
@@ -5166,19 +4750,19 @@ static int reserved_word(o_string *word, struct parse_context *ctx)
 		old = ctx->stack;
 		old->command->group = ctx->list_head;
 		old->command->cmd_type = CMD_NORMAL;
-# if !BB_MMU
+#if !BB_MMU
 		o_addstr(&old->as_string, ctx->as_string.data);
 		o_free_unsafe(&ctx->as_string);
 		old->command->group_as_string = xstrdup(old->as_string.data);
 		debug_printf_parse("pop, remembering as:'%s'\n",
 				old->command->group_as_string);
-# endif
+#endif
 		*ctx = *old;   /* physical copy */
 		free(old);
 	}
 	return 1;
 }
-#endif /* HAS_KEYWORDS */
+#endif
 
 /* Word is complete, look at it and update parsing context.
  * Normal return is 0. Syntax errors return 1.
@@ -5581,16 +5165,19 @@ static int fetch_heredocs(int heredoc_cnt, struct parse_context *ctx, struct in_
 
 
 #if ENABLE_HUSH_TICK
-static FILE *generate_stream_from_string(const char *s, pid_t *pid_p)
+static FILE *generate_stream_from_string(const char *s)
 {
-	pid_t pid;
-	int channel[2];
-# if !BB_MMU
-	char **to_free = NULL;
-# endif
+	FILE *pf;
+	int pid, channel[2];
+#if !BB_MMU
+	char **to_free;
+#endif
 
 	xpipe(channel);
-	pid = BB_MMU ? xfork() : xvfork();
+	pid = BB_MMU ? fork() : vfork();
+	if (pid < 0)
+		bb_perror_msg_and_die(BB_MMU ? "fork" : "vfork");
+
 	if (pid == 0) { /* child */
 		disable_restore_tty_pgrp_on_exit();
 		/* Process substitution is not considered to be usual
@@ -5602,7 +5189,6 @@ static FILE *generate_stream_from_string(const char *s, pid_t *pid_p)
 			+ (1 << SIGTTIN)
 			+ (1 << SIGTTOU)
 			, SIG_IGN);
-		CLEAR_RANDOM_T(&G.random_gen); /* or else $RANDOM repeats in child */
 		close(channel[0]); /* NB: close _first_, then move fd! */
 		xmove_fd(channel[1], 1);
 		/* Prevent it from trying to handle ctrl-z etc */
@@ -5648,11 +5234,11 @@ static FILE *generate_stream_from_string(const char *s, pid_t *pid_p)
 			builtin_trap((char**)argv);
 			exit(0); /* not _exit() - we need to fflush */
 		}
-# if BB_MMU
+#if BB_MMU
 		reset_traps_to_defaults();
 		parse_and_run_string(s);
 		_exit(G.last_exitcode);
-# else
+#else
 	/* We re-execute after vfork on NOMMU. This makes this script safe:
 	 * yes "0123456789012345678901234567890" | dd bs=32 count=64k >BIG
 	 * huge=`cat BIG` # was blocking here forever
@@ -5663,36 +5249,37 @@ static FILE *generate_stream_from_string(const char *s, pid_t *pid_p)
 				G.global_argv[0],
 				G.global_argv + 1,
 				NULL);
-# endif
+#endif
 	}
 
 	/* parent */
-	*pid_p = pid;
-# if ENABLE_HUSH_FAST
+#if ENABLE_HUSH_FAST
 	G.count_SIGCHLD++;
 //bb_error_msg("[%d] fork in generate_stream_from_string: G.count_SIGCHLD:%d G.handled_SIGCHLD:%d", getpid(), G.count_SIGCHLD, G.handled_SIGCHLD);
-# endif
+#endif
 	enable_restore_tty_pgrp_on_exit();
-# if !BB_MMU
+#if !BB_MMU
 	free(to_free);
-# endif
+#endif
 	close(channel[1]);
-	close_on_exec_on(channel[0]);
-	return xfdopen_for_read(channel[0]);
+	pf = fdopen(channel[0], "r");
+	return pf;
 }
 
 /* Return code is exit status of the process that is run. */
 static int process_command_subs(o_string *dest, const char *s)
 {
-	FILE *fp;
+	FILE *pf;
 	struct in_str pipe_str;
-	pid_t pid;
-	int status, ch, eol_cnt;
+	int ch, eol_cnt;
 
-	fp = generate_stream_from_string(s, &pid);
+	pf = generate_stream_from_string(s);
+	if (pf == NULL)
+		return 1;
+	close_on_exec_on(fileno(pf));
 
 	/* Now send results of command back into original context */
-	setup_file_in_str(&pipe_str, fp);
+	setup_file_in_str(&pipe_str, pf);
 	eol_cnt = 0;
 	while ((ch = i_getch(&pipe_str)) != EOF) {
 		if (ch == '\n') {
@@ -5706,21 +5293,19 @@ static int process_command_subs(o_string *dest, const char *s)
 		o_addQchr(dest, ch);
 	}
 
-	debug_printf("done reading from `cmd` pipe, closing it\n");
-	fclose(fp);
-	/* We need to extract exitcode. Test case
-	 * "true; echo `sleep 1; false` $?"
-	 * should print 1 */
-	safe_waitpid(pid, &status, 0);
-	debug_printf("child exited. returning its exitcode:%d\n", WEXITSTATUS(status));
-	return WEXITSTATUS(status);
+	debug_printf("done reading from pipe, pclose()ing\n");
+	/* Note: we got EOF, and we just close the read end of the pipe.
+	 * We do not wait for the `cmd` child to terminate. bash and ash do.
+	 * Try these:
+	 * echo `echo Hi; exec 1>&-; sleep 2` - bash waits 2 sec
+	 * `false`; echo $? - bash outputs "1"
+	 */
+	fclose(pf);
+	debug_printf("closed FILE from child. return 0\n");
+	return 0;
 }
-#endif /* ENABLE_HUSH_TICK */
-
-#if !ENABLE_HUSH_FUNCTIONS
-#define parse_group(dest, ctx, input, ch) \
-	parse_group(ctx, input, ch)
 #endif
+
 static int parse_group(o_string *dest, struct parse_context *ctx,
 	struct in_str *input, int ch)
 {
@@ -5764,8 +5349,6 @@ static int parse_group(o_string *dest, struct parse_context *ctx,
 		goto skip;
 	}
 #endif
-
-#if 0 /* Prevented by caller */
 	if (command->argv /* word [word]{... */
 	 || dest->length /* word{... */
 	 || dest->o_quoted /* ""{... */
@@ -5775,7 +5358,6 @@ static int parse_group(o_string *dest, struct parse_context *ctx,
 			"syntax error, groups and arglists don't mix\n");
 		return 1;
 	}
-#endif
 
 #if ENABLE_HUSH_FUNCTIONS
  skip:
@@ -5795,9 +5377,7 @@ static int parse_group(o_string *dest, struct parse_context *ctx,
 	}
 
 	{
-#if BB_MMU
-# define as_string NULL
-#else
+#if !BB_MMU
 		char *as_string = NULL;
 #endif
 		pipe_list = parse_stream(&as_string, input, endch);
@@ -5808,8 +5388,9 @@ static int parse_group(o_string *dest, struct parse_context *ctx,
 		/* empty ()/{} or parse error? */
 		if (!pipe_list || pipe_list == ERR_PTR) {
 			/* parse_stream already emitted error msg */
-			if (!BB_MMU)
-				free(as_string);
+#if !BB_MMU
+			free(as_string);
+#endif
 			debug_printf_parse("parse_group return 1: "
 				"parse_stream returned %p\n", pipe_list);
 			return 1;
@@ -5821,14 +5402,13 @@ static int parse_group(o_string *dest, struct parse_context *ctx,
 		debug_printf_parse("end of group, remembering as:'%s'\n",
 				command->group_as_string);
 #endif
-#undef as_string
 	}
 	debug_printf_parse("parse_group return 0\n");
 	return 0;
 	/* command remains "open", available for possible redirects */
 }
 
-#if ENABLE_HUSH_TICK || ENABLE_SH_MATH_SUPPORT || ENABLE_HUSH_DOLLAR_OPS
+#if ENABLE_HUSH_TICK || ENABLE_SH_MATH_SUPPORT
 /* Subroutines for copying $(...) and `...` things */
 static void add_till_backquote(o_string *dest, struct in_str *input);
 /* '...' */
@@ -5918,44 +5498,29 @@ static void add_till_backquote(o_string *dest, struct in_str *input)
  * echo $(echo '(TEST)' BEST)           (TEST) BEST
  * echo $(echo 'TEST)' BEST)            TEST) BEST
  * echo $(echo \(\(TEST\) BEST)         ((TEST) BEST
- *
- * Also adapted to eat ${var%...} and $((...)) constructs, since ... part
- * can contain arbitrary constructs, just like $(cmd).
- * In bash compat mode, it needs to also be able to stop on '}' or ':'
- * for ${var:N[:M]} parsing.
  */
-#define DOUBLE_CLOSE_CHAR_FLAG 0x80
-static int add_till_closing_bracket(o_string *dest, struct in_str *input, unsigned end_ch)
+static void add_till_closing_paren(o_string *dest, struct in_str *input, bool dbl)
 {
-	int ch;
-	char dbl = end_ch & DOUBLE_CLOSE_CHAR_FLAG;
-# if ENABLE_HUSH_BASH_COMPAT
-	char end_char2 = end_ch >> 8;
-# endif
-	end_ch &= (DOUBLE_CLOSE_CHAR_FLAG - 1);
-
+	int count = 0;
 	while (1) {
-		ch = i_getch(input);
+		int ch = i_getch(input);
 		if (ch == EOF) {
-			syntax_error_unterm_ch(end_ch);
+			syntax_error_unterm_ch(')');
 			/*xfunc_die(); - redundant */
 		}
-		if (ch == end_ch  IF_HUSH_BASH_COMPAT( || ch == end_char2)) {
-			if (!dbl)
-				break;
-			/* we look for closing )) of $((EXPR)) */
-			if (i_peek(input) == end_ch) {
-				i_getch(input); /* eat second ')' */
-				break;
+		if (ch == '(')
+			count++;
+		if (ch == ')') {
+			if (--count < 0) {
+				if (!dbl)
+					break;
+				if (i_peek(input) == ')') {
+					i_getch(input);
+					break;
+				}
 			}
 		}
 		o_addchr(dest, ch);
-		if (ch == '(' || ch == '{') {
-			ch = (ch == '(' ? ')' : '}');
-			add_till_closing_bracket(dest, input, ch);
-			o_addchr(dest, ch);
-			continue;
-		}
 		if (ch == '\'') {
 			add_till_single_quote(dest, input);
 			o_addchr(dest, ch);
@@ -5963,11 +5528,6 @@ static int add_till_closing_bracket(o_string *dest, struct in_str *input, unsign
 		}
 		if (ch == '"') {
 			add_till_double_quote(dest, input);
-			o_addchr(dest, ch);
-			continue;
-		}
-		if (ch == '`') {
-			add_till_backquote(dest, input);
 			o_addchr(dest, ch);
 			continue;
 		}
@@ -5982,24 +5542,22 @@ static int add_till_closing_bracket(o_string *dest, struct in_str *input, unsign
 			continue;
 		}
 	}
-	return ch;
 }
-#endif /* ENABLE_HUSH_TICK || ENABLE_SH_MATH_SUPPORT || ENABLE_HUSH_DOLLAR_OPS */
+#endif /* ENABLE_HUSH_TICK || ENABLE_SH_MATH_SUPPORT */
 
 /* Return code: 0 for OK, 1 for syntax error */
 #if BB_MMU
-#define parse_dollar(as_string, dest, input) \
-	parse_dollar(dest, input)
-#define as_string NULL
+#define handle_dollar(as_string, dest, input) \
+	handle_dollar(dest, input)
 #endif
-static int parse_dollar(o_string *as_string,
+static int handle_dollar(o_string *as_string,
 		o_string *dest,
 		struct in_str *input)
 {
 	int ch = i_peek(input);  /* first character after the $ */
 	unsigned char quote_mask = dest->o_escape ? 0x80 : 0;
 
-	debug_printf_parse("parse_dollar entered: ch='%c'\n", ch);
+	debug_printf_parse("handle_dollar entered: ch='%c'\n", ch);
 	if (isalpha(ch)) {
 		ch = i_getch(input);
 		nommu_addchr(as_string, ch);
@@ -6033,95 +5591,92 @@ static int parse_dollar(o_string *as_string,
 	case '@': /* args */
 		goto make_one_char_var;
 	case '{': {
+		bool first_char, all_digits;
+		int expansion;
+
+		ch = i_getch(input);
+		nommu_addchr(as_string, ch);
 		o_addchr(dest, SPECIAL_VAR_SYMBOL);
 
-		ch = i_getch(input); /* eat '{' */
-		nommu_addchr(as_string, ch);
-
-		ch = i_getch(input); /* first char after '{' */
-		nommu_addchr(as_string, ch);
-		/* It should be ${?}, or ${#var},
-		 * or even ${?+subst} - operator acting on a special variable,
-		 * or the beginning of variable name.
-		 */
-		if (!strchr(_SPECIAL_VARS_STR, ch) && !isalnum(ch)) { /* not one of those */
- bad_dollar_syntax:
-			syntax_error_unterm_str("${name}");
-			debug_printf_parse("parse_dollar return 1: unterminated ${name}\n");
-			return 1;
-		}
-		ch |= quote_mask;
-
-		/* It's possible to just call add_till_closing_bracket() at this point.
-		 * However, this regresses some of our testsuite cases
-		 * which check invalid constructs like ${%}.
-		 * Oh well... let's check that the var name part is fine... */
-
+		/* TODO: maybe someone will try to escape the '}' */
+		expansion = 0;
+		first_char = true;
+		all_digits = false;
 		while (1) {
-			unsigned pos;
-
-			o_addchr(dest, ch);
-			debug_printf_parse(": '%c'\n", ch);
-
 			ch = i_getch(input);
 			nommu_addchr(as_string, ch);
-			if (ch == '}')
+			if (ch == '}') {
 				break;
+			}
 
-			if (!isalnum(ch) && ch != '_') {
-				unsigned end_ch;
-				unsigned char last_ch;
+			if (first_char) {
+				if (ch == '#') {
+					/* ${#var}: length of var contents */
+					goto char_ok;
+				}
+				if (isdigit(ch)) {
+					all_digits = true;
+					goto char_ok;
+				}
+				/* They're being verbose and doing ${?} */
+				if (i_peek(input) == '}' && strchr("$!?#*@_", ch))
+					goto char_ok;
+			}
+
+			if (expansion < 2
+			 && (  (all_digits && !isdigit(ch))
+			    || (!all_digits && !isalnum(ch) && ch != '_')
+			    )
+			) {
 				/* handle parameter expansions
 				 * http://www.opengroup.org/onlinepubs/009695399/utilities/xcu_chap02.html#tag_02_06_02
 				 */
-				if (!strchr("%#:-=+?", ch)) /* ${var<bad_char>... */
-					goto bad_dollar_syntax;
-				o_addchr(dest, ch);
-
-				/* Eat everything until closing '}' (or ':') */
-				end_ch = '}';
-				if (ENABLE_HUSH_BASH_COMPAT
-				 && ch == ':'
-				 && !strchr("%#:-=+?"+3, i_peek(input))
-				) {
-					/* It's ${var:N[:M]} thing */
-					end_ch = '}' * 0x100 + ':';
-				}
- again:
-				if (!BB_MMU)
-					pos = dest->length;
-#if ENABLE_HUSH_DOLLAR_OPS
-				last_ch = add_till_closing_bracket(dest, input, end_ch);
-#else
-#error Simple code to only allow ${var} is not implemented
-#endif
-				if (as_string) {
-					o_addstr(as_string, dest->data + pos);
-					o_addchr(as_string, last_ch);
-				}
-
-				if (ENABLE_HUSH_BASH_COMPAT && (end_ch & 0xff00)) {
-					/* close the first block: */
-					o_addchr(dest, SPECIAL_VAR_SYMBOL);
-					/* while parsing N from ${var:N[:M]}... */
-					if ((end_ch & 0xff) == last_ch) {
-						/* ...got ':' - parse the rest */
-						end_ch = '}';
-						goto again;
+				if (first_char)
+					goto case_default;
+				switch (ch) {
+				case ':': /* null modifier */
+					if (expansion == 0) {
+						debug_printf_parse(": null modifier\n");
+						++expansion;
+						break;
 					}
-					/* ...got '}', not ':' - it's ${var:N}! emulate :999999999 */
-					o_addstr(dest, "999999999");
+					goto case_default;
+				case '#': /* remove prefix */
+				case '%': /* remove suffix */
+					if (expansion == 0) {
+						debug_printf_parse(": remove suffix/prefix\n");
+						expansion = 2;
+						break;
+					}
+					goto case_default;
+				case '-': /* default value */
+				case '=': /* assign default */
+				case '+': /* alternative */
+				case '?': /* error indicate */
+					debug_printf_parse(": parameter expansion\n");
+					expansion = 2;
+					break;
+				default:
+				case_default:
+					syntax_error_unterm_str("${name}");
+					debug_printf_parse("handle_dollar return 1: unterminated ${name}\n");
+					return 1;
 				}
-				break;
 			}
-		}
+ char_ok:
+			debug_printf_parse(": '%c'\n", ch);
+			o_addchr(dest, ch | quote_mask);
+			quote_mask = 0;
+			first_char = false;
+		} /* while (1) */
 		o_addchr(dest, SPECIAL_VAR_SYMBOL);
 		break;
 	}
-#if ENABLE_SH_MATH_SUPPORT || ENABLE_HUSH_TICK
+#if (ENABLE_SH_MATH_SUPPORT || ENABLE_HUSH_TICK)
 	case '(': {
-		unsigned pos;
-
+# if !BB_MMU
+		int pos;
+# endif
 		ch = i_getch(input);
 		nommu_addchr(as_string, ch);
 # if ENABLE_SH_MATH_SUPPORT
@@ -6130,14 +5685,17 @@ static int parse_dollar(o_string *as_string,
 			nommu_addchr(as_string, ch);
 			o_addchr(dest, SPECIAL_VAR_SYMBOL);
 			o_addchr(dest, /*quote_mask |*/ '+');
-			if (!BB_MMU)
-				pos = dest->length;
-			add_till_closing_bracket(dest, input, ')' | DOUBLE_CLOSE_CHAR_FLAG);
+#  if !BB_MMU
+			pos = dest->length;
+#  endif
+			add_till_closing_paren(dest, input, true);
+#  if !BB_MMU
 			if (as_string) {
 				o_addstr(as_string, dest->data + pos);
 				o_addchr(as_string, ')');
 				o_addchr(as_string, ')');
 			}
+#  endif
 			o_addchr(dest, SPECIAL_VAR_SYMBOL);
 			break;
 		}
@@ -6145,13 +5703,16 @@ static int parse_dollar(o_string *as_string,
 # if ENABLE_HUSH_TICK
 		o_addchr(dest, SPECIAL_VAR_SYMBOL);
 		o_addchr(dest, quote_mask | '`');
-		if (!BB_MMU)
-			pos = dest->length;
-		add_till_closing_bracket(dest, input, ')');
+#  if !BB_MMU
+		pos = dest->length;
+#  endif
+		add_till_closing_paren(dest, input, false);
+#  if !BB_MMU
 		if (as_string) {
 			o_addstr(as_string, dest->data + pos);
-			o_addchr(as_string, ')');
+			o_addchr(as_string, '`');
 		}
+#  endif
 		o_addchr(dest, SPECIAL_VAR_SYMBOL);
 # endif
 		break;
@@ -6174,15 +5735,13 @@ static int parse_dollar(o_string *as_string,
 	default:
 		o_addQchr(dest, '$');
 	}
-	debug_printf_parse("parse_dollar return 0\n");
+	debug_printf_parse("handle_dollar return 0\n");
 	return 0;
-#undef as_string
 }
 
 #if BB_MMU
 #define parse_stream_dquoted(as_string, dest, input, dquote_end) \
 	parse_stream_dquoted(dest, input, dquote_end)
-#define as_string NULL
 #endif
 static int parse_stream_dquoted(o_string *as_string,
 		o_string *dest,
@@ -6211,7 +5770,7 @@ static int parse_stream_dquoted(o_string *as_string,
 	if (ch != '\n') {
 		next = i_peek(input);
 	}
-	debug_printf_parse("\" ch=%c (%d) escape=%d\n",
+	debug_printf_parse(": ch=%c (%d) escape=%d\n",
 					ch, ch, dest->o_escape);
 	if (ch == '\\') {
 		if (next == EOF) {
@@ -6237,16 +5796,16 @@ static int parse_stream_dquoted(o_string *as_string,
 		goto again;
 	}
 	if (ch == '$') {
-		if (parse_dollar(as_string, dest, input) != 0) {
+		if (handle_dollar(as_string, dest, input) != 0) {
 			debug_printf_parse("parse_stream_dquoted return 1: "
-					"parse_dollar returned non-0\n");
+					"handle_dollar returned non-0\n");
 			return 1;
 		}
 		goto again;
 	}
 #if ENABLE_HUSH_TICK
 	if (ch == '`') {
-		//unsigned pos = dest->length;
+		//int pos = dest->length;
 		o_addchr(dest, SPECIAL_VAR_SYMBOL);
 		o_addchr(dest, 0x80 | '`');
 		add_till_backquote(dest, input);
@@ -6264,7 +5823,6 @@ static int parse_stream_dquoted(o_string *as_string,
 		dest->o_assignment = DEFINITELY_ASSIGNMENT;
 	}
 	goto again;
-#undef as_string
 }
 
 /*
@@ -6292,14 +5850,9 @@ static struct pipe *parse_stream(char **pstring,
 			end_trigger ? end_trigger : 'X');
 	debug_enter();
 
-	/* If very first arg is "" or '', dest.data may end up NULL.
-	 * Preventing this: */
-	o_addchr(&dest, '\0');
-	dest.length = 0;
-
 	G.ifs = get_local_var_value("IFS");
 	if (G.ifs == NULL)
-		G.ifs = defifs;
+		G.ifs = " \t\n";
 
  reset:
 #if ENABLE_HUSH_INTERACTIVE
@@ -6369,29 +5922,10 @@ static struct pipe *parse_stream(char **pstring,
 			return pi;
 		}
 		nommu_addchr(&ctx.as_string, ch);
-
-		next = '\0';
-		if (ch != '\n')
-			next = i_peek(input);
-
-		is_special = "{}<>;&|()#'" /* special outside of "str" */
-				"\\$\"" IF_HUSH_TICK("`"); /* always special */
-		/* Are { and } special here? */
-		if (ctx.command->argv /* word [word]{... - non-special */
-		 || dest.length       /* word{... - non-special */
-		 || dest.o_quoted     /* ""{... - non-special */
-		 || (next != ';'            /* }; - special */
-		    && next != ')'          /* }) - special */
-		    && next != '&'          /* }& and }&& ... - special */
-		    && next != '|'          /* }|| ... - special */
-		    && !strchr(G.ifs, next) /* {word - non-special */
-		    )
-		) {
-			/* They are not special, skip "{}" */
-			is_special += 2;
-		}
-		is_special = strchr(is_special, ch);
 		is_ifs = strchr(G.ifs, ch);
+		is_special = strchr("<>;&|(){}#'" /* special outside of "str" */
+				"\\$\"" IF_HUSH_TICK("`") /* always special */
+				, ch);
 
 		if (!is_special && !is_ifs) { /* ordinary char */
  ordinary_char:
@@ -6502,6 +6036,11 @@ static struct pipe *parse_stream(char **pstring,
 		if (is_ifs)
 			continue;
 
+		next = '\0';
+		if (ch != '\n') {
+			next = i_peek(input);
+		}
+
 		/* Catch <, > before deciding whether this word is
 		 * an assignment. a=1 2>z b=2: b=2 is still assignment */
 		switch (ch) {
@@ -6593,18 +6132,17 @@ static struct pipe *parse_stream(char **pstring,
 				/* Example: echo Hello \2>file
 				 * we need to know that word 2 is quoted */
 				dest.o_quoted = 1;
-			}
+			} else {
 #if !BB_MMU
-			else {
 				/* It's "\<newline>". Remove trailing '\' from ctx.as_string */
 				ctx.as_string.data[--ctx.as_string.length] = '\0';
-			}
 #endif
+			}
 			break;
 		case '$':
-			if (parse_dollar(&ctx.as_string, &dest, input) != 0) {
+			if (handle_dollar(&ctx.as_string, &dest, input) != 0) {
 				debug_printf_parse("parse_stream parse error: "
-					"parse_dollar returned non-0\n");
+					"handle_dollar returned non-0\n");
 				goto parse_error;
 			}
 			break;
@@ -6630,16 +6168,19 @@ static struct pipe *parse_stream(char **pstring,
 			break;
 #if ENABLE_HUSH_TICK
 		case '`': {
-			unsigned pos;
-
+#if !BB_MMU
+			int pos;
+#endif
 			o_addchr(&dest, SPECIAL_VAR_SYMBOL);
 			o_addchr(&dest, '`');
+#if !BB_MMU
 			pos = dest.length;
+#endif
 			add_till_backquote(&dest, input);
-# if !BB_MMU
+#if !BB_MMU
 			o_addstr(&ctx.as_string, dest.data + pos);
 			o_addchr(&ctx.as_string, '`');
-# endif
+#endif
 			o_addchr(&dest, SPECIAL_VAR_SYMBOL);
 			//debug_printf_subst("SUBST RES3 '%s'\n", dest.data + pos);
 			break;
@@ -6703,9 +6244,6 @@ static struct pipe *parse_stream(char **pstring,
 				 * with redirect_opt_num(), but bash doesn't do it.
 				 * "echo foo 2| cat" yields "foo 2". */
 				done_command(&ctx);
-#if !BB_MMU
-				o_reset_to_empty_unquoted(&ctx.as_string);
-#endif
 			}
 			goto new_cmd;
 		case '(':
@@ -6801,26 +6339,15 @@ static struct pipe *parse_stream(char **pstring,
  */
 static void parse_and_run_stream(struct in_str *inp, int end_trigger)
 {
-	/* Why we need empty flag?
-	 * An obscure corner case "false; ``; echo $?":
-	 * empty command in `` should still set $? to 0.
-	 * But we can't just set $? to 0 at the start,
-	 * this breaks "false; echo `echo $?`" case.
-	 */
-	bool empty = 1;
 	while (1) {
 		struct pipe *pipe_list;
 
 		pipe_list = parse_stream(NULL, inp, end_trigger);
-		if (!pipe_list) { /* EOF */
-			if (empty)
-				G.last_exitcode = 0;
+		if (!pipe_list) /* EOF */
 			break;
-		}
 		debug_print_tree(pipe_list, 0);
 		debug_printf_exec("parse_and_run_stream: run_and_free_list\n");
 		run_and_free_list(pipe_list);
-		empty = 0;
 	}
 }
 
@@ -6839,17 +6366,10 @@ static void parse_and_run_file(FILE *f)
 }
 
 /* Called a few times only (or even once if "sh -c") */
-static void init_sigmasks(void)
+static void block_signals(int second_time)
 {
 	unsigned sig;
 	unsigned mask;
-	sigset_t old_blocked_set;
-
-	if (!G.inherited_set_is_saved) {
-		sigprocmask(SIG_SETMASK, NULL, &G.blocked_set);
-		G.inherited_set = G.blocked_set;
-	}
-	old_blocked_set = G.blocked_set;
 
 	mask = (1 << SIGQUIT);
 	if (G_interactive_fd) {
@@ -6859,6 +6379,8 @@ static void init_sigmasks(void)
 	}
 	G.non_DFL_mask = mask;
 
+	if (!second_time)
+		sigprocmask(SIG_SETMASK, NULL, &G.blocked_set);
 	sig = 0;
 	while (mask) {
 		if (mask & 1)
@@ -6868,21 +6390,18 @@ static void init_sigmasks(void)
 	}
 	sigdelset(&G.blocked_set, SIGCHLD);
 
-	if (memcmp(&old_blocked_set, &G.blocked_set, sizeof(old_blocked_set)) != 0)
-		sigprocmask(SIG_SETMASK, &G.blocked_set, NULL);
-
+	sigprocmask(SIG_SETMASK, &G.blocked_set,
+			second_time ? NULL : &G.inherited_set);
 	/* POSIX allows shell to re-enable SIGCHLD
 	 * even if it was SIG_IGN on entry */
 #if ENABLE_HUSH_FAST
 	G.count_SIGCHLD++; /* ensure it is != G.handled_SIGCHLD */
-	if (!G.inherited_set_is_saved)
+	if (!second_time)
 		signal(SIGCHLD, SIGCHLD_handler);
 #else
-	if (!G.inherited_set_is_saved)
+	if (!second_time)
 		signal(SIGCHLD, SIG_DFL);
 #endif
-
-	G.inherited_set_is_saved = 1;
 }
 
 #if ENABLE_HUSH_JOB
@@ -6944,13 +6463,14 @@ int hush_main(int argc, char **argv)
 		.flg_export = 1,
 		.flg_read_only = 1,
 	};
+	int signal_mask_is_inited = 0;
 	int opt;
 	unsigned builtin_argc;
 	char **e;
 	struct variable *cur_var;
 
 	INIT_G();
-	if (EXIT_SUCCESS) /* if EXIT_SUCCESS == 0, it is already done */
+	if (EXIT_SUCCESS) /* if EXIT_SUCCESS == 0, is already done */
 		G.last_exitcode = EXIT_SUCCESS;
 #if !BB_MMU
 	G.argv0_for_re_execing = argv[0];
@@ -6990,7 +6510,7 @@ int hush_main(int argc, char **argv)
 	 * MACHTYPE=i386-pc-linux-gnu
 	 * OSTYPE=linux-gnu
 	 * HOSTNAME=<xxxxxxxxxx>
-	 * PPID=<NNNNN> - we also do it elsewhere
+	 * PPID=<NNNNN>
 	 * EUID=<NNNNN>
 	 * UID=<NNNNN>
 	 * GROUPS=()
@@ -7034,9 +6554,10 @@ int hush_main(int argc, char **argv)
 	}
 
 	/* Shell is non-interactive at first. We need to call
-	 * init_sigmasks() if we are going to execute "sh <script>",
+	 * block_signals(0) if we are going to execute "sh <script>",
 	 * "sh -c <cmds>" or login shell's /etc/profile and friends.
-	 * If we later decide that we are interactive, we run init_sigmasks()
+	 * If we later decide that we are interactive, we run block_signals(0)
+	 * (or re-run block_signals(1) if we ran block_signals(0) before)
 	 * in order to intercept (more) signals.
 	 */
 
@@ -7060,29 +6581,27 @@ int hush_main(int argc, char **argv)
 			 * sh ... -c 'script'
 			 * sh ... -c 'script' ARG0 [ARG1...]
 			 * On NOMMU, if builtin_argc != 0,
-			 * sh ... -c 'builtin' BARGV... "" ARG0 [ARG1...]
+			 * sh ... -c 'builtin' [BARGV...] "" ARG0 [ARG1...]
 			 * "" needs to be replaced with NULL
 			 * and BARGV vector fed to builtin function.
-			 * Note: the form without ARG0 never happens:
-			 * sh ... -c 'builtin' BARGV... ""
+			 * Note: this form never happens:
+			 * sh ... -c 'builtin' [BARGV...] ""
 			 */
-			if (!G.root_pid) {
+			if (!G.root_pid)
 				G.root_pid = getpid();
-				G.root_ppid = getppid();
-			}
 			G.global_argv = argv + optind;
 			G.global_argc = argc - optind;
 			if (builtin_argc) {
 				/* -c 'builtin' [BARGV...] "" ARG0 [ARG1...] */
 				const struct built_in_command *x;
 
-				init_sigmasks();
+				block_signals(0); /* 0: called 1st time */
 				x = find_builtin(optarg);
 				if (x) { /* paranoia */
 					G.global_argc -= builtin_argc; /* skip [BARGV...] "" */
 					G.global_argv += builtin_argc;
 					G.global_argv[-1] = NULL; /* replace "" */
-					G.last_exitcode = x->b_function(argv + optind - 1);
+					G.last_exitcode = x->function(argv + optind - 1);
 				}
 				goto final_return;
 			}
@@ -7090,9 +6609,9 @@ int hush_main(int argc, char **argv)
 				/* -c 'script' (no params): prevent empty $0 */
 				G.global_argv--; /* points to argv[i] of 'script' */
 				G.global_argv[0] = argv[0];
-				G.global_argc++;
+				G.global_argc--;
 			} /* else -c 'script' ARG0 [ARG1...]: $0 is ARG0 */
-			init_sigmasks();
+			block_signals(0); /* 0: called 1st time */
 			parse_and_run_string(optarg);
 			goto final_return;
 		case 'i':
@@ -7106,40 +6625,21 @@ int hush_main(int argc, char **argv)
 			break;
 #if !BB_MMU
 		case '<': /* "big heredoc" support */
-			full_write1_str(optarg);
+			full_write(STDOUT_FILENO, optarg, strlen(optarg));
 			_exit(0);
-		case '$': {
-			unsigned long long empty_trap_mask;
-
+		case '$':
 			G.root_pid = bb_strtou(optarg, &optarg, 16);
-			optarg++;
-			G.root_ppid = bb_strtou(optarg, &optarg, 16);
 			optarg++;
 			G.last_bg_pid = bb_strtou(optarg, &optarg, 16);
 			optarg++;
 			G.last_exitcode = bb_strtou(optarg, &optarg, 16);
 			optarg++;
 			builtin_argc = bb_strtou(optarg, &optarg, 16);
-			optarg++;
-			empty_trap_mask = bb_strtoull(optarg, &optarg, 16);
-			if (empty_trap_mask != 0) {
-				int sig;
-				init_sigmasks();
-				G.traps = xzalloc(sizeof(G.traps[0]) * NSIG);
-				for (sig = 1; sig < NSIG; sig++) {
-					if (empty_trap_mask & (1LL << sig)) {
-						G.traps[sig] = xzalloc(1); /* == xstrdup(""); */
-						sigaddset(&G.blocked_set, sig);
-					}
-				}
-				sigprocmask(SIG_SETMASK, &G.blocked_set, NULL);
-			}
 # if ENABLE_HUSH_LOOPS
 			optarg++;
 			G.depth_of_loop = bb_strtou(optarg, &optarg, 16);
 # endif
 			break;
-		}
 		case 'R':
 		case 'V':
 			set_local_var(xstrdup(optarg), /*exp:*/ 0, /*lvl:*/ 0, /*ro:*/ opt == 'R');
@@ -7170,10 +6670,8 @@ int hush_main(int argc, char **argv)
 		}
 	} /* option parsing loop */
 
-	if (!G.root_pid) {
+	if (!G.root_pid)
 		G.root_pid = getpid();
-		G.root_ppid = getppid();
-	}
 
 	/* If we are login shell... */
 	if (argv[0] && argv[0][0] == '-') {
@@ -7182,7 +6680,8 @@ int hush_main(int argc, char **argv)
 		input = fopen_for_read("/etc/profile");
 		if (input != NULL) {
 			close_on_exec_on(fileno(input));
-			init_sigmasks();
+			block_signals(0); /* 0: called 1st time */
+			signal_mask_is_inited = 1;
 			parse_and_run_file(input);
 			fclose(input);
 		}
@@ -7207,7 +6706,8 @@ int hush_main(int argc, char **argv)
 		G.global_argc = argc - optind;
 		input = xfopen_for_read(argv[optind]);
 		close_on_exec_on(fileno(input));
-		init_sigmasks();
+		if (!signal_mask_is_inited)
+			block_signals(0); /* 0: called 1st time */
 		parse_and_run_file(input);
 #if ENABLE_FEATURE_CLEAN_UP
 		fclose(input);
@@ -7216,7 +6716,7 @@ int hush_main(int argc, char **argv)
 	}
 
 	/* Up to here, shell was non-interactive. Now it may become one.
-	 * NB: don't forget to (re)run init_sigmasks() as needed.
+	 * NB: don't forget to (re)run block_signals(0/1) as needed.
 	 */
 
 	/* A shell is interactive if the '-i' flag was given,
@@ -7269,7 +6769,7 @@ int hush_main(int argc, char **argv)
 		}
 
 		/* Block some signals */
-		init_sigmasks();
+		block_signals(signal_mask_is_inited);
 
 		if (G_saved_tty_pgrp) {
 			/* Set other signals to restore saved_tty_pgrp */
@@ -7283,9 +6783,9 @@ int hush_main(int argc, char **argv)
 		/* -1 is special - makes xfuncs longjmp, not exit
 		 * (we reset die_sleep = 0 whereever we [v]fork) */
 		enable_restore_tty_pgrp_on_exit(); /* sets die_sleep = -1 */
-	} else {
-		init_sigmasks();
-	}
+	} else if (!signal_mask_is_inited) {
+		block_signals(0); /* 0: called 1st time */
+	} /* else: block_signals(0) was done before */
 #elif ENABLE_HUSH_INTERACTIVE
 	/* No job control compiled in, only prompt/line editing */
 	if (isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) {
@@ -7300,11 +6800,15 @@ int hush_main(int argc, char **argv)
 	}
 	if (G_interactive_fd) {
 		close_on_exec_on(G_interactive_fd);
+		block_signals(signal_mask_is_inited);
+	} else if (!signal_mask_is_inited) {
+		block_signals(0);
 	}
-	init_sigmasks();
 #else
 	/* We have interactiveness code disabled */
-	init_sigmasks();
+	if (!signal_mask_is_inited) {
+		block_signals(0);
+	}
 #endif
 	/* bash:
 	 * if interactive but not a login shell, sources ~/.bashrc
@@ -7312,13 +6816,10 @@ int hush_main(int argc, char **argv)
 	 */
 
 	if (!ENABLE_FEATURE_SH_EXTRA_QUIET && G_interactive_fd) {
-		/* note: ash and hush share this string */
-		printf("\n\n%s %s\n"
-			IF_HUSH_HELP("Enter 'help' for a list of built-in commands.\n")
-			"\n",
-			bb_banner,
-			"hush - the humble shell"
-		);
+		printf("\n\n%s hush - the humble shell\n", bb_banner);
+		if (ENABLE_HUSH_HELP)
+			puts("Enter 'help' for a list of built-in commands.");
+		puts("");
 	}
 
 	parse_and_run_file(stdin);
@@ -7367,47 +6868,31 @@ static int FAST_FUNC builtin_true(char **argv UNUSED_PARAM)
 	return 0;
 }
 
-static int run_applet_main(char **argv, int (*applet_main_func)(int argc, char **argv))
+static int FAST_FUNC builtin_test(char **argv)
 {
 	int argc = 0;
 	while (*argv) {
 		argc++;
 		argv++;
 	}
-	return applet_main_func(argc, argv - argc);
-}
-
-static int FAST_FUNC builtin_test(char **argv)
-{
-	return run_applet_main(argv, test_main);
+	return test_main(argc, argv - argc);
 }
 
 static int FAST_FUNC builtin_echo(char **argv)
 {
-	return run_applet_main(argv, echo_main);
-}
-
-#if ENABLE_PRINTF
-static int FAST_FUNC builtin_printf(char **argv)
-{
-	return run_applet_main(argv, printf_main);
-}
-#endif
-
-static char **skip_dash_dash(char **argv)
-{
-	argv++;
-	if (argv[0] && argv[0][0] == '-' && argv[0][1] == '-' && argv[0][2] == '\0')
+	int argc = 0;
+	while (*argv) {
+		argc++;
 		argv++;
-	return argv;
+	}
+	return echo_main(argc, argv - argc);
 }
 
 static int FAST_FUNC builtin_eval(char **argv)
 {
 	int rcode = EXIT_SUCCESS;
 
-	argv = skip_dash_dash(argv);
-	if (*argv) {
+	if (*++argv) {
 		char *str = expand_strvec_to_string(argv);
 		/* bash:
 		 * eval "echo Hi; done" ("done" is syntax error):
@@ -7422,10 +6907,7 @@ static int FAST_FUNC builtin_eval(char **argv)
 
 static int FAST_FUNC builtin_cd(char **argv)
 {
-	const char *newdir;
-
-	argv = skip_dash_dash(argv);
-	newdir = argv[0];
+	const char *newdir = argv[1];
 	if (newdir == NULL) {
 		/* bash does nothing (exitcode 0) if HOME is ""; if it's unset,
 		 * bash says "bash: cd: HOME not set" and does nothing
@@ -7449,20 +6931,16 @@ static int FAST_FUNC builtin_cd(char **argv)
 
 static int FAST_FUNC builtin_exec(char **argv)
 {
-	argv = skip_dash_dash(argv);
-	if (argv[0] == NULL)
+	if (*++argv == NULL)
 		return EXIT_SUCCESS; /* bash does this */
-
-	/* Careful: we can end up here after [v]fork. Do not restore
-	 * tty pgrp then, only top-level shell process does that */
-	if (G_saved_tty_pgrp && getpid() == G.root_pid)
-		tcsetpgrp(G_interactive_fd, G_saved_tty_pgrp);
-
-	/* TODO: if exec fails, bash does NOT exit! We do.
-	 * We'll need to undo sigprocmask (it's inside execvp_or_die)
-	 * and tcsetpgrp, and this is inherently racy.
-	 */
-	execvp_or_die(argv);
+	{
+#if !BB_MMU
+		nommu_save_t dummy;
+#endif
+		/* TODO: if exec fails, bash does NOT exit! We do... */
+		pseudo_exec_argv(&dummy, argv, 0, NULL);
+		/* never returns */
+	}
 }
 
 static int FAST_FUNC builtin_exit(char **argv)
@@ -7483,13 +6961,12 @@ static int FAST_FUNC builtin_exit(char **argv)
 	 */
 
 	/* note: EXIT trap is run by hush_exit */
-	argv = skip_dash_dash(argv);
-	if (argv[0] == NULL)
+	if (*++argv == NULL)
 		hush_exit(G.last_exitcode);
 	/* mimic bash: exit 123abc == exit 255 + error msg */
 	xfunc_error_retval = 255;
 	/* bash: exit -2 == exit 254, no error msg */
-	hush_exit(xatoi(argv[0]) & 0xff);
+	hush_exit(xatoi(*argv) & 0xff);
 }
 
 static void print_escaped(const char *s)
@@ -7596,7 +7073,7 @@ static int FAST_FUNC builtin_export(char **argv)
 				putchar('\n');
 #endif
 			}
-			/*fflush_all(); - done after each builtin anyway */
+			/*fflush(stdout); - done after each builtin anyway */
 		}
 		return EXIT_SUCCESS;
 	}
@@ -7641,7 +7118,7 @@ static int FAST_FUNC builtin_trap(char **argv)
 				printf(" %s\n", get_signame(i));
 			}
 		}
-		/*fflush_all(); - done after each builtin anyway */
+		/*fflush(stdout); - done after each builtin anyway */
 		return EXIT_SUCCESS;
 	}
 
@@ -7664,7 +7141,7 @@ static int FAST_FUNC builtin_trap(char **argv)
 			free(G.traps[sig]);
 			G.traps[sig] = xstrdup(new_cmd);
 
-			debug_printf("trap: setting SIG%s (%i) to '%s'\n",
+			debug_printf("trap: setting SIG%s (%i) to '%s'",
 				get_signame(sig), sig, G.traps[sig]);
 
 			/* There is no signal for 0 (EXIT) */
@@ -7817,8 +7294,8 @@ static int FAST_FUNC builtin_help(char **argv UNUSED_PARAM)
 		"Built-in commands:\n"
 		"------------------\n");
 	for (x = bltins1; x != &bltins1[ARRAY_SIZE(bltins1)]; x++) {
-		if (x->b_descr)
-			printf("%-10s%s\n", x->b_cmd, x->b_descr);
+		if (x->descr)
+			printf("%s\t%s\n", x->cmd, x->descr);
 	}
 	bb_putchar('\n');
 	return EXIT_SUCCESS;
@@ -7849,10 +7326,10 @@ static int FAST_FUNC builtin_memleak(char **argv UNUSED_PARAM)
 	void *p;
 	unsigned long l;
 
-# ifdef M_TRIM_THRESHOLD
+#ifdef M_TRIM_THRESHOLD
 	/* Optional. Reduces probability of false positives */
 	malloc_trim(0);
-# endif
+#endif
 	/* Crude attempt to find where "free memory" starts,
 	 * sans fragmentation. */
 	p = malloc(240);
@@ -7885,37 +7362,24 @@ static int FAST_FUNC builtin_pwd(char **argv UNUSED_PARAM)
 
 static int FAST_FUNC builtin_read(char **argv)
 {
-	const char *r;
-	char *opt_n = NULL;
-	char *opt_p = NULL;
-	char *opt_t = NULL;
-	char *opt_u = NULL;
-	int read_flags;
+	char *string;
+	const char *name = "REPLY";
 
-	/* "!": do not abort on errors.
-	 * Option string must start with "sr" to match BUILTIN_READ_xxx
-	 */
-	read_flags = getopt32(argv, "!srn:p:t:u:", &opt_n, &opt_p, &opt_t, &opt_u);
-	if (read_flags == (uint32_t)-1)
-		return EXIT_FAILURE;
-	argv += optind;
-
-	r = shell_builtin_read(set_local_var_from_halves,
-		argv,
-		get_local_var_value("IFS"), /* can be NULL */
-		read_flags,
-		opt_n,
-		opt_p,
-		opt_t,
-		opt_u
-	);
-
-	if ((uintptr_t)r > 1) {
-		bb_error_msg("%s", r);
-		r = (char*)(uintptr_t)1;
+	if (argv[1]) {
+		name = argv[1];
+		/* bash (3.2.33(1)) bug: "read 0abcd" will execute,
+		 * and _after_ that_ it will complain */
+		if (!is_well_formed_var_name(name, '\0')) {
+			/* Mimic bash message */
+			bb_error_msg("read: '%s': not a valid identifier", name);
+			return 1;
+		}
 	}
 
-	return (uintptr_t)r;
+//TODO: bash unbackslashes input, splits words and puts them in argv[i]
+
+	string = xmalloc_reads(STDIN_FILENO, xasprintf("%s=", name), NULL);
+	return set_local_var(string, /*exp:*/ 0, /*lvl:*/ 0, /*ro:*/ 0);
 }
 
 /* http://www.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html#set
@@ -8001,9 +7465,8 @@ static int FAST_FUNC builtin_set(char **argv)
 static int FAST_FUNC builtin_shift(char **argv)
 {
 	int n = 1;
-	argv = skip_dash_dash(argv);
-	if (argv[0]) {
-		n = atoi(argv[0]);
+	if (argv[1]) {
+		n = atoi(argv[1]);
 	}
 	if (n >= 0 && n < G.global_argc) {
 		if (G.global_args_malloced) {
@@ -8021,27 +7484,21 @@ static int FAST_FUNC builtin_shift(char **argv)
 
 static int FAST_FUNC builtin_source(char **argv)
 {
-	char *arg_path, *filename;
+	char *arg_path;
 	FILE *input;
 	save_arg_t sv;
 #if ENABLE_HUSH_FUNCTIONS
 	smallint sv_flg;
 #endif
 
-	argv = skip_dash_dash(argv);
-	filename = argv[0];
-	if (!filename) {
-		/* bash says: "bash: .: filename argument required" */
-		return 2; /* bash compat */
-	}
-	arg_path = NULL;
-	if (!strchr(filename, '/')) {
-		arg_path = find_in_path(filename);
-		if (arg_path)
-			filename = arg_path;
-	}
-	input = fopen_or_warn(filename, "r");
-	free(arg_path);
+	if (*++argv == NULL)
+		return EXIT_FAILURE;
+
+	if (strchr(*argv, '/') == NULL && (arg_path = find_in_path(*argv)) != NULL) {
+		input = fopen_for_read(arg_path);
+		free(arg_path);
+	} else
+		input = fopen_or_warn(*argv, "r");
 	if (!input) {
 		/* bb_perror_msg("%s", *argv); - done by fopen_or_warn */
 		return EXIT_FAILURE;
@@ -8072,12 +7529,11 @@ static int FAST_FUNC builtin_umask(char **argv)
 	mode_t mask;
 
 	mask = umask(0);
-	argv = skip_dash_dash(argv);
-	if (argv[0]) {
+	if (argv[1]) {
 		mode_t old_mask = mask;
 
 		mask ^= 0777;
-		rc = bb_parse_mode(argv[0], &mask);
+		rc = bb_parse_mode(argv[1], &mask);
 		mask ^= 0777;
 		if (rc == 0) {
 			mask = old_mask;
@@ -8085,7 +7541,7 @@ static int FAST_FUNC builtin_umask(char **argv)
 			 * bash: umask: 'q': invalid symbolic mode operator
 			 * bash: umask: 999: octal number out of range
 			 */
-			bb_error_msg("%s: invalid mode '%s'", "umask", argv[0]);
+			bb_error_msg("%s: '%s' invalid mode", argv[0], argv[1]);
 		}
 	} else {
 		rc = 1;
@@ -8141,8 +7597,7 @@ static int FAST_FUNC builtin_wait(char **argv)
 	int ret = EXIT_SUCCESS;
 	int status, sig;
 
-	argv = skip_dash_dash(argv);
-	if (argv[0] == NULL) {
+	if (*++argv == NULL) {
 		/* Don't care about wait results */
 		/* Note 1: must wait until there are no more children */
 		/* Note 2: must be interruptible */

@@ -57,7 +57,7 @@ int file_write_dep(const char *name)
 }
 
 
-/* Allocate initial growable string */
+/* Allocate initial growable sting */
 struct gstr str_new(void)
 {
 	struct gstr gs;

@@ -22,11 +22,11 @@
 
 struct lsi_meta {
 	uint8_t		sig[6];
-} PACKED;
+} __attribute__((packed));
 
 #define LSI_SIGNATURE		"$XIDE$"
 
-int FAST_FUNC volume_id_probe_lsi_mega_raid(struct volume_id *id, uint64_t off, uint64_t size)
+int volume_id_probe_lsi_mega_raid(struct volume_id *id, uint64_t off, uint64_t size)
 {
 	uint64_t meta_off;
 	struct lsi_meta *lsi;

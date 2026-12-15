@@ -92,8 +92,7 @@ enum {
 	OPT_2 = (1 << 20) * ENABLE_CHPST,
 };
 
-/* TODO: use recursive_action? */
-static NOINLINE void edir(const char *directory_name)
+static void edir(const char *directory_name)
 {
 	int wdir;
 	DIR *dir;
@@ -102,7 +101,9 @@ static NOINLINE void edir(const char *directory_name)
 
 	wdir = xopen(".", O_RDONLY | O_NDELAY);
 	xchdir(directory_name);
-	dir = xopendir(".");
+	dir = opendir(".");
+	if (!dir)
+		bb_perror_msg_and_die("opendir %s", directory_name);
 	for (;;) {
 		char buf[256];
 		char *tail;
@@ -382,5 +383,6 @@ int chpst_main(int argc UNUSED_PARAM, char **argv)
 	if (opt & OPT_2)
 		close(STDERR_FILENO);
 
-	BB_EXECVP_or_die(argv);
+	BB_EXECVP(argv[0], argv);
+	bb_perror_msg_and_die("exec %s", argv[0]);
 }

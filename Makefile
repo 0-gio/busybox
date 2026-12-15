@@ -1,8 +1,6 @@
-include ../.config
-
 VERSION = 1
-PATCHLEVEL = 17
-SUBLEVEL = 4
+PATCHLEVEL = 15
+SUBLEVEL = 2
 EXTRAVERSION =
 NAME = Unnamed
 
@@ -66,6 +64,7 @@ ifdef M
     KBUILD_EXTMOD := $(M)
   endif
 endif
+
 
 # kbuild supports saving output files in a separate directory.
 # To locate output files in a separate directory two syntaxes are supported.
@@ -359,20 +358,6 @@ scripts_basic:
 # To avoid any implicit rule to kick in, define an empty command.
 scripts/basic/%: scripts_basic ;
 
-# This target generates Kbuild's and Config.in's from *.c files
-PHONY += gen_build_files
-gen_build_files: $(wildcard $(srctree)/*/*.c) $(wildcard $(srctree)/*/*/*.c)
-	$(Q)$(srctree)/scripts/gen_build_files.sh $(srctree) $(objtree)
-
-# bbox: we have helpers in applets/
-# we depend on scripts_basic, since scripts/basic/fixdep
-# must be built before any other host prog
-PHONY += applets_dir
-applets_dir: scripts_basic gen_build_files
-	$(Q)$(MAKE) $(build)=applets
-
-applets/%: applets_dir ;
-
 PHONY += outputmakefile
 # outputmakefile generates a Makefile in the output directory, if using a
 # separate output directory. This allows convenient use of make in the
@@ -434,12 +419,7 @@ ifeq ($(config-targets),1)
 -include $(srctree)/arch/$(ARCH)/Makefile
 export KBUILD_DEFCONFIG
 
-config: scripts_basic outputmakefile gen_build_files FORCE
-	$(Q)mkdir -p include
-	$(Q)$(MAKE) $(build)=scripts/kconfig $@
-	$(Q)$(MAKE) -C $(srctree) KBUILD_SRC= .kernelrelease
-
-%config: scripts_basic outputmakefile gen_build_files FORCE
+config %config: scripts_basic outputmakefile FORCE
 	$(Q)mkdir -p include
 	$(Q)$(MAKE) $(build)=scripts/kconfig $@
 	$(Q)$(MAKE) -C $(srctree) KBUILD_SRC= .kernelrelease
@@ -452,9 +432,9 @@ else
 ifeq ($(KBUILD_EXTMOD),)
 # Additional helpers built in scripts/
 # Carefully list dependencies so we do not try to build scripts twice
-# in parallel
+# in parrallel
 PHONY += scripts
-scripts: gen_build_files scripts_basic include/config/MARKER
+scripts: scripts_basic include/config/MARKER
 	$(Q)$(MAKE) $(build)=$(@)
 
 scripts_basic: include/autoconf.h
@@ -470,9 +450,7 @@ libs-y		:= \
 		coreutils/ \
 		coreutils/libcoreutils/ \
 		debianutils/ \
-		e2fsprogs/old_e2fsprogs/ \
-		e2fsprogs/old_e2fsprogs/e2p/ \
-		e2fsprogs/old_e2fsprogs/ext2fs/ \
+		e2fsprogs/ \
 		editors/ \
 		findutils/ \
 		init/ \
@@ -517,10 +495,8 @@ include $(srctree)/Makefile.flags
 # with it and forgot to run make oldconfig.
 # If kconfig.d is missing then we are probarly in a cleaned tree so
 # we execute the config step to be sure to catch updated Kconfig files
-include/autoconf.h: .kconfig.d .config $(wildcard $(srctree)/*/*.c) $(wildcard $(srctree)/*/*/*.c) | gen_build_files
+include/autoconf.h: .kconfig.d .config
 	$(Q)$(MAKE) -f $(srctree)/Makefile silentoldconfig
-
-include/usage.h: gen_build_files
 
 else
 # Dummy target needed, because used as prerequisite
@@ -612,7 +588,7 @@ quiet_cmd_busybox__ ?= LINK    $@
       "$(LDFLAGS) $(EXTRA_LDFLAGS)" \
       "$(core-y)" \
       "$(libs-y)" \
-      "$(LDLIBS) $(EXTRA_LDLIBS)"
+      "$(LDLIBS)"
 
 # Generate System.map
 quiet_cmd_sysmap = SYSMAP
@@ -821,7 +797,7 @@ ifneq ($(KBUILD_MODULES),)
 	$(Q)rm -f $(MODVERDIR)/*
 endif
 
-archprepare: prepare1 scripts_basic applets_dir
+archprepare: prepare1 scripts_basic
 
 prepare0: archprepare FORCE
 	$(Q)$(MAKE) $(build)=.
@@ -1011,8 +987,6 @@ $(mrproper-dirs):
 mrproper: clean archmrproper $(mrproper-dirs)
 	$(call cmd,rmdirs)
 	$(call cmd,rmfiles)
-	@find -name Config.src | sed 's/.src$$/.in/' | xargs -r rm -f
-	@find -name Kbuild.src | sed 's/.src$$//' | xargs -r rm -f
 
 # distclean
 #
@@ -1293,13 +1267,9 @@ endif
 	$(Q)$(MAKE) $(build)=$(build-dir) $(target-dir)$(notdir $@)
 
 # Modules
-%/: prepare scripts FORCE
+/ %/: prepare scripts FORCE
 	$(Q)$(MAKE) KBUILD_MODULES=$(if $(CONFIG_MODULES),1) \
 	$(build)=$(build-dir)
-/: prepare scripts FORCE
-	$(Q)$(MAKE) KBUILD_MODULES=$(if $(CONFIG_MODULES),1) \
-	$(build)=$(build-dir)
-
 %.ko: prepare scripts FORCE
 	$(Q)$(MAKE) KBUILD_MODULES=$(if $(CONFIG_MODULES),1)   \
 	$(build)=$(build-dir) $(@:.ko=.o)
