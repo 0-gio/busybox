@@ -5,7 +5,7 @@
  * Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>
  * based on original code by (I think) Bruce Perens <bruce@pixar.com>.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 /* BB_AUDIT SUSv3 _NOT_ compliant -- option -t missing. */
@@ -21,42 +21,6 @@
  *
  * Implement -P and -B; better coreutils compat; cleanup
  */
-
-//usage:#define df_trivial_usage
-//usage:	"[-Pk"
-//usage:	IF_FEATURE_HUMAN_READABLE("mh")
-//usage:	"T"
-//usage:	IF_FEATURE_DF_FANCY("ai] [-B SIZE")
-//usage:	"] [FILESYSTEM]..."
-//usage:#define df_full_usage "\n\n"
-//usage:       "Print filesystem usage statistics\n"
-//usage:     "\n	-P	POSIX output format"
-//usage:     "\n	-k	1024-byte blocks (default)"
-//usage:	IF_FEATURE_HUMAN_READABLE(
-//usage:     "\n	-m	1M-byte blocks"
-//usage:     "\n	-h	Human readable (e.g. 1K 243M 2G)"
-//usage:	)
-//usage:     "\n	-T	Print filesystem type"
-//usage:	IF_FEATURE_DF_FANCY(
-//usage:     "\n	-a	Show all filesystems"
-//usage:     "\n	-i	Inodes"
-//usage:     "\n	-B SIZE	Blocksize"
-//usage:	)
-//usage:
-//usage:#define df_example_usage
-//usage:       "$ df\n"
-//usage:       "Filesystem           1K-blocks      Used Available Use% Mounted on\n"
-//usage:       "/dev/sda3              8690864   8553540    137324  98% /\n"
-//usage:       "/dev/sda1                64216     36364     27852  57% /boot\n"
-//usage:       "$ df /dev/sda3\n"
-//usage:       "Filesystem           1K-blocks      Used Available Use% Mounted on\n"
-//usage:       "/dev/sda3              8690864   8553540    137324  98% /\n"
-//usage:       "$ POSIXLY_CORRECT=sure df /dev/sda3\n"
-//usage:       "Filesystem         512B-blocks      Used Available Use% Mounted on\n"
-//usage:       "/dev/sda3             17381728  17107080    274648  98% /\n"
-//usage:       "$ POSIXLY_CORRECT=yep df -P /dev/sda3\n"
-//usage:       "Filesystem          512-blocks      Used Available Capacity Mounted on\n"
-//usage:       "/dev/sda3             17381728  17107080    274648      98% /\n"
 
 #include <mntent.h>
 #include <sys/vfs.h>
@@ -85,12 +49,11 @@ int df_main(int argc UNUSED_PARAM, char **argv)
 	enum {
 		OPT_KILO  = (1 << 0),
 		OPT_POSIX = (1 << 1),
-		OPT_FSTYPE  = (1 << 2),
-		OPT_ALL   = (1 << 3) * ENABLE_FEATURE_DF_FANCY,
-		OPT_INODE = (1 << 4) * ENABLE_FEATURE_DF_FANCY,
-		OPT_BSIZE = (1 << 5) * ENABLE_FEATURE_DF_FANCY,
-		OPT_HUMAN = (1 << (3 + 3*ENABLE_FEATURE_DF_FANCY)) * ENABLE_FEATURE_HUMAN_READABLE,
-		OPT_MEGA  = (1 << (4 + 3*ENABLE_FEATURE_DF_FANCY)) * ENABLE_FEATURE_HUMAN_READABLE,
+		OPT_ALL   = (1 << 2) * ENABLE_FEATURE_DF_FANCY,
+		OPT_INODE = (1 << 3) * ENABLE_FEATURE_DF_FANCY,
+		OPT_BSIZE = (1 << 4) * ENABLE_FEATURE_DF_FANCY,
+		OPT_HUMAN = (1 << (2 + 3*ENABLE_FEATURE_DF_FANCY)) * ENABLE_FEATURE_HUMAN_READABLE,
+		OPT_MEGA  = (1 << (3 + 3*ENABLE_FEATURE_DF_FANCY)) * ENABLE_FEATURE_HUMAN_READABLE,
 	};
 	const char *disp_units_hdr = NULL;
 	char *chp;
@@ -102,7 +65,7 @@ int df_main(int argc UNUSED_PARAM, char **argv)
 #elif ENABLE_FEATURE_HUMAN_READABLE
 	opt_complementary = "k-m:m-k";
 #endif
-	opt = getopt32(argv, "kPT"
+	opt = getopt32(argv, "kP"
 			IF_FEATURE_DF_FANCY("aiB:")
 			IF_FEATURE_HUMAN_READABLE("hm")
 			IF_FEATURE_DF_FANCY(, &chp));
@@ -113,9 +76,9 @@ int df_main(int argc UNUSED_PARAM, char **argv)
 		df_disp_hr = xatoul_range(chp, 1, ULONG_MAX); /* disallow 0 */
 
 	/* From the manpage of df from coreutils-6.10:
-	 * Disk space is shown in 1K blocks by default, unless the environment
-	 * variable POSIXLY_CORRECT is set, in which case 512-byte blocks are used.
-	 */
+	   Disk space is shown in 1K blocks by default, unless the environment
+	   variable POSIXLY_CORRECT is set, in which case 512-byte blocks are used.
+	*/
 	if (getenv("POSIXLY_CORRECT")) /* TODO - a new libbb function? */
 		df_disp_hr = 512;
 
@@ -137,11 +100,8 @@ int df_main(int argc UNUSED_PARAM, char **argv)
 		disp_units_hdr = xasprintf("%lu-blocks", df_disp_hr);
 #endif
 	}
-
-	printf("Filesystem           %s%-15sUsed Available %s Mounted on\n",
-			(opt & OPT_FSTYPE) ? "Type       " : "",
-			disp_units_hdr,
-			(opt & OPT_POSIX) ? "Capacity" : "Use%");
+	printf("Filesystem           %-15sUsed Available %s Mounted on\n",
+			disp_units_hdr, (opt & OPT_POSIX) ? "Capacity" : "Use%");
 
 	mount_table = NULL;
 	argv += optind;
@@ -154,7 +114,6 @@ int df_main(int argc UNUSED_PARAM, char **argv)
 	while (1) {
 		const char *device;
 		const char *mount_point;
-		const char *fs_type;
 
 		if (mount_table) {
 			mount_entry = getmntent(mount_table);
@@ -177,7 +136,8 @@ int df_main(int argc UNUSED_PARAM, char **argv)
 
 		device = mount_entry->mnt_fsname;
 		mount_point = mount_entry->mnt_dir;
-		fs_type = mount_entry->mnt_type;
+		if (strcmp(mount_point, "proc") == 0 || strcmp(mount_point, "ramfs") == 0)
+			continue;
 
 		if (statfs(mount_point, &s) != 0) {
 			bb_simple_perror_msg(mount_point);
@@ -202,7 +162,7 @@ int df_main(int argc UNUSED_PARAM, char **argv)
 			}
 
 			/* GNU coreutils 6.10 skips certain mounts, try to be compatible.  */
-			if (ENABLE_FEATURE_SKIP_ROOTFS && strcmp(device, "rootfs") == 0)
+			if (strcmp(device, "rootfs") == 0)
 				continue;
 
 #ifdef WHY_WE_DO_IT_FOR_DEV_ROOT_ONLY
@@ -220,28 +180,16 @@ int df_main(int argc UNUSED_PARAM, char **argv)
 			{
 				uni_stat_t uni_stat;
 				char *uni_dev = unicode_conv_to_printable(&uni_stat, device);
-				if (uni_stat.unicode_width > 20 && !(opt & OPT_POSIX)) {
+				if (uni_stat.unicode_width > 20) {
 					printf("%s\n%20s", uni_dev, "");
 				} else {
 					printf("%s%*s", uni_dev, 20 - (int)uni_stat.unicode_width, "");
 				}
 				free(uni_dev);
-				if (opt & OPT_FSTYPE) {
-					char *uni_type = unicode_conv_to_printable(&uni_stat, fs_type);
-					if (uni_stat.unicode_width > 10 && !(opt & OPT_POSIX))
-						printf(" %s\n%31s", uni_type, "");
-					else
-						printf(" %s%*s", uni_type, 10 - (int)uni_stat.unicode_width, "");
-					free(uni_type);
-				}
 			}
 #else
-			if (printf("\n%-20s" + 1, device) > 20 && !(opt & OPT_POSIX))
-				printf("\n%-20s", "");
-			if (opt & OPT_FSTYPE) {
-				if (printf(" %-10s", fs_type) > 11 && !(opt & OPT_POSIX))
-					printf("\n%-30s", "");
-			}
+			if (printf("\n%-20s" + 1, device) > 20)
+				    printf("\n%-20s", "");
 #endif
 
 #if ENABLE_FEATURE_HUMAN_READABLE
