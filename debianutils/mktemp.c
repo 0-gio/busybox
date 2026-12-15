@@ -6,62 +6,58 @@
  * Copyright (C) 2000 by Daniel Jacobowitz
  * Written by Daniel Jacobowitz <dan@debian.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
 
-/* Coreutils 6.12 man page says:
- *        mktemp [OPTION]... [TEMPLATE]
- * Create a temporary file or directory, safely, and print its name. If
- * TEMPLATE is not specified, use tmp.XXXXXXXXXX.
- * -d, --directory
- *        create a directory, not a file
- * -q, --quiet
- *        suppress diagnostics about file/dir-creation failure
- * -u, --dry-run
- *        do not create anything; merely print a name (unsafe)
- * --tmpdir[=DIR]
- *        interpret TEMPLATE relative to DIR. If DIR is not specified,
- *        use  $TMPDIR if set, else /tmp.  With this option, TEMPLATE must
- *        not be an absolute name. Unlike with -t, TEMPLATE may contain
- *        slashes, but even here, mktemp still creates only the final com-
- *        ponent.
- * -p DIR use DIR as a prefix; implies -t [deprecated]
- * -t     interpret TEMPLATE as a single file name component, relative  to
- *        a  directory:  $TMPDIR, if set; else the directory specified via
- *        -p; else /tmp [deprecated]
- */
+#include <stdio.h>
+#include <errno.h>
+#include <string.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include "busybox.h"
 
-
-#include "libbb.h"
-
-int mktemp_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int mktemp_main(int argc UNUSED_PARAM, char **argv)
+extern int mktemp_main(int argc, char **argv)
 {
-	const char *path;
-	char *chp;
-	unsigned opts;
+	unsigned char dir_flag = 0;
+	int opt;
 
-	path = getenv("TMPDIR");
-	if (!path || path[0] == '\0')
-		path = "/tmp";
-
-	/* -q and -t are ignored */
-	opt_complementary = "?1"; /* 1 argument max */
-	opts = getopt32(argv, "dqtp:", &path);
-
-	chp = argv[optind] ? argv[optind] : xstrdup("tmp.XXXXXX");
-	if (!strchr(chp, '/') || (opts & 8))
-		chp = concat_path_file(path, chp);
-
-	if (opts & 1) { /* -d */
-		if (mkdtemp(chp) == NULL)
-			return EXIT_FAILURE;
-	} else {
-		if (mkstemp(chp) < 0)
-			return EXIT_FAILURE;
+	while ((opt = getopt(argc, argv, "qd")) != -1) {
+		if (opt == 'd') {
+			dir_flag = 1;
+		}
+		else if (opt != 'q') {
+			bb_show_usage();
+		}
 	}
 
-	puts(chp);
+	if (optind + 1 != argc) {
+		bb_show_usage();
+	}
+
+	if (dir_flag) {
+		if (mkdtemp(argv[argc-1]) == NULL) {
+			return EXIT_FAILURE;
+		}
+	} else {
+		if (mkstemp(argv[argc-1]) < 0) {
+			return EXIT_FAILURE;
+		}
+	}
+
+	(void) puts(argv[argc-1]);
 
 	return EXIT_SUCCESS;
 }

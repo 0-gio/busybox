@@ -1,69 +1,67 @@
-
 /* vi: set sw=4 ts=4: */
 /*
  * awk implementation for busybox
  *
  * Copyright (C) 2002 by Dmitry Zakharov <dmit@crp.bank.gov.ua>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
 
-#include "libbb.h"
-#include "xregex.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <errno.h>
+#include <string.h>
+#include <time.h>
 #include <math.h>
+#include <ctype.h>
+#include <getopt.h>
+#include <regex.h>
 
-/* This is a NOEXEC applet. Be very careful! */
-
-
-/* If you comment out one of these below, it will be #defined later
- * to perform debug printfs to stderr: */
-#define debug_printf_walker(...)  do {} while (0)
-#define debug_printf_eval(...)  do {} while (0)
-
-#ifndef debug_printf_walker
-# define debug_printf_walker(...) (fprintf(stderr, __VA_ARGS__))
-#endif
-#ifndef debug_printf_eval
-# define debug_printf_eval(...) (fprintf(stderr, __VA_ARGS__))
-#endif
+#include "busybox.h"
 
 
-
-#define	MAXVARFMT       240
-#define	MINNVBLOCK      64
+#define	MAXVARFMT	240
+#define	MINNVBLOCK	64
 
 /* variable flags */
-#define	VF_NUMBER       0x0001	/* 1 = primary type is number */
-#define	VF_ARRAY        0x0002	/* 1 = it's an array */
+#define	VF_NUMBER	0x0001	/* 1 = primary type is number */
+#define	VF_ARRAY	0x0002	/* 1 = it's an array */
 
-#define	VF_CACHED       0x0100	/* 1 = num/str value has cached str/num eq */
-#define	VF_USER         0x0200	/* 1 = user input (may be numeric string) */
-#define	VF_SPECIAL      0x0400	/* 1 = requires extra handling when changed */
-#define	VF_WALK         0x0800	/* 1 = variable has alloc'd x.walker list */
-#define	VF_FSTR         0x1000	/* 1 = var::string points to fstring buffer */
-#define	VF_CHILD        0x2000	/* 1 = function arg; x.parent points to source */
-#define	VF_DIRTY        0x4000	/* 1 = variable was set explicitly */
+#define	VF_CACHED	0x0100	/* 1 = num/str value has cached str/num eq */
+#define	VF_USER		0x0200	/* 1 = user input (may be numeric string) */
+#define	VF_SPECIAL	0x0400	/* 1 = requires extra handling when changed */
+#define	VF_WALK		0x0800	/* 1 = variable has alloc'd x.walker list */
+#define	VF_FSTR		0x1000	/* 1 = string points to fstring buffer */
+#define	VF_CHILD	0x2000	/* 1 = function arg; x.parent points to source */
+#define	VF_DIRTY	0x4000	/* 1 = variable was set explicitly */
 
 /* these flags are static, don't change them when value is changed */
-#define	VF_DONTTOUCH    (VF_ARRAY | VF_SPECIAL | VF_WALK | VF_CHILD | VF_DIRTY)
-
-typedef struct walker_list {
-	char *end;
-	char *cur;
-	struct walker_list *prev;
-	char wbuf[1];
-} walker_list;
+#define	VF_DONTTOUCH (VF_ARRAY | VF_SPECIAL | VF_WALK | VF_CHILD | VF_DIRTY)
 
 /* Variable */
 typedef struct var_s {
-	unsigned type;            /* flags */
+	unsigned short type;		/* flags */
 	double number;
 	char *string;
 	union {
-		int aidx;               /* func arg idx (for compilation stage) */
-		struct xhash_s *array;  /* array ptr */
-		struct var_s *parent;   /* for func args, ptr to actual parameter */
-		walker_list *walker;    /* list of array elements (for..in) */
+		int aidx;				/* func arg index (on compilation stage) */
+		struct xhash_s *array;	/* array ptr */
+		struct var_s *parent;	/* for func args, ptr to actual parameter */
+		char **walker;			/* list of array elements (for..in) */
 	} x;
 } var;
 
@@ -71,18 +69,13 @@ typedef struct var_s {
 typedef struct chain_s {
 	struct node_s *first;
 	struct node_s *last;
-	const char *programname;
+	char *programname;
 } chain;
 
 /* Function */
-typedef var *(*awk_cfunc)(var *res, var *args, int nargs);
 typedef struct func_s {
-	unsigned nargs;
-	enum { AWKFUNC, CFUNC } type;
-	union {
-		awk_cfunc cfunc;
+	unsigned short nargs;
 	struct chain_s body;
-	} x;
 } func;
 
 /* I/O stream */
@@ -92,42 +85,43 @@ typedef struct rstream_s {
 	int adv;
 	int size;
 	int pos;
-	smallint is_pipe;
+	unsigned short is_pipe;
 } rstream;
 
 typedef struct hash_item_s {
 	union {
-		struct var_s v;         /* variable/array hash */
-		struct rstream_s rs;    /* redirect streams hash */
-		struct func_s f;        /* functions hash */
+		struct var_s v;			/* variable/array hash */
+		struct rstream_s rs;	/* redirect streams hash */
+		struct func_s f;		/* functions hash */
 	} data;
-	struct hash_item_s *next;       /* next in chain */
-	char name[1];                   /* really it's longer */
+	struct hash_item_s *next;	/* next in chain */
+	char name[1];				/* really it's longer */
 } hash_item;
 
 typedef struct xhash_s {
-	unsigned nel;           /* num of elements */
-	unsigned csize;         /* current hash size */
-	unsigned nprime;        /* next hash size in PRIMES[] */
-	unsigned glen;          /* summary length of item names */
+	unsigned int nel;					/* num of elements */
+	unsigned int csize;					/* current hash size */
+	unsigned int nprime;				/* next hash size in PRIMES[] */
+	unsigned int glen;					/* summary length of item names */
 	struct hash_item_s **items;
 } xhash;
 
 /* Tree node */
 typedef struct node_s {
-	uint32_t info;
-	unsigned lineno;
+	unsigned long info;
+	unsigned short lineno;
 	union {
 		struct node_s *n;
 		var *v;
-		int aidx;
-		char *new_progname;
+		int i;
+		char *s;
 		regex_t *re;
 	} l;
 	union {
 		struct node_s *n;
 		regex_t *ire;
 		func *f;
+		int argno;
 	} r;
 	union {
 		struct node_s *n;
@@ -140,7 +134,7 @@ typedef struct nvblock_s {
 	var *pos;
 	struct nvblock_s *prev;
 	struct nvblock_s *next;
-	var nv[];
+	var nv[0];
 } nvblock;
 
 typedef struct tsplitter_s {
@@ -181,42 +175,42 @@ typedef struct tsplitter_s {
 #define	TC_STRING	(1 << 28)
 #define	TC_NUMBER	(1 << 29)
 
-#define	TC_UOPPRE  (TC_UOPPRE1 | TC_UOPPRE2)
+#define	TC_UOPPRE	(TC_UOPPRE1 | TC_UOPPRE2)
 
 /* combined token classes */
-#define	TC_BINOP   (TC_BINOPX | TC_COMMA | TC_PIPE | TC_IN)
-#define	TC_UNARYOP (TC_UOPPRE | TC_UOPPOST)
-#define	TC_OPERAND (TC_VARIABLE | TC_ARRAY | TC_FUNCTION \
-                   | TC_BUILTIN | TC_GETLINE | TC_SEQSTART | TC_STRING | TC_NUMBER)
+#define	TC_BINOP	(TC_BINOPX | TC_COMMA | TC_PIPE | TC_IN)
+#define	TC_UNARYOP	(TC_UOPPRE | TC_UOPPOST)
+#define	TC_OPERAND	(TC_VARIABLE | TC_ARRAY | TC_FUNCTION | \
+	TC_BUILTIN | TC_GETLINE | TC_SEQSTART | TC_STRING | TC_NUMBER)
 
-#define	TC_STATEMNT (TC_STATX | TC_WHILE)
-#define	TC_OPTERM  (TC_SEMICOL | TC_NEWLINE)
+#define	TC_STATEMNT	(TC_STATX | TC_WHILE)
+#define	TC_OPTERM	(TC_SEMICOL | TC_NEWLINE)
 
 /* word tokens, cannot mean something else if not expected */
-#define	TC_WORD    (TC_IN | TC_STATEMNT | TC_ELSE | TC_BUILTIN \
-                   | TC_GETLINE | TC_FUNCDECL | TC_BEGIN | TC_END)
+#define	TC_WORD		(TC_IN | TC_STATEMNT | TC_ELSE | TC_BUILTIN | \
+	TC_GETLINE | TC_FUNCDECL | TC_BEGIN | TC_END)
 
 /* discard newlines after these */
-#define	TC_NOTERM  (TC_COMMA | TC_GRPSTART | TC_GRPTERM \
-                   | TC_BINOP | TC_OPTERM)
+#define	TC_NOTERM	(TC_COMMA | TC_GRPSTART | TC_GRPTERM | \
+	TC_BINOP | TC_OPTERM)
 
 /* what can expression begin with */
-#define	TC_OPSEQ   (TC_OPERAND | TC_UOPPRE | TC_REGEXP)
+#define	TC_OPSEQ	(TC_OPERAND | TC_UOPPRE | TC_REGEXP)
 /* what can group begin with */
-#define	TC_GRPSEQ  (TC_OPSEQ | TC_OPTERM | TC_STATEMNT | TC_GRPSTART)
+#define	TC_GRPSEQ	(TC_OPSEQ | TC_OPTERM | TC_STATEMNT | TC_GRPSTART)
 
 /* if previous token class is CONCAT1 and next is CONCAT2, concatenation */
 /* operator is inserted between them */
-#define	TC_CONCAT1 (TC_VARIABLE | TC_ARRTERM | TC_SEQTERM \
-                   | TC_STRING | TC_NUMBER | TC_UOPPOST)
-#define	TC_CONCAT2 (TC_OPERAND | TC_UOPPRE)
+#define	TC_CONCAT1	(TC_VARIABLE | TC_ARRTERM | TC_SEQTERM | \
+	TC_STRING | TC_NUMBER | TC_UOPPOST)
+#define	TC_CONCAT2	(TC_OPERAND | TC_UOPPRE)
 
-#define	OF_RES1    0x010000
-#define	OF_RES2    0x020000
-#define	OF_STR1    0x040000
-#define	OF_STR2    0x080000
-#define	OF_NUM1    0x100000
-#define	OF_CHECKED 0x200000
+#define	OF_RES1		0x010000
+#define	OF_RES2		0x020000
+#define	OF_STR1		0x040000
+#define	OF_STR2		0x080000
+#define	OF_NUM1		0x100000
+#define	OF_CHECKED	0x200000
 
 /* combined operator flags */
 #define	xx	0
@@ -230,16 +224,16 @@ typedef struct tsplitter_s {
 #define	SV	(OF_RES1 | OF_STR1 | OF_RES2)
 #define	SS	(OF_RES1 | OF_STR1 | OF_RES2 | OF_STR2)
 
-#define	OPCLSMASK 0xFF00
-#define	OPNMASK   0x007F
+#define	OPCLSMASK	0xFF00
+#define	OPNMASK		0x007F
 
 /* operator priority is a highest byte (even: r->l, odd: l->r grouping)
  * For builtins it has different meaning: n n s3 s2 s1 v3 v2 v1,
  * n - min. number of args, vN - resolve Nth arg to var, sN - resolve to string
  */
-#define P(x)      (x << 24)
-#define PRIMASK   0x7F000000
-#define PRIMASK2  0x7E000000
+#define	P(x)	(x << 24)
+#define	PRIMASK		0x7F000000
+#define	PRIMASK2	0x7E000000
 
 /* Operation classes */
 
@@ -247,352 +241,286 @@ typedef struct tsplitter_s {
 #define	RECUR_FROM_THIS	0x1000
 
 enum {
-	OC_DELETE = 0x0100,     OC_EXEC = 0x0200,       OC_NEWSOURCE = 0x0300,
-	OC_PRINT = 0x0400,      OC_PRINTF = 0x0500,     OC_WALKINIT = 0x0600,
+	OC_DELETE=0x0100,	OC_EXEC=0x0200,		OC_NEWSOURCE=0x0300,
+	OC_PRINT=0x0400,	OC_PRINTF=0x0500,	OC_WALKINIT=0x0600,
 
-	OC_BR = 0x0700,         OC_BREAK = 0x0800,      OC_CONTINUE = 0x0900,
-	OC_EXIT = 0x0a00,       OC_NEXT = 0x0b00,       OC_NEXTFILE = 0x0c00,
-	OC_TEST = 0x0d00,       OC_WALKNEXT = 0x0e00,
+	OC_BR=0x0700,		OC_BREAK=0x0800,	OC_CONTINUE=0x0900,
+	OC_EXIT=0x0a00,		OC_NEXT=0x0b00,		OC_NEXTFILE=0x0c00,
+	OC_TEST=0x0d00,		OC_WALKNEXT=0x0e00,
 
-	OC_BINARY = 0x1000,     OC_BUILTIN = 0x1100,    OC_COLON = 0x1200,
-	OC_COMMA = 0x1300,      OC_COMPARE = 0x1400,    OC_CONCAT = 0x1500,
-	OC_FBLTIN = 0x1600,     OC_FIELD = 0x1700,      OC_FNARG = 0x1800,
-	OC_FUNC = 0x1900,       OC_GETLINE = 0x1a00,    OC_IN = 0x1b00,
-	OC_LAND = 0x1c00,       OC_LOR = 0x1d00,        OC_MATCH = 0x1e00,
-	OC_MOVE = 0x1f00,       OC_PGETLINE = 0x2000,   OC_REGEXP = 0x2100,
-	OC_REPLACE = 0x2200,    OC_RETURN = 0x2300,     OC_SPRINTF = 0x2400,
-	OC_TERNARY = 0x2500,    OC_UNARY = 0x2600,      OC_VAR = 0x2700,
-	OC_DONE = 0x2800,
+	OC_BINARY=0x1000,	OC_BUILTIN=0x1100,	OC_COLON=0x1200,
+	OC_COMMA=0x1300,	OC_COMPARE=0x1400,	OC_CONCAT=0x1500,
+	OC_FBLTIN=0x1600,	OC_FIELD=0x1700,	OC_FNARG=0x1800,
+	OC_FUNC=0x1900,		OC_GETLINE=0x1a00,	OC_IN=0x1b00,
+	OC_LAND=0x1c00,		OC_LOR=0x1d00,		OC_MATCH=0x1e00,
+	OC_MOVE=0x1f00,		OC_PGETLINE=0x2000,	OC_REGEXP=0x2100,
+	OC_REPLACE=0x2200,	OC_RETURN=0x2300,	OC_SPRINTF=0x2400,
+	OC_TERNARY=0x2500,	OC_UNARY=0x2600,	OC_VAR=0x2700,
+	OC_DONE=0x2800,
 
-	ST_IF = 0x3000,         ST_DO = 0x3100,         ST_FOR = 0x3200,
-	ST_WHILE = 0x3300
+	ST_IF=0x3000,		ST_DO=0x3100,		ST_FOR=0x3200,
+	ST_WHILE=0x3300
 };
 
 /* simple builtins */
 enum {
-	F_in,	F_rn,	F_co,	F_ex,	F_lg,	F_si,	F_sq,	F_sr,
+	F_in=0,	F_rn,	F_co,	F_ex,	F_lg,	F_si,	F_sq,	F_sr,
 	F_ti,	F_le,	F_sy,	F_ff,	F_cl
 };
 
 /* builtins */
 enum {
-	B_a2,	B_ix,	B_ma,	B_sp,	B_ss,	B_ti,   B_mt,	B_lo,	B_up,
-	B_ge,	B_gs,	B_su,
-	B_an,	B_co,	B_ls,	B_or,	B_rs,	B_xo,
+	B_a2=0,	B_ix,	B_ma,	B_sp,	B_ss,	B_ti,	B_lo,	B_up,
+	B_ge,	B_gs,	B_su
 };
 
 /* tokens and their corresponding info values */
 
-#define NTC     "\377"  /* switch to next token class (tc<<1) */
-#define NTCC    '\377'
+#define	NTC		"\377"		/* switch to next token class (tc<<1) */
+#define	NTCC	'\377'
 
-#define OC_B  OC_BUILTIN
+#define	OC_B	OC_BUILTIN
 
-static const char tokenlist[] ALIGN1 =
-	"\1("         NTC
-	"\1)"         NTC
-	"\1/"         NTC                                   /* REGEXP */
-	"\2>>"        "\1>"         "\1|"       NTC         /* OUTRDR */
-	"\2++"        "\2--"        NTC                     /* UOPPOST */
-	"\2++"        "\2--"        "\1$"       NTC         /* UOPPRE1 */
-	"\2=="        "\1="         "\2+="      "\2-="      /* BINOPX */
-	"\2*="        "\2/="        "\2%="      "\2^="
-	"\1+"         "\1-"         "\3**="     "\2**"
-	"\1/"         "\1%"         "\1^"       "\1*"
-	"\2!="        "\2>="        "\2<="      "\1>"
-	"\1<"         "\2!~"        "\1~"       "\2&&"
-	"\2||"        "\1?"         "\1:"       NTC
-	"\2in"        NTC
-	"\1,"         NTC
-	"\1|"         NTC
-	"\1+"         "\1-"         "\1!"       NTC         /* UOPPRE2 */
-	"\1]"         NTC
-	"\1{"         NTC
-	"\1}"         NTC
-	"\1;"         NTC
-	"\1\n"        NTC
-	"\2if"        "\2do"        "\3for"     "\5break"   /* STATX */
-	"\10continue" "\6delete"    "\5print"
-	"\6printf"    "\4next"      "\10nextfile"
-	"\6return"    "\4exit"      NTC
-	"\5while"     NTC
-	"\4else"      NTC
+static char * const tokenlist =
+	"\1("		NTC
+	"\1)"		NTC
+	"\1/"		NTC									/* REGEXP */
+	"\2>>"		"\1>"		"\1|"		NTC			/* OUTRDR */
+	"\2++"		"\2--"		NTC						/* UOPPOST */
+	"\2++"		"\2--"		"\1$"		NTC			/* UOPPRE1 */
+	"\2=="		"\1="		"\2+="		"\2-="		/* BINOPX */
+	"\2*="		"\2/="		"\2%="		"\2^="
+	"\1+"		"\1-"		"\3**="		"\2**"
+	"\1/"		"\1%"		"\1^"		"\1*"
+	"\2!="		"\2>="		"\2<="		"\1>"
+	"\1<"		"\2!~"		"\1~"		"\2&&"
+	"\2||"		"\1?"		"\1:"		NTC
+	"\2in"		NTC
+	"\1,"		NTC
+	"\1|"		NTC
+	"\1+"		"\1-"		"\1!"		NTC			/* UOPPRE2 */
+	"\1]"		NTC
+	"\1{"		NTC
+	"\1}"		NTC
+	"\1;"		NTC
+	"\1\n"		NTC
+	"\2if"		"\2do"		"\3for"		"\5break"	/* STATX */
+	"\10continue"			"\6delete"	"\5print"
+	"\6printf"	"\4next"	"\10nextfile"
+	"\6return"	"\4exit"	NTC
+	"\5while"	NTC
+	"\4else"	NTC
 
-	"\3and"       "\5compl"     "\6lshift"  "\2or"
-	"\6rshift"    "\3xor"
-	"\5close"     "\6system"    "\6fflush"  "\5atan2"   /* BUILTIN */
-	"\3cos"       "\3exp"       "\3int"     "\3log"
-	"\4rand"      "\3sin"       "\4sqrt"    "\5srand"
-	"\6gensub"    "\4gsub"      "\5index"   "\6length"
-	"\5match"     "\5split"     "\7sprintf" "\3sub"
-	"\6substr"    "\7systime"   "\10strftime" "\6mktime"
-	"\7tolower"   "\7toupper"   NTC
-	"\7getline"   NTC
-	"\4func"      "\10function" NTC
-	"\5BEGIN"     NTC
-	"\3END"
-	/* compiler adds trailing "\0" */
+	"\5close"	"\6system"	"\6fflush"	"\5atan2"	/* BUILTIN */
+	"\3cos"		"\3exp"		"\3int"		"\3log"
+	"\4rand"	"\3sin"		"\4sqrt"	"\5srand"
+	"\6gensub"	"\4gsub"	"\5index"	"\6length"
+	"\5match"	"\5split"	"\7sprintf"	"\3sub"
+	"\6substr"	"\7systime"	"\10strftime"
+	"\7tolower"	"\7toupper"	NTC
+	"\7getline"	NTC
+	"\4func"	"\10function"	NTC
+	"\5BEGIN"	NTC
+	"\3END"		"\0"
 	;
 
-static const uint32_t tokeninfo[] = {
+static unsigned long tokeninfo[] = {
+
 	0,
 	0,
 	OC_REGEXP,
-	xS|'a',                  xS|'w',                  xS|'|',
-	OC_UNARY|xV|P(9)|'p',    OC_UNARY|xV|P(9)|'m',
-	OC_UNARY|xV|P(9)|'P',    OC_UNARY|xV|P(9)|'M',    OC_FIELD|xV|P(5),
-	OC_COMPARE|VV|P(39)|5,   OC_MOVE|VV|P(74),        OC_REPLACE|NV|P(74)|'+', OC_REPLACE|NV|P(74)|'-',
-	OC_REPLACE|NV|P(74)|'*', OC_REPLACE|NV|P(74)|'/', OC_REPLACE|NV|P(74)|'%', OC_REPLACE|NV|P(74)|'&',
-	OC_BINARY|NV|P(29)|'+',  OC_BINARY|NV|P(29)|'-',  OC_REPLACE|NV|P(74)|'&', OC_BINARY|NV|P(15)|'&',
-	OC_BINARY|NV|P(25)|'/',  OC_BINARY|NV|P(25)|'%',  OC_BINARY|NV|P(15)|'&',  OC_BINARY|NV|P(25)|'*',
-	OC_COMPARE|VV|P(39)|4,   OC_COMPARE|VV|P(39)|3,   OC_COMPARE|VV|P(39)|0,   OC_COMPARE|VV|P(39)|1,
-	OC_COMPARE|VV|P(39)|2,   OC_MATCH|Sx|P(45)|'!',   OC_MATCH|Sx|P(45)|'~',   OC_LAND|Vx|P(55),
-	OC_LOR|Vx|P(59),         OC_TERNARY|Vx|P(64)|'?', OC_COLON|xx|P(67)|':',
-	OC_IN|SV|P(49), /* in */
+	xS|'a',		xS|'w',		xS|'|',
+	OC_UNARY|xV|P(9)|'p',		OC_UNARY|xV|P(9)|'m',
+	OC_UNARY|xV|P(9)|'P',		OC_UNARY|xV|P(9)|'M',
+		OC_FIELD|xV|P(5),
+	OC_COMPARE|VV|P(39)|5,		OC_MOVE|VV|P(74),
+		OC_REPLACE|NV|P(74)|'+',	OC_REPLACE|NV|P(74)|'-',
+	OC_REPLACE|NV|P(74)|'*',	OC_REPLACE|NV|P(74)|'/',
+		OC_REPLACE|NV|P(74)|'%',	OC_REPLACE|NV|P(74)|'&',
+	OC_BINARY|NV|P(29)|'+',		OC_BINARY|NV|P(29)|'-',
+		OC_REPLACE|NV|P(74)|'&',	OC_BINARY|NV|P(15)|'&',
+	OC_BINARY|NV|P(25)|'/',		OC_BINARY|NV|P(25)|'%',
+		OC_BINARY|NV|P(15)|'&',		OC_BINARY|NV|P(25)|'*',
+	OC_COMPARE|VV|P(39)|4,		OC_COMPARE|VV|P(39)|3,
+		OC_COMPARE|VV|P(39)|0,		OC_COMPARE|VV|P(39)|1,
+	OC_COMPARE|VV|P(39)|2,		OC_MATCH|Sx|P(45)|'!',
+		OC_MATCH|Sx|P(45)|'~',		OC_LAND|Vx|P(55),
+	OC_LOR|Vx|P(59),			OC_TERNARY|Vx|P(64)|'?',
+		OC_COLON|xx|P(67)|':',
+	OC_IN|SV|P(49),
 	OC_COMMA|SS|P(80),
 	OC_PGETLINE|SV|P(37),
-	OC_UNARY|xV|P(19)|'+',   OC_UNARY|xV|P(19)|'-',   OC_UNARY|xV|P(19)|'!',
-	0, /* ] */
+	OC_UNARY|xV|P(19)|'+',		OC_UNARY|xV|P(19)|'-',
+		OC_UNARY|xV|P(19)|'!',
 	0,
 	0,
 	0,
-	0, /* \n */
-	ST_IF,        ST_DO,        ST_FOR,      OC_BREAK,
-	OC_CONTINUE,  OC_DELETE|Vx, OC_PRINT,
-	OC_PRINTF,    OC_NEXT,      OC_NEXTFILE,
-	OC_RETURN|Vx, OC_EXIT|Nx,
+	0,
+	0,
+	ST_IF,			ST_DO,			ST_FOR,			OC_BREAK,
+	OC_CONTINUE,					OC_DELETE|Vx,	OC_PRINT,
+	OC_PRINTF,		OC_NEXT,		OC_NEXTFILE,
+	OC_RETURN|Vx,	OC_EXIT|Nx,
 	ST_WHILE,
-	0, /* else */
+	0,
 
-	OC_B|B_an|P(0x83), OC_B|B_co|P(0x41), OC_B|B_ls|P(0x83), OC_B|B_or|P(0x83),
-	OC_B|B_rs|P(0x83), OC_B|B_xo|P(0x83),
 	OC_FBLTIN|Sx|F_cl, OC_FBLTIN|Sx|F_sy, OC_FBLTIN|Sx|F_ff, OC_B|B_a2|P(0x83),
 	OC_FBLTIN|Nx|F_co, OC_FBLTIN|Nx|F_ex, OC_FBLTIN|Nx|F_in, OC_FBLTIN|Nx|F_lg,
 	OC_FBLTIN|F_rn,    OC_FBLTIN|Nx|F_si, OC_FBLTIN|Nx|F_sq, OC_FBLTIN|Nx|F_sr,
 	OC_B|B_ge|P(0xd6), OC_B|B_gs|P(0xb6), OC_B|B_ix|P(0x9b), OC_FBLTIN|Sx|F_le,
 	OC_B|B_ma|P(0x89), OC_B|B_sp|P(0x8b), OC_SPRINTF,        OC_B|B_su|P(0xb6),
-	OC_B|B_ss|P(0x8f), OC_FBLTIN|F_ti,    OC_B|B_ti|P(0x0b), OC_B|B_mt|P(0x0b),
+	OC_B|B_ss|P(0x8f), OC_FBLTIN|F_ti,    OC_B|B_ti|P(0x0b),
 	OC_B|B_lo|P(0x49), OC_B|B_up|P(0x49),
 	OC_GETLINE|SV|P(0),
-	0,                 0,
+	0,	0,
 	0,
-	0 /* END */
+	0
 };
 
 /* internal variable names and their initial values       */
 /* asterisk marks SPECIAL vars; $ is just no-named Field0 */
 enum {
-	CONVFMT,    OFMT,       FS,         OFS,
-	ORS,        RS,         RT,         FILENAME,
-	SUBSEP,     F0,         ARGIND,     ARGC,
-	ARGV,       ERRNO,      FNR,        NR,
-	NF,         IGNORECASE, ENVIRON,    NUM_INTERNAL_VARS
+	CONVFMT=0,	OFMT,		FS,			OFS,
+	ORS,		RS,			RT,			FILENAME,
+	SUBSEP,		ARGIND,		ARGC,		ARGV,
+	ERRNO,		FNR,
+	NR,			NF,			IGNORECASE,
+	ENVIRON,	F0,			_intvarcount_
 };
 
-static const char vNames[] ALIGN1 =
-	"CONVFMT\0" "OFMT\0"    "FS\0*"     "OFS\0"
-	"ORS\0"     "RS\0*"     "RT\0"      "FILENAME\0"
-	"SUBSEP\0"  "$\0*"      "ARGIND\0"  "ARGC\0"
-	"ARGV\0"    "ERRNO\0"   "FNR\0"     "NR\0"
-	"NF\0*"     "IGNORECASE\0*" "ENVIRON\0" "\0";
+static char * vNames =
+	"CONVFMT\0"	"OFMT\0"	"FS\0*"		"OFS\0"
+	"ORS\0"		"RS\0*"		"RT\0"		"FILENAME\0"
+	"SUBSEP\0"	"ARGIND\0"	"ARGC\0"	"ARGV\0"
+	"ERRNO\0"	"FNR\0"
+	"NR\0"		"NF\0*"		"IGNORECASE\0*"
+	"ENVIRON\0"	"$\0*"		"\0";
 
-static const char vValues[] ALIGN1 =
-	"%.6g\0"    "%.6g\0"    " \0"       " \0"
-	"\n\0"      "\n\0"      "\0"        "\0"
-	"\034\0"    "\0"        "\377";
+static char * vValues =
+	"%.6g\0"	"%.6g\0"	" \0"		" \0"
+	"\n\0"		"\n\0"		"\0"		"\0"
+	"\034\0"
+	"\377";
 
 /* hash size may grow to these values */
-#define FIRST_PRIME 61
-static const uint16_t PRIMES[] ALIGN2 = { 251, 1021, 4093, 16381, 65521 };
+#define FIRST_PRIME 61;
+static const unsigned int PRIMES[] = { 251, 1021, 4093, 16381, 65521 };
+static const unsigned int NPRIMES = sizeof(PRIMES) / sizeof(unsigned int);
 
+/* globals */
 
-/* Globals. Split in two parts so that first one is addressed
- * with (mostly short) negative offsets.
- * NB: it's unsafe to put members of type "double"
- * into globals2 (gcc may fail to align them).
- */
-struct globals {
-	double t_double;
-	chain beginseq, mainseq, endseq;
-	chain *seq;
-	node *break_ptr, *continue_ptr;
-	rstream *iF;
-	xhash *vhash, *ahash, *fdhash, *fnhash;
-	const char *g_progname;
-	int g_lineno;
-	int nfields;
-	int maxfields; /* used in fsrealloc() only */
-	var *Fields;
-	nvblock *g_cb;
-	char *g_pos;
-	char *g_buf;
-	smallint icase;
-	smallint exiting;
-	smallint nextrec;
-	smallint nextfile;
-	smallint is_f0_split;
-};
-struct globals2 {
-	uint32_t t_info; /* often used */
-	uint32_t t_tclass;
-	char *t_string;
-	int t_lineno;
-	int t_rollback;
+extern char **environ;
 
-	var *intvar[NUM_INTERNAL_VARS]; /* often used */
+static var * V[_intvarcount_];
+static chain beginseq, mainseq, endseq, *seq;
+static int nextrec, nextfile;
+static node *break_ptr, *continue_ptr;
+static rstream *iF;
+static xhash *vhash, *ahash, *fdhash, *fnhash;
+static char *programname;
+static short lineno;
+static int is_f0_split;
+static int nfields = 0;
+static var *Fields = NULL;
+static tsplitter fsplitter, rsplitter;
+static nvblock *cb = NULL;
+static char *pos;
+static char *buf;
+static int icase = FALSE;
+static int exiting = FALSE;
 
-	/* former statics from various functions */
-	char *split_f0__fstrings;
-
-	uint32_t next_token__save_tclass;
-	uint32_t next_token__save_info;
-	uint32_t next_token__ltclass;
-	smallint next_token__concat_inserted;
-
-	smallint next_input_file__files_happen;
-	rstream next_input_file__rsm;
-
-	var *evaluate__fnargs;
-	unsigned evaluate__seed;
-	regex_t evaluate__sreg;
-
-	var ptest__v;
-
-	tsplitter exec_builtin__tspl;
-
-	/* biggest and least used members go last */
-	tsplitter fsplitter, rsplitter;
-};
-#define G1 (ptr_to_globals[-1])
-#define G (*(struct globals2 *)ptr_to_globals)
-/* For debug. nm --size-sort awk.o | grep -vi ' [tr] ' */
-/*char G1size[sizeof(G1)]; - 0x74 */
-/*char Gsize[sizeof(G)]; - 0x1c4 */
-/* Trying to keep most of members accessible with short offsets: */
-/*char Gofs_seed[offsetof(struct globals2, evaluate__seed)]; - 0x90 */
-#define t_double     (G1.t_double    )
-#define beginseq     (G1.beginseq    )
-#define mainseq      (G1.mainseq     )
-#define endseq       (G1.endseq      )
-#define seq          (G1.seq         )
-#define break_ptr    (G1.break_ptr   )
-#define continue_ptr (G1.continue_ptr)
-#define iF           (G1.iF          )
-#define vhash        (G1.vhash       )
-#define ahash        (G1.ahash       )
-#define fdhash       (G1.fdhash      )
-#define fnhash       (G1.fnhash      )
-#define g_progname   (G1.g_progname  )
-#define g_lineno     (G1.g_lineno    )
-#define nfields      (G1.nfields     )
-#define maxfields    (G1.maxfields   )
-#define Fields       (G1.Fields      )
-#define g_cb         (G1.g_cb        )
-#define g_pos        (G1.g_pos       )
-#define g_buf        (G1.g_buf       )
-#define icase        (G1.icase       )
-#define exiting      (G1.exiting     )
-#define nextrec      (G1.nextrec     )
-#define nextfile     (G1.nextfile    )
-#define is_f0_split  (G1.is_f0_split )
-#define t_info       (G.t_info      )
-#define t_tclass     (G.t_tclass    )
-#define t_string     (G.t_string    )
-#define t_lineno     (G.t_lineno    )
-#define t_rollback   (G.t_rollback  )
-#define intvar       (G.intvar      )
-#define fsplitter    (G.fsplitter   )
-#define rsplitter    (G.rsplitter   )
-#define INIT_G() do { \
-	SET_PTR_TO_GLOBALS((char*)xzalloc(sizeof(G1)+sizeof(G)) + sizeof(G1)); \
-	G.next_token__ltclass = TC_OPTERM; \
-	G.evaluate__seed = 1; \
-} while (0)
-
+static struct {
+	unsigned long tclass;
+	unsigned long info;
+	char *string;
+	double number;
+	short lineno;
+	int rollback;
+} t;
 
 /* function prototypes */
+extern void xregcomp(regex_t *preg, const char *regex, int cflags);
 static void handle_special(var *);
-static node *parse_expr(uint32_t);
+static node *parse_expr(unsigned long);
 static void chain_group(void);
 static var *evaluate(node *, var *);
 static rstream *next_input_file(void);
-static int fmt_num(char *, int, const char *, double, int);
-static int awk_exit(int) NORETURN;
+static int fmt_num(char *, int, char *, double, int);
+static int awk_exit(int);
 
 /* ---- error handling ---- */
 
-static const char EMSG_INTERNAL_ERROR[] ALIGN1 = "Internal error";
-static const char EMSG_UNEXP_EOS[] ALIGN1 = "Unexpected end of string";
-static const char EMSG_UNEXP_TOKEN[] ALIGN1 = "Unexpected token";
-static const char EMSG_DIV_BY_ZERO[] ALIGN1 = "Division by zero";
-static const char EMSG_INV_FMT[] ALIGN1 = "Invalid format specifier";
-static const char EMSG_TOO_FEW_ARGS[] ALIGN1 = "Too few arguments for builtin";
-static const char EMSG_NOT_ARRAY[] ALIGN1 = "Not an array";
-static const char EMSG_POSSIBLE_ERROR[] ALIGN1 = "Possible syntax error";
-static const char EMSG_UNDEF_FUNC[] ALIGN1 = "Call to undefined function";
-static const char EMSG_NO_MATH[] ALIGN1 = "Math support is not compiled in";
+static const char EMSG_INTERNAL_ERROR[] = "Internal error";
+static const char EMSG_UNEXP_EOS[] = "Unexpected end of string";
+static const char EMSG_UNEXP_TOKEN[] = "Unexpected token";
+static const char EMSG_DIV_BY_ZERO[] = "Division by zero";
+static const char EMSG_INV_FMT[] = "Invalid format specifier";
+static const char EMSG_TOO_FEW_ARGS[] = "Too few arguments for builtin";
+static const char EMSG_NOT_ARRAY[] = "Not an array";
+static const char EMSG_POSSIBLE_ERROR[] = "Possible syntax error";
+static const char EMSG_UNDEF_FUNC[] = "Call to undefined function";
+#ifndef CONFIG_FEATURE_AWK_MATH
+static const char EMSG_NO_MATH[] = "Math support is not compiled in";
+#endif
 
-static void zero_out_var(var *vp)
+static void syntax_error(const char * const message)
 {
-	memset(vp, 0, sizeof(*vp));
+	bb_error_msg("%s:%i: %s", programname, lineno, message);
+	exit(1);
 }
 
-static void syntax_error(const char *message) NORETURN;
-static void syntax_error(const char *message)
-{
-	bb_error_msg_and_die("%s:%i: %s", g_progname, g_lineno, message);
-}
+#define runtime_error(x) syntax_error(x)
+
 
 /* ---- hash stuff ---- */
 
-static unsigned hashidx(const char *name)
-{
-	unsigned idx = 0;
+static unsigned int hashidx(char *name) {
 
-	while (*name)
-		idx = *name++ + (idx << 6) - idx;
+	register unsigned int idx=0;
+
+	while (*name)  idx = *name++ + (idx << 6) - idx;
 	return idx;
 }
 
 /* create new hash */
-static xhash *hash_init(void)
-{
+static xhash *hash_init(void) {
+
 	xhash *newhash;
 
-	newhash = xzalloc(sizeof(*newhash));
+	newhash = (xhash *)xcalloc(1, sizeof(xhash));
 	newhash->csize = FIRST_PRIME;
-	newhash->items = xzalloc(FIRST_PRIME * sizeof(newhash->items[0]));
+	newhash->items = (hash_item **)xcalloc(newhash->csize, sizeof(hash_item *));
 
 	return newhash;
 }
 
 /* find item in hash, return ptr to data, NULL if not found */
-static void *hash_search(xhash *hash, const char *name)
-{
+static void *hash_search(xhash *hash, char *name) {
+
 	hash_item *hi;
 
-	hi = hash->items[hashidx(name) % hash->csize];
+	hi = hash->items [ hashidx(name) % hash->csize ];
 	while (hi) {
 		if (strcmp(hi->name, name) == 0)
-			return &hi->data;
+			return &(hi->data);
 		hi = hi->next;
 	}
 	return NULL;
 }
 
 /* grow hash if it becomes too big */
-static void hash_rebuild(xhash *hash)
-{
-	unsigned newsize, i, idx;
+static void hash_rebuild(xhash *hash) {
+
+	unsigned int newsize, i, idx;
 	hash_item **newitems, *hi, *thi;
 
-	if (hash->nprime == ARRAY_SIZE(PRIMES))
+	if (hash->nprime == NPRIMES)
 		return;
 
 	newsize = PRIMES[hash->nprime++];
-	newitems = xzalloc(newsize * sizeof(newitems[0]));
+	newitems = (hash_item **)xcalloc(newsize, sizeof(hash_item *));
 
-	for (i = 0; i < hash->csize; i++) {
+	for (i=0; i<hash->csize; i++) {
 		hi = hash->items[i];
 		while (hi) {
 			thi = hi;
@@ -609,143 +537,117 @@ static void hash_rebuild(xhash *hash)
 }
 
 /* find item in hash, add it if necessary. Return ptr to data */
-static void *hash_find(xhash *hash, const char *name)
-{
+static void *hash_find(xhash *hash, char *name) {
+
 	hash_item *hi;
-	unsigned idx;
+	unsigned int idx;
 	int l;
 
 	hi = hash_search(hash, name);
-	if (!hi) {
+	if (! hi) {
 		if (++hash->nel / hash->csize > 10)
 			hash_rebuild(hash);
 
-		l = strlen(name) + 1;
-		hi = xzalloc(sizeof(*hi) + l);
-		strcpy(hi->name, name);
+		l = bb_strlen(name) + 1;
+		hi = xcalloc(sizeof(hash_item) + l, 1);
+		memcpy(hi->name, name, l);
 
 		idx = hashidx(name) % hash->csize;
 		hi->next = hash->items[idx];
 		hash->items[idx] = hi;
 		hash->glen += l;
 	}
-	return &hi->data;
+	return &(hi->data);
 }
 
-#define findvar(hash, name) ((var*)    hash_find((hash), (name)))
-#define newvar(name)        ((var*)    hash_find(vhash, (name)))
-#define newfile(name)       ((rstream*)hash_find(fdhash, (name)))
-#define newfunc(name)       ((func*)   hash_find(fnhash, (name)))
+#define findvar(hash, name) (var *) hash_find ( (hash) , (name) )
+#define newvar(name) (var *) hash_find ( vhash , (name) )
+#define newfile(name) (rstream *) hash_find ( fdhash , (name) )
+#define newfunc(name) (func *) hash_find ( fnhash , (name) )
 
-static void hash_remove(xhash *hash, const char *name)
-{
+static void hash_remove(xhash *hash, char *name) {
+
 	hash_item *hi, **phi;
 
-	phi = &hash->items[hashidx(name) % hash->csize];
+	phi = &(hash->items[ hashidx(name) % hash->csize ]);
 	while (*phi) {
 		hi = *phi;
 		if (strcmp(hi->name, name) == 0) {
-			hash->glen -= (strlen(name) + 1);
+			hash->glen -= (bb_strlen(name) + 1);
 			hash->nel--;
 			*phi = hi->next;
 			free(hi);
 			break;
 		}
-		phi = &hi->next;
+		phi = &(hi->next);
 	}
 }
 
 /* ------ some useful functions ------ */
 
-static char *skip_spaces(char *p)
-{
-	while (1) {
-		if (*p == '\\' && p[1] == '\n') {
-			p++;
-			t_lineno++;
-		} else if (*p != ' ' && *p != '\t') {
-			break;
-		}
-		p++;
+static void skip_spaces(char **s) {
+
+	register char *p = *s;
+
+	while(*p == ' ' || *p == '\t' ||
+					(*p == '\\' && *(p+1) == '\n' && (++p, ++t.lineno))) {
+	 	p++;
 	}
+	*s = p;
+}
+
+static char *nextword(char **s) {
+
+	register char *p = *s;
+
+	while (*(*s)++) ;
+
 	return p;
 }
 
-/* returns old *s, advances *s past word and terminating NUL */
-static char *nextword(char **s)
-{
-	char *p = *s;
-	while (*(*s)++ != '\0')
-		continue;
-	return p;
-}
+static char nextchar(char **s) {
 
-static char nextchar(char **s)
-{
-	char c, *pps;
+	register char c, *pps;
 
-	c = *(*s)++;
+	c = *((*s)++);
 	pps = *s;
-	if (c == '\\')
-		c = bb_process_escape_sequence((const char**)s);
-	if (c == '\\' && *s == pps) { /* unrecognized \z? */
-		c = *(*s); /* yes, fetch z */
-		if (c)
-			(*s)++; /* advance unless z = NUL */
-	}
+	if (c == '\\') c = bb_process_escape_sequence((const char**)s);
+	if (c == '\\' && *s == pps) c = *((*s)++);
 	return c;
 }
 
-static ALWAYS_INLINE int isalnum_(int c)
-{
+static inline int isalnum_(int c) {
+
 	return (isalnum(c) || c == '_');
 }
 
-static double my_strtod(char **pp)
-{
-	char *cp = *pp;
-	if (ENABLE_DESKTOP && cp[0] == '0') {
-		/* Might be hex or octal integer: 0x123abc or 07777 */
-		char c = (cp[1] | 0x20);
-		if (c == 'x' || isdigit(cp[1])) {
-			unsigned long long ull = strtoull(cp, pp, 0);
-			if (c == 'x')
-				return ull;
-			c = **pp;
-			if (!isdigit(c) && c != '.')
-				return ull;
-			/* else: it may be a floating number. Examples:
-			 * 009.123 (*pp points to '9')
-			 * 000.123 (*pp points to '.')
-			 * fall through to strtod.
-			 */
-		}
-	}
-	return strtod(cp, pp);
+static FILE *afopen(const char *path, const char *mode) {
+
+	return (*path == '-' && *(path+1) == '\0') ? stdin : bb_xfopen(path, mode);
 }
 
 /* -------- working with variables (set/get/copy/etc) -------- */
 
-static xhash *iamarray(var *v)
-{
+static xhash *iamarray(var *v) {
+
 	var *a = v;
 
 	while (a->type & VF_CHILD)
 		a = a->x.parent;
 
-	if (!(a->type & VF_ARRAY)) {
+	if (! (a->type & VF_ARRAY)) {
 		a->type |= VF_ARRAY;
 		a->x.array = hash_init();
 	}
 	return a->x.array;
 }
 
-static void clear_array(xhash *array)
-{
-	unsigned i;
+static void clear_array(xhash *array) {
+
+	unsigned int i;
 	hash_item *hi, *thi;
 
-	for (i = 0; i < array->csize; i++) {
+	for (i=0; i<array->csize; i++) {
 		hi = array->items[i];
 		while (hi) {
 			thi = hi;
@@ -759,8 +661,8 @@ static void clear_array(xhash *array)
 }
 
 /* clear a variable */
-static var *clrvar(var *v)
-{
+static var *clrvar(var *v) {
+
 	if (!(v->type & VF_FSTR))
 		free(v->string);
 
@@ -771,40 +673,43 @@ static var *clrvar(var *v)
 }
 
 /* assign string value to variable */
-static var *setvar_p(var *v, char *value)
-{
+static var *setvar_p(var *v, char *value) {
+
 	clrvar(v);
 	v->string = value;
 	handle_special(v);
+
 	return v;
 }
 
 /* same as setvar_p but make a copy of string */
-static var *setvar_s(var *v, const char *value)
-{
-	return setvar_p(v, (value && *value) ? xstrdup(value) : NULL);
+static var *setvar_s(var *v, char *value) {
+
+	return setvar_p(v, (value && *value) ? bb_xstrdup(value) : NULL);
 }
 
-/* same as setvar_s but sets USER flag */
-static var *setvar_u(var *v, const char *value)
-{
-	v = setvar_s(v, value);
+/* same as setvar_s but set USER flag */
+static var *setvar_u(var *v, char *value) {
+
+	setvar_s(v, value);
 	v->type |= VF_USER;
 	return v;
 }
 
 /* set array element to user string */
-static void setari_u(var *a, int idx, const char *s)
-{
-	var *v;
+static void setari_u(var *a, int idx, char *s) {
 
-	v = findvar(iamarray(a), itoa(idx));
+	register var *v;
+	static char sidx[12];
+
+	sprintf(sidx, "%d", idx);
+	v = findvar(iamarray(a), sidx);
 	setvar_u(v, s);
 }
 
 /* assign numeric value to variable */
-static var *setvar_i(var *v, double value)
-{
+static var *setvar_i(var *v, double value) {
+
 	clrvar(v);
 	v->type |= VF_NUMBER;
 	v->number = value;
@@ -812,119 +717,100 @@ static var *setvar_i(var *v, double value)
 	return v;
 }
 
-static const char *getvar_s(var *v)
-{
+static char *getvar_s(var *v) {
+
 	/* if v is numeric and has no cached string, convert it to string */
 	if ((v->type & (VF_NUMBER | VF_CACHED)) == VF_NUMBER) {
-		fmt_num(g_buf, MAXVARFMT, getvar_s(intvar[CONVFMT]), v->number, TRUE);
-		v->string = xstrdup(g_buf);
+		fmt_num(buf, MAXVARFMT, getvar_s(V[CONVFMT]), v->number, TRUE);
+		v->string = bb_xstrdup(buf);
 		v->type |= VF_CACHED;
 	}
 	return (v->string == NULL) ? "" : v->string;
 }
 
-static double getvar_i(var *v)
-{
+static double getvar_i(var *v) {
+
 	char *s;
 
 	if ((v->type & (VF_NUMBER | VF_CACHED)) == 0) {
 		v->number = 0;
 		s = v->string;
 		if (s && *s) {
-			debug_printf_eval("getvar_i: '%s'->", s);
-			v->number = my_strtod(&s);
-			debug_printf_eval("%f (s:'%s')\n", v->number, s);
+			v->number = strtod(s, &s);
 			if (v->type & VF_USER) {
-				s = skip_spaces(s);
+				skip_spaces(&s);
 				if (*s != '\0')
 					v->type &= ~VF_USER;
 			}
 		} else {
-			debug_printf_eval("getvar_i: '%s'->zero\n", s);
 			v->type &= ~VF_USER;
 		}
 		v->type |= VF_CACHED;
 	}
-	debug_printf_eval("getvar_i: %f\n", v->number);
 	return v->number;
 }
 
-/* Used for operands of bitwise ops */
-static unsigned long getvar_i_int(var *v)
-{
-	double d = getvar_i(v);
+static var *copyvar(var *dest, var *src) {
 
-	/* Casting doubles to longs is undefined for values outside
-	 * of target type range. Try to widen it as much as possible */
-	if (d >= 0)
-		return (unsigned long)d;
-	/* Why? Think about d == -4294967295.0 (assuming 32bit longs) */
-	return - (long) (unsigned long) (-d);
-}
-
-static var *copyvar(var *dest, const var *src)
-{
 	if (dest != src) {
 		clrvar(dest);
-		dest->type |= (src->type & ~(VF_DONTTOUCH | VF_FSTR));
-		debug_printf_eval("copyvar: number:%f string:'%s'\n", src->number, src->string);
+		dest->type |= (src->type & ~VF_DONTTOUCH);
 		dest->number = src->number;
 		if (src->string)
-			dest->string = xstrdup(src->string);
+			dest->string = bb_xstrdup(src->string);
 	}
 	handle_special(dest);
 	return dest;
 }
 
-static var *incvar(var *v)
-{
-	return setvar_i(v, getvar_i(v) + 1.0);
+static var *incvar(var *v) {
+
+	return setvar_i(v, getvar_i(v)+1.);
 }
 
 /* return true if v is number or numeric string */
-static int is_numeric(var *v)
-{
+static int is_numeric(var *v) {
+
 	getvar_i(v);
 	return ((v->type ^ VF_DIRTY) & (VF_NUMBER | VF_USER | VF_DIRTY));
 }
 
 /* return 1 when value of v corresponds to true, 0 otherwise */
-static int istrue(var *v)
-{
+static int istrue(var *v) {
+
 	if (is_numeric(v))
-		return (v->number != 0);
-	return (v->string && v->string[0]);
+		return (v->number == 0) ? 0 : 1;
+	else
+		return (v->string && *(v->string)) ? 1 : 0;
 }
 
 /* temporary variables allocator. Last allocated should be first freed */
-static var *nvalloc(int n)
-{
+static var *nvalloc(int n) {
+
 	nvblock *pb = NULL;
 	var *v, *r;
 	int size;
 
-	while (g_cb) {
-		pb = g_cb;
-		if ((g_cb->pos - g_cb->nv) + n <= g_cb->size)
-			break;
-		g_cb = g_cb->next;
+	while (cb) {
+		pb = cb;
+		if ((cb->pos - cb->nv) + n <= cb->size) break;
+		cb = cb->next;
 	}
 
-	if (!g_cb) {
+	if (! cb) {
 		size = (n <= MINNVBLOCK) ? MINNVBLOCK : n;
-		g_cb = xzalloc(sizeof(nvblock) + size * sizeof(var));
-		g_cb->size = size;
-		g_cb->pos = g_cb->nv;
-		g_cb->prev = pb;
-		/*g_cb->next = NULL; - xzalloc did it */
-		if (pb)
-			pb->next = g_cb;
+		cb = (nvblock *)xmalloc(sizeof(nvblock) + size * sizeof(var));
+		cb->size = size;
+		cb->pos = cb->nv;
+		cb->prev = pb;
+		cb->next = NULL;
+		if (pb) pb->next = cb;
 	}
 
-	v = r = g_cb->pos;
-	g_cb->pos += n;
+	v = r = cb->pos;
+	cb->pos += n;
 
-	while (v < g_cb->pos) {
+	while (v < cb->pos) {
 		v->type = 0;
 		v->string = NULL;
 		v++;
@@ -933,91 +819,79 @@ static var *nvalloc(int n)
 	return r;
 }
 
-static void nvfree(var *v)
-{
+static void nvfree(var *v) {
+
 	var *p;
 
-	if (v < g_cb->nv || v >= g_cb->pos)
-		syntax_error(EMSG_INTERNAL_ERROR);
+	if (v < cb->nv || v >= cb->pos)
+		runtime_error(EMSG_INTERNAL_ERROR);
 
-	for (p = v; p < g_cb->pos; p++) {
-		if ((p->type & (VF_ARRAY | VF_CHILD)) == VF_ARRAY) {
+	for (p=v; p<cb->pos; p++) {
+		if ((p->type & (VF_ARRAY|VF_CHILD)) == VF_ARRAY) {
 			clear_array(iamarray(p));
 			free(p->x.array->items);
 			free(p->x.array);
 		}
-		if (p->type & VF_WALK) {
-			walker_list *n;
-			walker_list *w = p->x.walker;
-			debug_printf_walker("nvfree: freeing walker @%p\n", &p->x.walker);
-			p->x.walker = NULL;
-			while (w) {
-				n = w->prev;
-				debug_printf_walker(" free(%p)\n", w);
-				free(w);
-				w = n;
-			}
-		}
+		if (p->type & VF_WALK)
+			free(p->x.walker);
+
 		clrvar(p);
 	}
 
-	g_cb->pos = v;
-	while (g_cb->prev && g_cb->pos == g_cb->nv) {
-		g_cb = g_cb->prev;
+	cb->pos = v;
+	while (cb->prev && cb->pos == cb->nv) {
+		cb = cb->prev;
 	}
 }
 
 /* ------- awk program text parsing ------- */
 
-/* Parse next token pointed by global pos, place results into global ttt.
+/* Parse next token pointed by global pos, place results into global t.
  * If token isn't expected, give away. Return token class
  */
-static uint32_t next_token(uint32_t expected)
-{
-#define concat_inserted (G.next_token__concat_inserted)
-#define save_tclass     (G.next_token__save_tclass)
-#define save_info       (G.next_token__save_info)
-/* Initialized to TC_OPTERM: */
-#define ltclass         (G.next_token__ltclass)
+static unsigned long next_token(unsigned long expected) {
 
-	char *p, *s;
-	const char *tl;
-	uint32_t tc;
-	const uint32_t *ti;
+	char *p, *pp, *s;
+	char *tl;
+	unsigned long tc, *ti;
+	int l;
+	static int concat_inserted = FALSE;
+	static unsigned long save_tclass, save_info;
+	static unsigned long ltclass = TC_OPTERM;
 
-	if (t_rollback) {
-		t_rollback = FALSE;
+	if (t.rollback) {
+
+		t.rollback = FALSE;
 
 	} else if (concat_inserted) {
+
 		concat_inserted = FALSE;
-		t_tclass = save_tclass;
-		t_info = save_info;
+		t.tclass = save_tclass;
+		t.info = save_info;
 
 	} else {
-		p = g_pos;
- readnext:
-		p = skip_spaces(p);
-		g_lineno = t_lineno;
+
+		p = pos;
+
+	readnext:
+		skip_spaces(&p);
+		lineno = t.lineno;
 		if (*p == '#')
-			while (*p != '\n' && *p != '\0')
-				p++;
+			while (*p != '\n' && *p != '\0') p++;
 
 		if (*p == '\n')
-			t_lineno++;
+			t.lineno++;
 
 		if (*p == '\0') {
 			tc = TC_EOF;
 
 		} else if (*p == '\"') {
 			/* it's a string */
-			t_string = s = ++p;
+			t.string = s = ++p;
 			while (*p != '\"') {
-				char *pp;
 				if (*p == '\0' || *p == '\n')
 					syntax_error(EMSG_UNEXP_EOS);
-				pp = p;
-				*s++ = nextchar(&pp);
-				p = pp;
+				*(s++) = nextchar(&p);
 			}
 			p++;
 			*s = '\0';
@@ -1025,20 +899,15 @@ static uint32_t next_token(uint32_t expected)
 
 		} else if ((expected & TC_REGEXP) && *p == '/') {
 			/* it's regexp */
-			t_string = s = ++p;
+			t.string = s = ++p;
 			while (*p != '/') {
 				if (*p == '\0' || *p == '\n')
 					syntax_error(EMSG_UNEXP_EOS);
-				*s = *p++;
-				if (*s++ == '\\') {
-					char *pp = p;
-					s[-1] = bb_process_escape_sequence((const char **)&pp);
-					if (*p == '\\')
-						*s++ = '\\';
-					if (pp == p)
-						*s++ = *p++;
-					else
-						p = pp;
+				if ((*s++ = *p++) == '\\') {
+					pp = p;
+					*(s-1) = bb_process_escape_sequence((const char **)&p);
+					if (*pp == '\\') *s++ = '\\';
+					if (p == pp) *s++ = *p++;
 				}
 			}
 			p++;
@@ -1047,9 +916,7 @@ static uint32_t next_token(uint32_t expected)
 
 		} else if (*p == '.' || isdigit(*p)) {
 			/* it's a number */
-			char *pp = p;
-			t_double = my_strtod(&pp);
-			p = pp;
+			t.number = strtod(p, &p);
 			if (*p == '.')
 				syntax_error(EMSG_UNEXP_TOKEN);
 			tc = TC_NUMBER;
@@ -1060,132 +927,124 @@ static uint32_t next_token(uint32_t expected)
 			tc = 0x00000001;
 			ti = tokeninfo;
 			while (*tl) {
-				int l = (unsigned char) *tl++;
-				if (l == (unsigned char) NTCC) {
+				l = *(tl++);
+				if (l == NTCC) {
 					tc <<= 1;
 					continue;
 				}
-				/* if token class is expected,
-				 * token matches,
-				 * and it's not a longer word,
+				/* if token class is expected, token
+				 * matches and it's not a longer word,
+				 * then this is what we are looking for
 				 */
-				if ((tc & (expected | TC_WORD | TC_NEWLINE))
-				 && strncmp(p, tl, l) == 0
-				 && !((tc & TC_WORD) && isalnum_(p[l]))
-				) {
-					/* then this is what we are looking for */
-					t_info = *ti;
+				if ((tc & (expected | TC_WORD | TC_NEWLINE)) &&
+				*tl == *p && strncmp(p, tl, l) == 0 &&
+				!((tc & TC_WORD) && isalnum_(*(p + l)))) {
+					t.info = *ti;
 					p += l;
-					goto token_found;
+					break;
 				}
 				ti++;
 				tl += l;
 			}
-			/* not a known token */
 
-			/* is it a name? (var/array/function) */
-			if (!isalnum_(*p))
-				syntax_error(EMSG_UNEXP_TOKEN); /* no */
-			/* yes */
-			t_string = --p;
-			while (isalnum_(*++p)) {
-				p[-1] = *p;
-			}
-			p[-1] = '\0';
-			tc = TC_VARIABLE;
-			/* also consume whitespace between functionname and bracket */
-			if (!(expected & TC_VARIABLE) || (expected & TC_ARRAY))
-				p = skip_spaces(p);
-			if (*p == '(') {
-				tc = TC_FUNCTION;
-			} else {
-				if (*p == '[') {
-					p++;
-					tc = TC_ARRAY;
+			if (! *tl) {
+				/* it's a name (var/array/function),
+				 * otherwise it's something wrong
+				 */
+				if (! isalnum_(*p))
+					syntax_error(EMSG_UNEXP_TOKEN);
+
+				t.string = --p;
+				while(isalnum_(*(++p))) {
+					*(p-1) = *p;
+				}
+				*(p-1) = '\0';
+				tc = TC_VARIABLE;
+				if (*p == '(') {
+					tc = TC_FUNCTION;
+				} else {
+					skip_spaces(&p);
+					if (*p == '[') {
+						p++;
+						tc = TC_ARRAY;
+					}
 				}
 			}
- token_found: ;
 		}
-		g_pos = p;
+		pos = p;
 
 		/* skipping newlines in some cases */
 		if ((ltclass & TC_NOTERM) && (tc & TC_NEWLINE))
 			goto readnext;
 
 		/* insert concatenation operator when needed */
-		if ((ltclass & TC_CONCAT1) && (tc & TC_CONCAT2) && (expected & TC_BINOP)) {
+		if ((ltclass&TC_CONCAT1) && (tc&TC_CONCAT2) && (expected&TC_BINOP)) {
 			concat_inserted = TRUE;
 			save_tclass = tc;
-			save_info = t_info;
+			save_info = t.info;
 			tc = TC_BINOP;
-			t_info = OC_CONCAT | SS | P(35);
+			t.info = OC_CONCAT | SS | P(35);
 		}
 
-		t_tclass = tc;
+		t.tclass = tc;
 	}
-	ltclass = t_tclass;
+	ltclass = t.tclass;
 
 	/* Are we ready for this? */
-	if (!(ltclass & expected))
+	if (! (ltclass & expected))
 		syntax_error((ltclass & (TC_NEWLINE | TC_EOF)) ?
-				EMSG_UNEXP_EOS : EMSG_UNEXP_TOKEN);
+								EMSG_UNEXP_EOS : EMSG_UNEXP_TOKEN);
 
 	return ltclass;
-#undef concat_inserted
-#undef save_tclass
-#undef save_info
-#undef ltclass
 }
 
-static void rollback_token(void)
-{
-	t_rollback = TRUE;
-}
+static void rollback_token(void) { t.rollback = TRUE; }
 
-static node *new_node(uint32_t info)
-{
-	node *n;
+static node *new_node(unsigned long info) {
 
-	n = xzalloc(sizeof(node));
+	register node *n;
+
+	n = (node *)xcalloc(sizeof(node), 1);
 	n->info = info;
-	n->lineno = g_lineno;
+	n->lineno = lineno;
 	return n;
 }
 
-static void mk_re_node(const char *s, node *n, regex_t *re)
-{
+static node *mk_re_node(char *s, node *n, regex_t *re) {
+
 	n->info = OC_REGEXP;
 	n->l.re = re;
 	n->r.ire = re + 1;
 	xregcomp(re, s, REG_EXTENDED);
-	xregcomp(re + 1, s, REG_EXTENDED | REG_ICASE);
+	xregcomp(re+1, s, REG_EXTENDED | REG_ICASE);
+
+	return n;
 }
 
-static node *condition(void)
-{
+static node *condition(void) {
+
 	next_token(TC_SEQSTART);
 	return parse_expr(TC_SEQTERM);
 }
 
 /* parse expression terminated by given argument, return ptr
  * to built subtree. Terminator is eaten by parse_expr */
-static node *parse_expr(uint32_t iexp)
-{
+static node *parse_expr(unsigned long iexp) {
+
 	node sn;
 	node *cn = &sn;
 	node *vn, *glptr;
-	uint32_t tc, xtc;
+	unsigned long tc, xtc;
 	var *v;
 
 	sn.info = PRIMASK;
 	sn.r.n = glptr = NULL;
 	xtc = TC_OPERAND | TC_UOPPRE | TC_REGEXP | iexp;
 
-	while (!((tc = next_token(xtc)) & iexp)) {
-
-		if (glptr && (t_info == (OC_COMPARE | VV | P(39) | 2))) {
+	while (! ((tc = next_token(xtc)) & iexp)) {
+		if (glptr && (t.info == (OC_COMPARE|VV|P(39)|2))) {
 			/* input redirection (<) attached to glptr node */
-			cn = glptr->l.n = new_node(OC_CONCAT | SS | P(37));
+			cn = glptr->l.n = new_node(OC_CONCAT|SS|P(37));
 			cn->a.n = glptr;
 			xtc = TC_OPERAND | TC_UOPPRE;
 			glptr = NULL;
@@ -1194,19 +1053,17 @@ static node *parse_expr(uint32_t iexp)
 			/* for binary and postfix-unary operators, jump back over
 			 * previous operators with higher priority */
 			vn = cn;
-			while (((t_info & PRIMASK) > (vn->a.n->info & PRIMASK2))
-			    || ((t_info == vn->info) && ((t_info & OPCLSMASK) == OC_COLON))
-			) {
+			while ( ((t.info & PRIMASK) > (vn->a.n->info & PRIMASK2)) ||
+			  ((t.info == vn->info) && ((t.info & OPCLSMASK) == OC_COLON)) )
 				vn = vn->a.n;
-			}
-			if ((t_info & OPCLSMASK) == OC_TERNARY)
-				t_info += P(6);
-			cn = vn->a.n->r.n = new_node(t_info);
+			if ((t.info & OPCLSMASK) == OC_TERNARY)
+				t.info += P(6);
+			cn = vn->a.n->r.n = new_node(t.info);
 			cn->a.n = vn->a.n;
 			if (tc & TC_BINOP) {
 				cn->l.n = vn;
 				xtc = TC_OPERAND | TC_UOPPRE | TC_REGEXP;
-				if ((t_info & OPCLSMASK) == OC_PGETLINE) {
+				if ((t.info & OPCLSMASK) == OC_PGETLINE) {
 					/* it's a pipe */
 					next_token(TC_GETLINE);
 					/* give maximum priority to this pipe */
@@ -1223,7 +1080,7 @@ static node *parse_expr(uint32_t iexp)
 			/* for operands and prefix-unary operators, attach them
 			 * to last node */
 			vn = cn;
-			cn = vn->r.n = new_node(t_info);
+		  	cn = vn->r.n = new_node(t.info);
 			cn->a.n = vn;
 			xtc = TC_OPERAND | TC_UOPPRE | TC_REGEXP;
 			if (tc & (TC_OPERAND | TC_REGEXP)) {
@@ -1231,53 +1088,53 @@ static node *parse_expr(uint32_t iexp)
 				/* one should be very careful with switch on tclass -
 				 * only simple tclasses should be used! */
 				switch (tc) {
-				case TC_VARIABLE:
-				case TC_ARRAY:
+				  case TC_VARIABLE:
+				  case TC_ARRAY:
 					cn->info = OC_VAR;
-					v = hash_search(ahash, t_string);
-					if (v != NULL) {
+				  	if ((v = hash_search(ahash, t.string)) != NULL) {
 						cn->info = OC_FNARG;
-						cn->l.aidx = v->x.aidx;
+						cn->l.i = v->x.aidx;
 					} else {
-						cn->l.v = newvar(t_string);
+				  		cn->l.v = newvar(t.string);
 					}
 					if (tc & TC_ARRAY) {
 						cn->info |= xS;
 						cn->r.n = parse_expr(TC_ARRTERM);
 					}
 					break;
-
-				case TC_NUMBER:
-				case TC_STRING:
+				
+				  case TC_NUMBER:
+				  case TC_STRING:
 					cn->info = OC_VAR;
-					v = cn->l.v = xzalloc(sizeof(var));
+					v = cn->l.v = xcalloc(sizeof(var), 1);
 					if (tc & TC_NUMBER)
-						setvar_i(v, t_double);
+						setvar_i(v, t.number);
 					else
-						setvar_s(v, t_string);
+						setvar_s(v, t.string);
 					break;
 
-				case TC_REGEXP:
-					mk_re_node(t_string, cn, xzalloc(sizeof(regex_t)*2));
+				  case TC_REGEXP:
+					mk_re_node(t.string, cn,
+									(regex_t *)xcalloc(sizeof(regex_t),2));
 					break;
 
-				case TC_FUNCTION:
-					cn->info = OC_FUNC;
-					cn->r.f = newfunc(t_string);
+				  case TC_FUNCTION:
+				  	cn->info = OC_FUNC;
+					cn->r.f = newfunc(t.string);
 					cn->l.n = condition();
 					break;
 
-				case TC_SEQSTART:
+				  case TC_SEQSTART:
 					cn = vn->r.n = parse_expr(TC_SEQTERM);
 					cn->a.n = vn;
 					break;
 
-				case TC_GETLINE:
+				  case TC_GETLINE:
 					glptr = cn;
 					xtc = TC_OPERAND | TC_UOPPRE | TC_BINOP | iexp;
 					break;
 
-				case TC_BUILTIN:
+				  case TC_BUILTIN:
 					cn->l.n = condition();
 					break;
 				}
@@ -1288,17 +1145,17 @@ static node *parse_expr(uint32_t iexp)
 }
 
 /* add node to chain. Return ptr to alloc'd node */
-static node *chain_node(uint32_t info)
-{
-	node *n;
+static node *chain_node(unsigned long info) {
 
-	if (!seq->first)
+	register node *n;
+
+	if (! seq->first)
 		seq->first = seq->last = new_node(0);
 
-	if (seq->programname != g_progname) {
-		seq->programname = g_progname;
+	if (seq->programname != programname) {
+		seq->programname = programname;
 		n = chain_node(OC_NEWSOURCE);
-		n->l.new_progname = xstrdup(g_progname);
+		n->l.s = bb_xstrdup(programname);
 	}
 
 	n = seq->last;
@@ -1308,18 +1165,18 @@ static node *chain_node(uint32_t info)
 	return n;
 }
 
-static void chain_expr(uint32_t info)
-{
+static void chain_expr(unsigned long info) {
+
 	node *n;
 
 	n = chain_node(info);
 	n->l.n = parse_expr(TC_OPTERM | TC_GRPTERM);
-	if (t_tclass & TC_GRPTERM)
+	if (t.tclass & TC_GRPTERM)
 		rollback_token();
 }
 
-static node *chain_loop(node *nn)
-{
+static node *chain_loop(node *nn) {
+
 	node *n, *n2, *save_brk, *save_cont;
 
 	save_brk = break_ptr;
@@ -1342,9 +1199,9 @@ static node *chain_loop(node *nn)
 }
 
 /* parse group and attach it to chain */
-static void chain_group(void)
-{
-	uint32_t c;
+static void chain_group(void) {
+
+	unsigned long c;
 	node *n, *n2, *n3;
 
 	do {
@@ -1352,9 +1209,8 @@ static void chain_group(void)
 	} while (c & TC_NEWLINE);
 
 	if (c & TC_GRPSTART) {
-		while (next_token(TC_GRPSEQ | TC_GRPTERM) != TC_GRPTERM) {
-			if (t_tclass & TC_NEWLINE)
-				continue;
+		while(next_token(TC_GRPSEQ | TC_GRPTERM) != TC_GRPTERM) {
+			if (t.tclass & TC_NEWLINE) continue;	
 			rollback_token();
 			chain_group();
 		}
@@ -1362,99 +1218,100 @@ static void chain_group(void)
 		rollback_token();
 		chain_expr(OC_EXEC | Vx);
 	} else {						/* TC_STATEMNT */
-		switch (t_info & OPCLSMASK) {
-		case ST_IF:
-			n = chain_node(OC_BR | Vx);
-			n->l.n = condition();
-			chain_group();
-			n2 = chain_node(OC_EXEC);
-			n->r.n = seq->last;
-			if (next_token(TC_GRPSEQ | TC_GRPTERM | TC_ELSE) == TC_ELSE) {
+		switch (t.info & OPCLSMASK) {
+			case ST_IF:
+				n = chain_node(OC_BR | Vx);
+				n->l.n = condition();
 				chain_group();
-				n2->a.n = seq->last;
-			} else {
-				rollback_token();
-			}
-			break;
+				n2 = chain_node(OC_EXEC);
+				n->r.n = seq->last;
+				if (next_token(TC_GRPSEQ | TC_GRPTERM | TC_ELSE)==TC_ELSE) {
+					chain_group();
+					n2->a.n = seq->last;
+				} else {
+					rollback_token();
+				}
+				break;
 
-		case ST_WHILE:
-			n2 = condition();
-			n = chain_loop(NULL);
-			n->l.n = n2;
-			break;
-
-		case ST_DO:
-			n2 = chain_node(OC_EXEC);
-			n = chain_loop(NULL);
-			n2->a.n = n->a.n;
-			next_token(TC_WHILE);
-			n->l.n = condition();
-			break;
-
-		case ST_FOR:
-			next_token(TC_SEQSTART);
-			n2 = parse_expr(TC_SEMICOL | TC_SEQTERM);
-			if (t_tclass & TC_SEQTERM) {	/* for-in */
-				if ((n2->info & OPCLSMASK) != OC_IN)
-					syntax_error(EMSG_UNEXP_TOKEN);
-				n = chain_node(OC_WALKINIT | VV);
-				n->l.n = n2->l.n;
-				n->r.n = n2->r.n;
+			case ST_WHILE:
+				n2 = condition();
 				n = chain_loop(NULL);
-				n->info = OC_WALKNEXT | Vx;
-				n->l.n = n2->l.n;
-			} else {			/* for (;;) */
-				n = chain_node(OC_EXEC | Vx);
 				n->l.n = n2;
-				n2 = parse_expr(TC_SEMICOL);
-				n3 = parse_expr(TC_SEQTERM);
-				n = chain_loop(n3);
-				n->l.n = n2;
-				if (!n2)
-					n->info = OC_EXEC;
-			}
-			break;
+				break;
 
-		case OC_PRINT:
-		case OC_PRINTF:
-			n = chain_node(t_info);
-			n->l.n = parse_expr(TC_OPTERM | TC_OUTRDR | TC_GRPTERM);
-			if (t_tclass & TC_OUTRDR) {
-				n->info |= t_info;
-				n->r.n = parse_expr(TC_OPTERM | TC_GRPTERM);
-			}
-			if (t_tclass & TC_GRPTERM)
-				rollback_token();
-			break;
+			case ST_DO:
+				n2 = chain_node(OC_EXEC);
+				n = chain_loop(NULL);
+				n2->a.n = n->a.n;
+				next_token(TC_WHILE);
+				n->l.n = condition();
+				break;
 
-		case OC_BREAK:
-			n = chain_node(OC_EXEC);
-			n->a.n = break_ptr;
-			break;
+			case ST_FOR:
+				next_token(TC_SEQSTART);
+				n2 = parse_expr(TC_SEMICOL | TC_SEQTERM);
+				if (t.tclass & TC_SEQTERM) {				/* for-in */
+					if ((n2->info & OPCLSMASK) != OC_IN)
+						syntax_error(EMSG_UNEXP_TOKEN);
+					n = chain_node(OC_WALKINIT | VV);
+					n->l.n = n2->l.n;
+					n->r.n = n2->r.n;
+					n = chain_loop(NULL);
+					n->info = OC_WALKNEXT | Vx;
+					n->l.n = n2->l.n;
+				} else {									/* for(;;) */
+					n = chain_node(OC_EXEC | Vx);
+					n->l.n = n2;
+					n2 = parse_expr(TC_SEMICOL);
+					n3 = parse_expr(TC_SEQTERM);
+					n = chain_loop(n3);
+					n->l.n = n2;
+					if (! n2)
+						n->info = OC_EXEC;
+				}
+				break;
 
-		case OC_CONTINUE:
-			n = chain_node(OC_EXEC);
-			n->a.n = continue_ptr;
-			break;
+			case OC_PRINT:
+			case OC_PRINTF:
+				n = chain_node(t.info);
+				n->l.n = parse_expr(TC_OPTERM | TC_OUTRDR | TC_GRPTERM);
+				if (t.tclass & TC_OUTRDR) {
+					n->info |= t.info;
+					n->r.n = parse_expr(TC_OPTERM | TC_GRPTERM);
+				}
+				if (t.tclass & TC_GRPTERM)
+					rollback_token();
+				break;
 
-		/* delete, next, nextfile, return, exit */
-		default:
-			chain_expr(t_info);
+			case OC_BREAK:
+				n = chain_node(OC_EXEC);
+				n->a.n = break_ptr;
+				break;
+
+			case OC_CONTINUE:
+				n = chain_node(OC_EXEC);
+				n->a.n = continue_ptr;
+				break;
+
+			/* delete, next, nextfile, return, exit */
+			default:
+				chain_expr(t.info);
+
 		}
 	}
 }
 
-static void parse_program(char *p)
-{
-	uint32_t tclass;
+static void parse_program(char *p) {
+
+	unsigned long tclass;
 	node *cn;
 	func *f;
 	var *v;
 
-	g_pos = p;
-	t_lineno = 1;
-	while ((tclass = next_token(TC_EOF | TC_OPSEQ | TC_GRPSTART |
-			TC_OPTERM | TC_BEGIN | TC_END | TC_FUNCDECL)) != TC_EOF) {
+	pos = p;
+	t.lineno = 1;
+	while((tclass = next_token(TC_EOF | TC_OPSEQ | TC_GRPSTART |
+				TC_OPTERM | TC_BEGIN | TC_END | TC_FUNCDECL)) != TC_EOF) {
 
 		if (tclass & TC_OPTERM)
 			continue;
@@ -1470,19 +1327,18 @@ static void parse_program(char *p)
 
 		} else if (tclass & TC_FUNCDECL) {
 			next_token(TC_FUNCTION);
-			g_pos++;
-			f = newfunc(t_string);
-			f->type = AWKFUNC;
-			f->x.body.first = NULL;
+			pos++;
+			f = newfunc(t.string);
+			f->body.first = NULL;
 			f->nargs = 0;
-			while (next_token(TC_VARIABLE | TC_SEQTERM) & TC_VARIABLE) {
-				v = findvar(ahash, t_string);
-				v->x.aidx = f->nargs++;
+			while(next_token(TC_VARIABLE | TC_SEQTERM) & TC_VARIABLE) {
+				v = findvar(ahash, t.string);
+				v->x.aidx = (f->nargs)++;
 
 				if (next_token(TC_COMMA | TC_SEQTERM) & TC_SEQTERM)
 					break;
 			}
-			seq = &f->x.body;
+			seq = &(f->body);
 			chain_group();
 			clear_array(ahash);
 
@@ -1490,7 +1346,7 @@ static void parse_program(char *p)
 			rollback_token();
 			cn = chain_node(OC_TEST);
 			cn->l.n = parse_expr(TC_OPTERM | TC_EOF | TC_GRPSTART);
-			if (t_tclass & TC_GRPSTART) {
+			if (t.tclass & TC_GRPSTART) {
 				rollback_token();
 				chain_group();
 			} else {
@@ -1508,22 +1364,22 @@ static void parse_program(char *p)
 
 /* -------- program execution part -------- */
 
-static node *mk_splitter(const char *s, tsplitter *spl)
-{
-	regex_t *re, *ire;
+static node *mk_splitter(char *s, tsplitter *spl) {
+
+	register regex_t *re, *ire;
 	node *n;
 
 	re = &spl->re[0];
 	ire = &spl->re[1];
 	n = &spl->n;
-	if ((n->info & OPCLSMASK) == OC_REGEXP) {
+	if ((n->info && OPCLSMASK) == OC_REGEXP) {
 		regfree(re);
-		regfree(ire); // TODO: nuke ire, use re+1?
+		regfree(ire);
 	}
-	if (s[0] && s[1]) { /* strlen(s) > 1 */
+	if (bb_strlen(s) > 1) {
 		mk_re_node(s, n, re);
 	} else {
-		n->info = (uint32_t) s[0];
+		n->info = (unsigned long) *s;
 	}
 
 	return n;
@@ -1533,152 +1389,117 @@ static node *mk_splitter(const char *s, tsplitter *spl)
  * storage space. Return ptr to regex (if result points to preg, it should
  * be later regfree'd manually
  */
-static regex_t *as_regex(node *op, regex_t *preg)
-{
-	int cflags;
+static regex_t *as_regex(node *op, regex_t *preg) {
+
 	var *v;
-	const char *s;
+	char *s;
 
 	if ((op->info & OPCLSMASK) == OC_REGEXP) {
 		return icase ? op->r.ire : op->l.re;
+	} else {
+		v = nvalloc(1);
+		s = getvar_s(evaluate(op, v));
+		xregcomp(preg, s, icase ? REG_EXTENDED | REG_ICASE : REG_EXTENDED);
+		nvfree(v);
+		return preg;
 	}
-	v = nvalloc(1);
-	s = getvar_s(evaluate(op, v));
-
-	cflags = icase ? REG_EXTENDED | REG_ICASE : REG_EXTENDED;
-	/* Testcase where REG_EXTENDED fails (unpaired '{'):
-	 * echo Hi | awk 'gsub("@(samp|code|file)\{","");'
-	 * gawk 3.1.5 eats this. We revert to ~REG_EXTENDED
-	 * (maybe gsub is not supposed to use REG_EXTENDED?).
-	 */
-	if (regcomp(preg, s, cflags)) {
-		cflags &= ~REG_EXTENDED;
-		xregcomp(preg, s, cflags);
-	}
-	nvfree(v);
-	return preg;
 }
 
-/* gradually increasing buffer.
- * note that we reallocate even if n == old_size,
- * and thus there is at least one extra allocated byte.
- */
-static char* qrealloc(char *b, int n, int *size)
-{
-	if (!b || n >= *size) {
-		*size = n + (n>>1) + 80;
-		b = xrealloc(b, *size);
-	}
-	return b;
+/* gradually increasing buffer */
+static void qrealloc(char **b, int n, int *size) {
+
+	if (! *b || n >= *size)
+		*b = xrealloc(*b, *size = n + (n>>1) + 80);
 }
 
 /* resize field storage space */
-static void fsrealloc(int size)
-{
+static void fsrealloc(int size) {
+
+	static int maxfields = 0;
 	int i;
 
 	if (size >= maxfields) {
 		i = maxfields;
 		maxfields = size + 16;
-		Fields = xrealloc(Fields, maxfields * sizeof(Fields[0]));
-		for (; i < maxfields; i++) {
+		Fields = (var *)xrealloc(Fields, maxfields * sizeof(var));
+		for (; i<maxfields; i++) {
 			Fields[i].type = VF_SPECIAL;
 			Fields[i].string = NULL;
 		}
 	}
-	/* if size < nfields, clear extra field variables */
-	for (i = size; i < nfields; i++) {
-		clrvar(Fields + i);
+
+	if (size < nfields) {
+		for (i=size; i<nfields; i++) {
+			clrvar(Fields+i);
+		}
 	}
 	nfields = size;
 }
 
-static int awk_split(const char *s, node *spl, char **slist)
-{
-	int l, n;
+static int awk_split(char *s, node *spl, char **slist) {
+
+	int l, n=0;
 	char c[4];
 	char *s1;
-	regmatch_t pmatch[2]; // TODO: why [2]? [1] is enough...
+	regmatch_t pmatch[2];
 
 	/* in worst case, each char would be a separate field */
-	*slist = s1 = xzalloc(strlen(s) * 2 + 3);
-	strcpy(s1, s);
+	*slist = s1 = bb_xstrndup(s, bb_strlen(s) * 2 + 3);
 
 	c[0] = c[1] = (char)spl->info;
 	c[2] = c[3] = '\0';
-	if (*getvar_s(intvar[RS]) == '\0')
-		c[2] = '\n';
+	if (*getvar_s(V[RS]) == '\0') c[2] = '\n';
 
-	n = 0;
-	if ((spl->info & OPCLSMASK) == OC_REGEXP) {  /* regex split */
-		if (!*s)
-			return n; /* "": zero fields */
-		n++; /* at least one field will be there */
-		do {
-			l = strcspn(s, c+2); /* len till next NUL or \n */
-			if (regexec(icase ? spl->r.ire : spl->l.re, s, 1, pmatch, 0) == 0
-			 && pmatch[0].rm_so <= l
-			) {
+	if ((spl->info & OPCLSMASK) == OC_REGEXP) {		/* regex split */
+		while (*s) {
+			l = strcspn(s, c+2);
+			if (regexec(icase ? spl->r.ire : spl->l.re, s, 1, pmatch, 0) == 0 &&
+			pmatch[0].rm_so <= l) {
 				l = pmatch[0].rm_so;
-				if (pmatch[0].rm_eo == 0) {
-					l++;
-					pmatch[0].rm_eo++;
-				}
-				n++; /* we saw yet another delimiter */
+				if (pmatch[0].rm_eo == 0) { l++; pmatch[0].rm_eo++; }
 			} else {
 				pmatch[0].rm_eo = l;
-				if (s[l])
-					pmatch[0].rm_eo++;
+				if (*(s+l)) pmatch[0].rm_eo++;
 			}
+
 			memcpy(s1, s, l);
-			/* make sure we remove *all* of the separator chars */
-			do {
-				s1[l] = '\0';
-			} while (++l < pmatch[0].rm_eo);
+			*(s1+l) = '\0';
 			nextword(&s1);
 			s += pmatch[0].rm_eo;
-		} while (*s);
-		return n;
-	}
-	if (c[0] == '\0') {  /* null split */
-		while (*s) {
-			*s1++ = *s++;
-			*s1++ = '\0';
 			n++;
 		}
-		return n;
-	}
-	if (c[0] != ' ') {  /* single-character split */
+	} else if (c[0] == '\0') {		/* null split */
+		while(*s) {
+			*(s1++) = *(s++);
+			*(s1++) = '\0';
+			n++;
+		}
+	} else if (c[0] != ' ') {		/* single-character split */
 		if (icase) {
 			c[0] = toupper(c[0]);
 			c[1] = tolower(c[1]);
 		}
-		if (*s1)
-			n++;
-		while ((s1 = strpbrk(s1, c)) != NULL) {
-			*s1++ = '\0';
+		if (*s1) n++;
+		while ((s1 = strpbrk(s1, c))) {
+			*(s1++) = '\0';
 			n++;
 		}
-		return n;
-	}
-	/* space split */
-	while (*s) {
-		s = skip_whitespace(s);
-		if (!*s)
-			break;
-		n++;
-		while (*s && !isspace(*s))
-			*s1++ = *s++;
-		*s1++ = '\0';
+	} else {				/* space split */
+		while (*s) {
+			while (isspace(*s)) s++;
+			if (! *s) break;
+			n++;
+			while (*s && !isspace(*s))
+				*(s1++) = *(s++);
+			*(s1++) = '\0';
+		}
 	}
 	return n;
 }
 
-static void split_f0(void)
-{
-/* static char *fstrings; */
-#define fstrings (G.split_f0__fstrings)
+static void split_f0(void) {
 
+	static char *fstrings = NULL;
 	int i, n;
 	char *s;
 
@@ -1688,79 +1509,76 @@ static void split_f0(void)
 	is_f0_split = TRUE;
 	free(fstrings);
 	fsrealloc(0);
-	n = awk_split(getvar_s(intvar[F0]), &fsplitter.n, &fstrings);
+	n = awk_split(getvar_s(V[F0]), &fsplitter.n, &fstrings);
 	fsrealloc(n);
 	s = fstrings;
-	for (i = 0; i < n; i++) {
+	for (i=0; i<n; i++) {
 		Fields[i].string = nextword(&s);
 		Fields[i].type |= (VF_FSTR | VF_USER | VF_DIRTY);
 	}
 
 	/* set NF manually to avoid side effects */
-	clrvar(intvar[NF]);
-	intvar[NF]->type = VF_NUMBER | VF_SPECIAL;
-	intvar[NF]->number = nfields;
-#undef fstrings
+	clrvar(V[NF]);
+	V[NF]->type = VF_NUMBER | VF_SPECIAL;
+	V[NF]->number = nfields;
 }
 
 /* perform additional actions when some internal variables changed */
-static void handle_special(var *v)
-{
+static void handle_special(var *v) {
+
 	int n;
-	char *b;
-	const char *sep, *s;
+	char *b, *sep, *s;
 	int sl, l, len, i, bsize;
 
-	if (!(v->type & VF_SPECIAL))
+	if (! (v->type & VF_SPECIAL))
 		return;
 
-	if (v == intvar[NF]) {
+	if (v == V[NF]) {
 		n = (int)getvar_i(v);
 		fsrealloc(n);
 
 		/* recalculate $0 */
-		sep = getvar_s(intvar[OFS]);
-		sl = strlen(sep);
+		sep = getvar_s(V[OFS]);
+		sl = bb_strlen(sep);
 		b = NULL;
 		len = 0;
-		for (i = 0; i < n; i++) {
+		for (i=0; i<n; i++) {
 			s = getvar_s(&Fields[i]);
-			l = strlen(s);
+			l = bb_strlen(s);
 			if (b) {
 				memcpy(b+len, sep, sl);
 				len += sl;
 			}
-			b = qrealloc(b, len+l+sl, &bsize);
+			qrealloc(&b, len+l+sl, &bsize);
 			memcpy(b+len, s, l);
 			len += l;
 		}
-		if (b)
-			b[len] = '\0';
-		setvar_p(intvar[F0], b);
+		if (b) b[len] = '\0';
+		setvar_p(V[F0], b);
 		is_f0_split = TRUE;
 
-	} else if (v == intvar[F0]) {
+	} else if (v == V[F0]) {
 		is_f0_split = FALSE;
 
-	} else if (v == intvar[FS]) {
+	} else if (v == V[FS]) {
 		mk_splitter(getvar_s(v), &fsplitter);
 
-	} else if (v == intvar[RS]) {
+	} else if (v == V[RS]) {
 		mk_splitter(getvar_s(v), &rsplitter);
 
-	} else if (v == intvar[IGNORECASE]) {
+	} else if (v == V[IGNORECASE]) {
 		icase = istrue(v);
 
-	} else {				/* $n */
-		n = getvar_i(intvar[NF]);
-		setvar_i(intvar[NF], n > v-Fields ? n : v-Fields+1);
+	} else {						/* $n */
+		n = getvar_i(V[NF]);
+		setvar_i(V[NF], n > v-Fields ? n : v-Fields+1);
 		/* right here v is invalid. Just to note... */
 	}
 }
 
 /* step through func/builtin/etc arguments */
-static node *nextarg(node **pn)
-{
+static node *nextarg(node **pn) {
+
 	node *n;
 
 	n = *pn;
@@ -1773,69 +1591,55 @@ static node *nextarg(node **pn)
 	return n;
 }
 
-static void hashwalk_init(var *v, xhash *array)
-{
+static void hashwalk_init(var *v, xhash *array) {
+
+	char **w;
 	hash_item *hi;
-	unsigned i;
-	walker_list *w;
-	walker_list *prev_walker;
+	int i;
 
-	if (v->type & VF_WALK) {
-		prev_walker = v->x.walker;
-	} else {
-		v->type |= VF_WALK;
-		prev_walker = NULL;
-	}
-	debug_printf_walker("hashwalk_init: prev_walker:%p\n", prev_walker);
+	if (v->type & VF_WALK)
+		free(v->x.walker);
 
-	w = v->x.walker = xzalloc(sizeof(*w) + array->glen + 1); /* why + 1? */
-	debug_printf_walker(" walker@%p=%p\n", &v->x.walker, w);
-	w->cur = w->end = w->wbuf;
-	w->prev = prev_walker;
-	for (i = 0; i < array->csize; i++) {
+	v->type |= VF_WALK;
+	w = v->x.walker = (char **)xcalloc(2 + 2*sizeof(char *) + array->glen, 1);
+	*w = *(w+1) = (char *)(w + 2);
+	for (i=0; i<array->csize; i++) {
 		hi = array->items[i];
-		while (hi) {
-			strcpy(w->end, hi->name);
-			nextword(&w->end);
+		while(hi) {
+			strcpy(*w, hi->name);
+			nextword(w);
 			hi = hi->next;
 		}
 	}
 }
 
-static int hashwalk_next(var *v)
-{
-	walker_list *w = v->x.walker;
+static int hashwalk_next(var *v) {
 
-	if (w->cur >= w->end) {
-		walker_list *prev_walker = w->prev;
+	char **w;
 
-		debug_printf_walker("end of iteration, free(walker@%p:%p), prev_walker:%p\n", &v->x.walker, w, prev_walker);
-		free(w);
-		v->x.walker = prev_walker;
+	w = v->x.walker;
+	if (*(w+1) == *w)
 		return FALSE;
-	}
 
-	setvar_s(v, nextword(&w->cur));
+	setvar_s(v, nextword(w+1));
 	return TRUE;
 }
 
 /* evaluate node, return 1 when result is true, 0 otherwise */
-static int ptest(node *pattern)
-{
-	/* ptest__v is "static": to save stack space? */
-	return istrue(evaluate(pattern, &G.ptest__v));
+static int ptest(node *pattern) {
+	static var v;
+
+	return istrue(evaluate(pattern, &v));
 }
 
 /* read next record from stream rsm into a variable v */
-static int awk_getline(rstream *rsm, var *v)
-{
+static int awk_getline(rstream *rsm, var *v) {
+
 	char *b;
 	regmatch_t pmatch[2];
-	int size, a, p, pp = 0;
+	int a, p, pp=0, size;
 	int fd, so, eo, r, rp;
 	char c, *m, *s;
-
-	debug_printf_eval("entered %s()\n", __func__);
 
 	/* we're using our own buffer since we need access to accumulating
 	 * characters
@@ -1848,9 +1652,7 @@ static int awk_getline(rstream *rsm, var *v)
 	c = (char) rsplitter.n.info;
 	rp = 0;
 
-	if (!m)
-		m = qrealloc(m, 256, &size);
-
+	if (! m) qrealloc(&m, 256, &size);
 	do {
 		b = m + a;
 		so = eo = p;
@@ -1858,7 +1660,7 @@ static int awk_getline(rstream *rsm, var *v)
 		if (p > 0) {
 			if ((rsplitter.n.info & OPCLSMASK) == OC_REGEXP) {
 				if (regexec(icase ? rsplitter.n.r.ire : rsplitter.n.l.re,
-							b, 1, pmatch, 0) == 0) {
+												b, 1, pmatch, 0) == 0) {
 					so = pmatch[0].rm_so;
 					eo = pmatch[0].rm_eo;
 					if (b[eo] != '\0')
@@ -1866,8 +1668,6 @@ static int awk_getline(rstream *rsm, var *v)
 				}
 			} else if (c != '\0') {
 				s = strchr(b+pp, c);
-				if (!s)
-					s = memchr(b+pp, '\0', p - pp);
 				if (s) {
 					so = eo = s-b;
 					eo++;
@@ -1879,8 +1679,7 @@ static int awk_getline(rstream *rsm, var *v)
 				s = strstr(b+rp, "\n\n");
 				if (s) {
 					so = eo = s-b;
-					while (b[eo] == '\n')
-						eo++;
+					while (b[eo] == '\n') eo++;
 					if (b[eo] != '\0')
 						break;
 				}
@@ -1888,19 +1687,19 @@ static int awk_getline(rstream *rsm, var *v)
 		}
 
 		if (a > 0) {
-			memmove(m, m+a, p+1);
+			memmove(m, (const void *)(m+a), p+1);
 			b = m;
 			a = 0;
 		}
 
-		m = qrealloc(m, a+p+128, &size);
+		qrealloc(&m, a+p+128, &size);
 		b = m + a;
 		pp = p;
 		p += safe_read(fd, b+p, size-p-1);
 		if (p < pp) {
 			p = 0;
 			r = 0;
-			setvar_i(intvar[ERRNO], errno);
+			setvar_i(V[ERRNO], errno);
 		}
 		b[p] = '\0';
 
@@ -1914,7 +1713,7 @@ static int awk_getline(rstream *rsm, var *v)
 		v->type |= VF_USER;
 		b[so] = c;
 		c = b[eo]; b[eo] = '\0';
-		setvar_s(intvar[RT], b+so);
+		setvar_s(V[RT], b+so);
 		b[eo] = c;
 	}
 
@@ -1923,230 +1722,170 @@ static int awk_getline(rstream *rsm, var *v)
 	rsm->pos = p - eo;
 	rsm->size = size;
 
-	debug_printf_eval("returning from %s(): %d\n", __func__, r);
-
 	return r;
 }
 
-static int fmt_num(char *b, int size, const char *format, double n, int int_as_int)
-{
-	int r = 0;
-	char c;
-	const char *s = format;
+static int fmt_num(char *b, int size, char *format, double n, int int_as_int) {
+
+	int r=0;
+	char c, *s=format;
 
 	if (int_as_int && n == (int)n) {
 		r = snprintf(b, size, "%d", (int)n);
 	} else {
-		do { c = *s; } while (c && *++s);
+		do { c = *s; } while (*s && *++s);
 		if (strchr("diouxX", c)) {
 			r = snprintf(b, size, format, (int)n);
 		} else if (strchr("eEfgG", c)) {
 			r = snprintf(b, size, format, n);
 		} else {
-			syntax_error(EMSG_INV_FMT);
+			runtime_error(EMSG_INV_FMT);
 		}
 	}
 	return r;
 }
 
+
 /* formatted output into an allocated buffer, return ptr to buffer */
-static char *awk_printf(node *n)
-{
+static char *awk_printf(node *n) {
+
 	char *b = NULL;
-	char *fmt, *s, *f;
-	const char *s1;
+	char *fmt, *s, *s1, *f;
 	int i, j, incr, bsize;
 	char c, c1;
 	var *v, *arg;
 
 	v = nvalloc(1);
-	fmt = f = xstrdup(getvar_s(evaluate(nextarg(&n), v)));
+	fmt = f = bb_xstrdup(getvar_s(evaluate(nextarg(&n), v)));
 
 	i = 0;
 	while (*f) {
 		s = f;
-		while (*f && (*f != '%' || *++f == '%'))
+		while (*f && (*f != '%' || *(++f) == '%'))
 			f++;
-		while (*f && !isalpha(*f)) {
-			if (*f == '*')
-				syntax_error("%*x formats are not supported");
+		while (*f && !isalpha(*f))
 			f++;
-		}
 
 		incr = (f - s) + MAXVARFMT;
-		b = qrealloc(b, incr + i, &bsize);
-		c = *f;
-		if (c != '\0')
-			f++;
-		c1 = *f;
-		*f = '\0';
+		qrealloc(&b, incr+i, &bsize);
+		c = *f; if (c != '\0') f++;
+		c1 = *f ; *f = '\0';
 		arg = evaluate(nextarg(&n), v);
 
 		j = i;
 		if (c == 'c' || !c) {
-			i += sprintf(b+i, s, is_numeric(arg) ?
-					(char)getvar_i(arg) : *getvar_s(arg));
+			i += sprintf(b+i, s,
+					is_numeric(arg) ? (char)getvar_i(arg) : *getvar_s(arg));
+
 		} else if (c == 's') {
-			s1 = getvar_s(arg);
-			b = qrealloc(b, incr+i+strlen(s1), &bsize);
+		    s1 = getvar_s(arg);
+			qrealloc(&b, incr+i+bb_strlen(s1), &bsize);
 			i += sprintf(b+i, s, s1);
+
 		} else {
 			i += fmt_num(b+i, incr, s, getvar_i(arg), FALSE);
 		}
 		*f = c1;
 
 		/* if there was an error while sprintf, return value is negative */
-		if (i < j)
-			i = j;
+		if (i < j) i = j;
+
 	}
 
+	b = xrealloc(b, i+1);
 	free(fmt);
 	nvfree(v);
-	b = xrealloc(b, i + 1);
 	b[i] = '\0';
 	return b;
 }
 
-/* Common substitution routine.
- * Replace (nm)'th substring of (src) that matches (rn) with (repl),
- * store result into (dest), return number of substitutions.
- * If nm = 0, replace all matches.
- * If src or dst is NULL, use $0.
- * If subexp != 0, enable subexpression matching (\1-\9).
+/* common substitution routine
+ * replace (nm) substring of (src) that match (n) with (repl), store
+ * result into (dest), return number of substitutions. If nm=0, replace
+ * all matches. If src or dst is NULL, use $0. If ex=TRUE, enable
+ * subexpression matching (\1-\9)
  */
-static int awk_sub(node *rn, const char *repl, int nm, var *src, var *dest, int subexp)
-{
-	char *resbuf;
-	const char *sp;
-	int match_no, residx, replen, resbufsize;
-	int regexec_flags;
+static int awk_sub(node *rn, char *repl, int nm, var *src, var *dest, int ex) {
+
+	char *ds = NULL;
+	char *sp, *s;
+	int c, i, j, di, rl, so, eo, nbs, n, dssize;
 	regmatch_t pmatch[10];
-	regex_t sreg, *regex;
+	regex_t sreg, *re;
 
-	resbuf = NULL;
-	residx = 0;
-	match_no = 0;
-	regexec_flags = 0;
-	regex = as_regex(rn, &sreg);
-	sp = getvar_s(src ? src : intvar[F0]);
-	replen = strlen(repl);
-	while (regexec(regex, sp, 10, pmatch, regexec_flags) == 0) {
-		int so = pmatch[0].rm_so;
-		int eo = pmatch[0].rm_eo;
+	re = as_regex(rn, &sreg);
+	if (! src) src = V[F0];
+	if (! dest) dest = V[F0];
 
-		//bb_error_msg("match %u: [%u,%u] '%s'%p", match_no+1, so, eo, sp,sp);
-		resbuf = qrealloc(resbuf, residx + eo + replen, &resbufsize);
-		memcpy(resbuf + residx, sp, eo);
-		residx += eo;
-		if (++match_no >= nm) {
-			const char *s;
-			int nbs;
+	i = di = 0;
+	sp = getvar_s(src);
+	rl = bb_strlen(repl);
+	while (regexec(re, sp, 10, pmatch, sp==getvar_s(src) ? 0:REG_NOTBOL) == 0) {
+		so = pmatch[0].rm_so;
+		eo = pmatch[0].rm_eo;
 
+		qrealloc(&ds, di + eo + rl, &dssize);
+		memcpy(ds + di, sp, eo);
+		di += eo;
+		if (++i >= nm) {
 			/* replace */
-			residx -= (eo - so);
+			di -= (eo - so);
 			nbs = 0;
 			for (s = repl; *s; s++) {
-				char c = resbuf[residx++] = *s;
+				ds[di++] = c = *s;
 				if (c == '\\') {
 					nbs++;
 					continue;
 				}
-				if (c == '&' || (subexp && c >= '0' && c <= '9')) {
-					int j;
-					residx -= ((nbs + 3) >> 1);
+				if (c == '&' || (ex && c >= '0' && c <= '9')) {
+					di -= ((nbs + 3) >> 1);
 					j = 0;
 					if (c != '&') {
 						j = c - '0';
 						nbs++;
 					}
 					if (nbs % 2) {
-						resbuf[residx++] = c;
+						ds[di++] = c;
 					} else {
-						int n = pmatch[j].rm_eo - pmatch[j].rm_so;
-						resbuf = qrealloc(resbuf, residx + replen + n, &resbufsize);
-						memcpy(resbuf + residx, sp + pmatch[j].rm_so, n);
-						residx += n;
+						n = pmatch[j].rm_eo - pmatch[j].rm_so;
+						qrealloc(&ds, di + rl + n, &dssize);
+						memcpy(ds + di, sp + pmatch[j].rm_so, n);
+						di += n;
 					}
 				}
 				nbs = 0;
 			}
 		}
 
-		regexec_flags = REG_NOTBOL;
 		sp += eo;
-		if (match_no == nm)
-			break;
+		if (i == nm) break;
 		if (eo == so) {
-			/* Empty match (e.g. "b*" will match anywhere).
-			 * Advance by one char. */
-//BUG (bug 1333):
-//gsub(/\<b*/,"") on "abc" will reach this point, advance to "bc"
-//... and will erroneously match "b" even though it is NOT at the word start.
-//we need REG_NOTBOW but it does not exist...
-//TODO: if EXTRA_COMPAT=y, use GNU matching and re_search,
-//it should be able to do it correctly.
-			/* Subtle: this is safe only because
-			 * qrealloc allocated at least one extra byte */
-			resbuf[residx] = *sp;
-			if (*sp == '\0')
-				goto ret;
-			sp++;
-			residx++;
+			if (! (ds[di++] = *sp++)) break;
 		}
 	}
 
-	resbuf = qrealloc(resbuf, residx + strlen(sp), &resbufsize);
-	strcpy(resbuf + residx, sp);
- ret:
-	//bb_error_msg("end sp:'%s'%p", sp,sp);
-	setvar_p(dest ? dest : intvar[F0], resbuf);
-	if (regex == &sreg)
-		regfree(regex);
-	return match_no;
+	qrealloc(&ds, di + strlen(sp), &dssize);
+	strcpy(ds + di, sp);
+	setvar_p(dest, ds);
+	if (re == &sreg) regfree(re);
+	return i;
 }
 
-static NOINLINE int do_mktime(const char *ds)
-{
-	struct tm then;
-	int count;
+static var *exec_builtin(node *op, var *res) {
 
-	/*memset(&then, 0, sizeof(then)); - not needed */
-	then.tm_isdst = -1; /* default is unknown */
-
-	/* manpage of mktime says these fields are ints,
-	 * so we can sscanf stuff directly into them */
-	count = sscanf(ds, "%u %u %u %u %u %u %d",
-		&then.tm_year, &then.tm_mon, &then.tm_mday,
-		&then.tm_hour, &then.tm_min, &then.tm_sec,
-		&then.tm_isdst);
-
-	if (count < 6
-	 || (unsigned)then.tm_mon < 1
-	 || (unsigned)then.tm_year < 1900
-	) {
-		return -1;
-	}
-
-	then.tm_mon -= 1;
-	then.tm_year -= 1900;
-
-	return mktime(&then);
-}
-
-static NOINLINE var *exec_builtin(node *op, var *res)
-{
-#define tspl (G.exec_builtin__tspl)
-
+	int (*to_xxx)(int);
 	var *tv;
 	node *an[4];
-	var *av[4];
-	const char *as[4];
+	var  *av[4];
+	char *as[4];
 	regmatch_t pmatch[2];
 	regex_t sreg, *re;
+	static tsplitter tspl;
 	node *spl;
-	uint32_t isr, info;
+	unsigned long isr, info;
 	int nargs;
 	time_t tt;
+	char *s, *s1;
 	int i, l, ll, n;
 
 	tv = nvalloc(4);
@@ -2154,32 +1893,28 @@ static NOINLINE var *exec_builtin(node *op, var *res)
 	op = op->l.n;
 
 	av[2] = av[3] = NULL;
-	for (i = 0; i < 4 && op; i++) {
+	for (i=0 ; i<4 && op ; i++) {
 		an[i] = nextarg(&op);
-		if (isr & 0x09000000)
-			av[i] = evaluate(an[i], &tv[i]);
-		if (isr & 0x08000000)
-			as[i] = getvar_s(av[i]);
+		if (isr & 0x09000000) av[i] = evaluate(an[i], &tv[i]);
+		if (isr & 0x08000000) as[i] = getvar_s(av[i]);
 		isr >>= 1;
 	}
 
 	nargs = i;
-	if ((uint32_t)nargs < (info >> 30))
-		syntax_error(EMSG_TOO_FEW_ARGS);
+	if (nargs < (info >> 30))
+		runtime_error(EMSG_TOO_FEW_ARGS);
 
-	info &= OPNMASK;
-	switch (info) {
+	switch (info & OPNMASK) {
 
-	case B_a2:
-		if (ENABLE_FEATURE_AWK_LIBM)
-			setvar_i(res, atan2(getvar_i(av[0]), getvar_i(av[1])));
-		else
-			syntax_error(EMSG_NO_MATH);
+	  case B_a2:
+#ifdef CONFIG_FEATURE_AWK_MATH
+		setvar_i(res, atan2(getvar_i(av[i]), getvar_i(av[1])));
+#else
+		runtime_error(EMSG_NO_MATH);
+#endif
 		break;
 
-	case B_sp: {
-		char *s, *s1;
-
+	  case B_sp:
 		if (nargs > 2) {
 			spl = (an[2]->info & OPCLSMASK) == OC_REGEXP ?
 				an[2] : mk_splitter(getvar_s(evaluate(an[2], &tv[2])), &tspl);
@@ -2190,84 +1925,52 @@ static NOINLINE var *exec_builtin(node *op, var *res)
 		n = awk_split(as[0], spl, &s);
 		s1 = s;
 		clear_array(iamarray(av[1]));
-		for (i = 1; i <= n; i++)
-			setari_u(av[1], i, nextword(&s));
-		free(s1);
+		for (i=1; i<=n; i++)
+			setari_u(av[1], i, nextword(&s1));
+		free(s);
 		setvar_i(res, n);
 		break;
-	}
 
-	case B_ss: {
-		char *s;
-
-		l = strlen(as[0]);
+	  case B_ss:
+		l = bb_strlen(as[0]);
 		i = getvar_i(av[1]) - 1;
-		if (i > l)
-			i = l;
-		if (i < 0)
-			i = 0;
+		if (i>l) i=l; if (i<0) i=0;
 		n = (nargs > 2) ? getvar_i(av[2]) : l-i;
-		if (n < 0)
-			n = 0;
-		s = xstrndup(as[0]+i, n);
+		if (n<0) n=0;
+		s = xmalloc(n+1);
+		strncpy(s, as[0]+i, n);
+		s[n] = '\0';
 		setvar_p(res, s);
 		break;
-	}
 
-	/* Bitwise ops must assume that operands are unsigned. GNU Awk 3.1.5:
-	 * awk '{ print or(-1,1) }' gives "4.29497e+09", not "-2.xxxe+09" */
-	case B_an:
-		setvar_i(res, getvar_i_int(av[0]) & getvar_i_int(av[1]));
-		break;
+	  case B_lo:
+		to_xxx = tolower;
+		goto lo_cont;
 
-	case B_co:
-		setvar_i(res, ~getvar_i_int(av[0]));
-		break;
-
-	case B_ls:
-		setvar_i(res, getvar_i_int(av[0]) << getvar_i_int(av[1]));
-		break;
-
-	case B_or:
-		setvar_i(res, getvar_i_int(av[0]) | getvar_i_int(av[1]));
-		break;
-
-	case B_rs:
-		setvar_i(res, getvar_i_int(av[0]) >> getvar_i_int(av[1]));
-		break;
-
-	case B_xo:
-		setvar_i(res, getvar_i_int(av[0]) ^ getvar_i_int(av[1]));
-		break;
-
-	case B_lo:
-	case B_up: {
-		char *s, *s1;
-		s1 = s = xstrdup(as[0]);
+	  case B_up:
+		to_xxx = toupper;
+lo_cont:
+		s1 = s = bb_xstrdup(as[0]);
 		while (*s1) {
-			//*s1 = (info == B_up) ? toupper(*s1) : tolower(*s1);
-			if ((unsigned char)((*s1 | 0x20) - 'a') <= ('z' - 'a'))
-				*s1 = (info == B_up) ? (*s1 & 0xdf) : (*s1 | 0x20);
+			*s1 = (*to_xxx)(*s1);
 			s1++;
 		}
 		setvar_p(res, s);
 		break;
-	}
 
-	case B_ix:
+	  case B_ix:
 		n = 0;
-		ll = strlen(as[1]);
-		l = strlen(as[0]) - ll;
+		ll = bb_strlen(as[1]);
+		l = bb_strlen(as[0]) - ll;
 		if (ll > 0 && l >= 0) {
-			if (!icase) {
-				char *s = strstr(as[0], as[1]);
-				if (s)
-					n = (s - as[0]) + 1;
+			if (! icase) {
+				s = strstr(as[0], as[1]);
+				if (s) n = (s - as[0]) + 1;
 			} else {
 				/* this piece of code is terribly slow and
 				 * really should be rewritten
 				 */
-				for (i = 0; i <= l; i++) {
+				for (i=0; i<=l; i++) {
 					if (strncasecmp(as[0]+i, as[1], ll) == 0) {
 						n = i+1;
 						break;
@@ -2278,24 +1981,18 @@ static NOINLINE var *exec_builtin(node *op, var *res)
 		setvar_i(res, n);
 		break;
 
-	case B_ti:
+	  case B_ti:
 		if (nargs > 1)
 			tt = getvar_i(av[1]);
 		else
 			time(&tt);
-		//s = (nargs > 0) ? as[0] : "%a %b %d %H:%M:%S %Z %Y";
-		i = strftime(g_buf, MAXVARFMT,
-			((nargs > 0) ? as[0] : "%a %b %d %H:%M:%S %Z %Y"),
-			localtime(&tt));
-		g_buf[i] = '\0';
-		setvar_s(res, g_buf);
+		s = (nargs > 0) ? as[0] : "%a %b %d %H:%M:%S %Z %Y";
+		i = strftime(buf, MAXVARFMT, s, localtime(&tt));
+		buf[i] = '\0';
+		setvar_s(res, buf);
 		break;
 
-	case B_mt:
-		setvar_i(res, do_mktime(as[0]));
-		break;
-
-	case B_ma:
+	  case B_ma:
 		re = as_regex(an[1], &sreg);
 		n = regexec(re, as[0], 1, pmatch, 0);
 		if (n == 0) {
@@ -2308,26 +2005,24 @@ static NOINLINE var *exec_builtin(node *op, var *res)
 		setvar_i(newvar("RSTART"), pmatch[0].rm_so);
 		setvar_i(newvar("RLENGTH"), pmatch[0].rm_eo - pmatch[0].rm_so);
 		setvar_i(res, pmatch[0].rm_so);
-		if (re == &sreg)
-			regfree(re);
+		if (re == &sreg) regfree(re);
 		break;
 
-	case B_ge:
+	  case B_ge:
 		awk_sub(an[0], as[1], getvar_i(av[2]), av[3], res, TRUE);
 		break;
 
-	case B_gs:
+	  case B_gs:
 		setvar_i(res, awk_sub(an[0], as[1], 0, av[2], av[2], FALSE));
 		break;
 
-	case B_su:
+	  case B_su:
 		setvar_i(res, awk_sub(an[0], as[1], 1, av[2], av[2], FALSE));
 		break;
 	}
 
 	nvfree(tv);
 	return res;
-#undef tspl
 }
 
 /*
@@ -2336,559 +2031,502 @@ static NOINLINE var *exec_builtin(node *op, var *res)
  */
 #define XC(n) ((n) >> 8)
 
-static var *evaluate(node *op, var *res)
-{
-/* This procedure is recursive so we should count every byte */
-#define fnargs (G.evaluate__fnargs)
-/* seed is initialized to 1 */
-#define seed   (G.evaluate__seed)
-#define sreg   (G.evaluate__sreg)
+static var *evaluate(node *op, var *res) {
 
+ 	/* This procedure is recursive so we should count every byte */
+	static var *fnargs = NULL;
+	static unsigned int seed = 1;
+	static regex_t sreg;
+	node *op1;
 	var *v1;
+	union {
+		var *v;
+		char *s;
+		double d;
+		int i;
+	} L, R;
+	unsigned long opinfo;
+	short opn;
+	union {
+		char *s;
+		rstream *rsm;
+		FILE *F;
+		var *v;
+		regex_t *re;
+		unsigned long info;
+	} X;
 
-	if (!op)
+	if (! op)
 		return setvar_s(res, NULL);
-
-	debug_printf_eval("entered %s()\n", __func__);
 
 	v1 = nvalloc(2);
 
 	while (op) {
-		struct {
-			var *v;
-			const char *s;
-		} L = L; /* for compiler */
-		struct {
-			var *v;
-			const char *s;
-		} R = R;
-		double L_d = L_d;
-		uint32_t opinfo;
-		int opn;
-		node *op1;
 
 		opinfo = op->info;
-		opn = (opinfo & OPNMASK);
-		g_lineno = op->lineno;
+		opn = (short)(opinfo & OPNMASK);
+		lineno = op->lineno;
+
+ 		/* execute inevitable things */
 		op1 = op->l.n;
-		debug_printf_eval("opinfo:%08x opn:%08x\n", opinfo, opn);
+		if (opinfo & OF_RES1) X.v = L.v = evaluate(op1, v1);
+		if (opinfo & OF_RES2) R.v = evaluate(op->r.n, v1+1);
+		if (opinfo & OF_STR1) L.s = getvar_s(L.v);
+		if (opinfo & OF_STR2) R.s = getvar_s(R.v);
+		if (opinfo & OF_NUM1) L.d = getvar_i(L.v);
 
-		/* execute inevitable things */
-		if (opinfo & OF_RES1)
-			L.v = evaluate(op1, v1);
-		if (opinfo & OF_RES2)
-			R.v = evaluate(op->r.n, v1+1);
-		if (opinfo & OF_STR1) {
-			L.s = getvar_s(L.v);
-			debug_printf_eval("L.s:'%s'\n", L.s);
-		}
-		if (opinfo & OF_STR2) {
-			R.s = getvar_s(R.v);
-			debug_printf_eval("R.s:'%s'\n", R.s);
-		}
-		if (opinfo & OF_NUM1) {
-			L_d = getvar_i(L.v);
-			debug_printf_eval("L_d:%f\n", L_d);
-		}
-
-		debug_printf_eval("switch(0x%x)\n", XC(opinfo & OPCLSMASK));
 		switch (XC(opinfo & OPCLSMASK)) {
 
-		/* -- iterative node type -- */
+		  /* -- iterative node type -- */
 
-		/* test pattern */
-		case XC( OC_TEST ):
+		  /* test pattern */
+		  case XC( OC_TEST ):
 			if ((op1->info & OPCLSMASK) == OC_COMMA) {
 				/* it's range pattern */
 				if ((opinfo & OF_CHECKED) || ptest(op1->l.n)) {
 					op->info |= OF_CHECKED;
 					if (ptest(op1->r.n))
 						op->info &= ~OF_CHECKED;
+
 					op = op->a.n;
 				} else {
 					op = op->r.n;
 				}
 			} else {
-				op = ptest(op1) ? op->a.n : op->r.n;
+				op = (ptest(op1)) ? op->a.n : op->r.n;
 			}
 			break;
 
-		/* just evaluate an expression, also used as unconditional jump */
-		case XC( OC_EXEC ):
+		  /* just evaluate an expression, also used as unconditional jump */
+		  case XC( OC_EXEC ):
+		  	break;
+
+		  /* branch, used in if-else and various loops */
+		  case XC( OC_BR ):
+		  	op = istrue(L.v) ? op->a.n : op->r.n;
 			break;
 
-		/* branch, used in if-else and various loops */
-		case XC( OC_BR ):
-			op = istrue(L.v) ? op->a.n : op->r.n;
+		  /* initialize for-in loop */
+		  case XC( OC_WALKINIT ):
+		  	hashwalk_init(L.v, iamarray(R.v));
 			break;
 
-		/* initialize for-in loop */
-		case XC( OC_WALKINIT ):
-			hashwalk_init(L.v, iamarray(R.v));
-			break;
-
-		/* get next array item */
-		case XC( OC_WALKNEXT ):
+		  /* get next array item */
+		  case XC( OC_WALKNEXT ):
 			op = hashwalk_next(L.v) ? op->a.n : op->r.n;
 			break;
 
-		case XC( OC_PRINT ):
-		case XC( OC_PRINTF ): {
-			FILE *F = stdout;
-
-			if (op->r.n) {
-				rstream *rsm = newfile(R.s);
-				if (!rsm->F) {
+		  case XC( OC_PRINT ):
+		  case XC( OC_PRINTF ):
+			X.F = stdout;
+		  	if (op->r.n) {
+				X.rsm = newfile(R.s);
+				if (! X.rsm->F) {
 					if (opn == '|') {
-						rsm->F = popen(R.s, "w");
-						if (rsm->F == NULL)
+						if((X.rsm->F = popen(R.s, "w")) == NULL)
 							bb_perror_msg_and_die("popen");
-						rsm->is_pipe = 1;
+						X.rsm->is_pipe = 1;
 					} else {
-						rsm->F = xfopen(R.s, opn=='w' ? "w" : "a");
+						X.rsm->F = bb_xfopen(R.s, opn=='w' ? "w" : "a");
 					}
 				}
-				F = rsm->F;
+				X.F = X.rsm->F;
 			}
 
 			if ((opinfo & OPCLSMASK) == OC_PRINT) {
-				if (!op1) {
-					fputs(getvar_s(intvar[F0]), F);
+		  		if (! op1) {
+					fputs(getvar_s(V[F0]), X.F);
 				} else {
 					while (op1) {
-						var *v = evaluate(nextarg(&op1), v1);
-						if (v->type & VF_NUMBER) {
-							fmt_num(g_buf, MAXVARFMT, getvar_s(intvar[OFMT]),
-									getvar_i(v), TRUE);
-							fputs(g_buf, F);
+						L.v = evaluate(nextarg(&op1), v1);
+						if (L.v->type & VF_NUMBER) {
+							fmt_num(buf, MAXVARFMT, getvar_s(V[OFMT]),
+														getvar_i(L.v), TRUE);
+							fputs(buf, X.F);
 						} else {
-							fputs(getvar_s(v), F);
+							fputs(getvar_s(L.v), X.F);
 						}
 
-						if (op1)
-							fputs(getvar_s(intvar[OFS]), F);
+						if (op1) fputs(getvar_s(V[OFS]), X.F);
 					}
 				}
-				fputs(getvar_s(intvar[ORS]), F);
+				fputs(getvar_s(V[ORS]), X.F);
 
 			} else {	/* OC_PRINTF */
-				char *s = awk_printf(op1);
-				fputs(s, F);
-				free(s);
+				L.s = awk_printf(op1);
+				fputs(L.s, X.F);
+				free(L.s);
 			}
-			fflush(F);
+			fflush(X.F);
 			break;
-		}
 
-		case XC( OC_DELETE ): {
-			uint32_t info = op1->info & OPCLSMASK;
-			var *v;
-
-			if (info == OC_VAR) {
-				v = op1->l.v;
-			} else if (info == OC_FNARG) {
-				v = &fnargs[op1->l.aidx];
+		  case XC( OC_DELETE ):
+		  	X.info = op1->info & OPCLSMASK;
+		  	if (X.info == OC_VAR) {
+				R.v = op1->l.v;
+			} else if (X.info == OC_FNARG) {
+				R.v = &fnargs[op1->l.i];
 			} else {
-				syntax_error(EMSG_NOT_ARRAY);
+				runtime_error(EMSG_NOT_ARRAY);
 			}
 
-			if (op1->r.n) {
-				const char *s;
+		  	if (op1->r.n) {
 				clrvar(L.v);
-				s = getvar_s(evaluate(op1->r.n, v1));
-				hash_remove(iamarray(v), s);
+				L.s = getvar_s(evaluate(op1->r.n, v1));
+				hash_remove(iamarray(R.v), L.s);
 			} else {
-				clear_array(iamarray(v));
+				clear_array(iamarray(R.v));
 			}
 			break;
-		}
 
-		case XC( OC_NEWSOURCE ):
-			g_progname = op->l.new_progname;
+		  case XC( OC_NEWSOURCE ):
+		  	programname = op->l.s;
 			break;
 
-		case XC( OC_RETURN ):
+		  case XC( OC_RETURN ):
 			copyvar(res, L.v);
 			break;
 
-		case XC( OC_NEXTFILE ):
-			nextfile = TRUE;
-		case XC( OC_NEXT ):
-			nextrec = TRUE;
-		case XC( OC_DONE ):
+		  case XC( OC_NEXTFILE ):
+		  	nextfile = TRUE;
+		  case XC( OC_NEXT ):
+		  	nextrec = TRUE;
+		  case XC( OC_DONE ):
 			clrvar(res);
 			break;
 
-		case XC( OC_EXIT ):
-			awk_exit(L_d);
+		  case XC( OC_EXIT ):
+		  	awk_exit(L.d);
 
-		/* -- recursive node type -- */
+		  /* -- recursive node type -- */
 
-		case XC( OC_VAR ):
-			L.v = op->l.v;
-			if (L.v == intvar[NF])
+		  case XC( OC_VAR ):
+		  	L.v = op->l.v;
+			if (L.v == V[NF])
 				split_f0();
 			goto v_cont;
 
-		case XC( OC_FNARG ):
-			L.v = &fnargs[op->l.aidx];
- v_cont:
-			res = op->r.n ? findvar(iamarray(L.v), R.s) : L.v;
+		  case XC( OC_FNARG ):
+		  	L.v = &fnargs[op->l.i];
+
+v_cont:
+		 	res = (op->r.n) ? findvar(iamarray(L.v), R.s) : L.v;
 			break;
 
-		case XC( OC_IN ):
+		  case XC( OC_IN ):
 			setvar_i(res, hash_search(iamarray(R.v), L.s) ? 1 : 0);
 			break;
 
-		case XC( OC_REGEXP ):
-			op1 = op;
-			L.s = getvar_s(intvar[F0]);
+		  case XC( OC_REGEXP ):
+		  	op1 = op;
+			L.s = getvar_s(V[F0]);
 			goto re_cont;
 
-		case XC( OC_MATCH ):
-			op1 = op->r.n;
- re_cont:
-			{
-				regex_t *re = as_regex(op1, &sreg);
-				int i = regexec(re, L.s, 0, NULL, 0);
-				if (re == &sreg)
-					regfree(re);
-				setvar_i(res, (i == 0) ^ (opn == '!'));
+		  case XC( OC_MATCH ):
+		  	op1 = op->r.n;
+re_cont:
+			X.re = as_regex(op1, &sreg);
+			R.i = regexec(X.re, L.s, 0, NULL, 0);
+			if (X.re == &sreg) regfree(X.re);
+			setvar_i(res, (R.i == 0 ? 1 : 0) ^ (opn == '!' ? 1 : 0));
+			break;
+
+		  case XC( OC_MOVE ):
+		  	/* if source is a temporary string, jusk relink it to dest */
+			if (R.v == v1+1 && R.v->string) {
+				res = setvar_p(L.v, R.v->string);
+				R.v->string = NULL;
+			} else {
+		  		res = copyvar(L.v, R.v);
 			}
 			break;
 
-		case XC( OC_MOVE ):
-			debug_printf_eval("MOVE\n");
-			/* if source is a temporary string, jusk relink it to dest */
-//Disabled: if R.v is numeric but happens to have cached R.v->string,
-//then L.v ends up being a string, which is wrong
-//			if (R.v == v1+1 && R.v->string) {
-//				res = setvar_p(L.v, R.v->string);
-//				R.v->string = NULL;
-//			} else {
-				res = copyvar(L.v, R.v);
-//			}
-			break;
-
-		case XC( OC_TERNARY ):
-			if ((op->r.n->info & OPCLSMASK) != OC_COLON)
-				syntax_error(EMSG_POSSIBLE_ERROR);
+		  case XC( OC_TERNARY ):
+		  	if ((op->r.n->info & OPCLSMASK) != OC_COLON)
+				runtime_error(EMSG_POSSIBLE_ERROR);
 			res = evaluate(istrue(L.v) ? op->r.n->l.n : op->r.n->r.n, res);
 			break;
 
-		case XC( OC_FUNC ): {
-			var *vbeg, *v;
-			const char *sv_progname;
+		  case XC( OC_FUNC ):
+		  	if (! op->r.f->body.first)
+				runtime_error(EMSG_UNDEF_FUNC);
 
-			if ((op->r.f->type == AWKFUNC) &&
-				!op->r.f->x.body.first)
-				syntax_error(EMSG_UNDEF_FUNC);
-
-			vbeg = v = nvalloc(op->r.f->nargs + 1);
+			X.v = R.v = nvalloc(op->r.f->nargs+1);
 			while (op1) {
-				var *arg = evaluate(nextarg(&op1), v1);
-				copyvar(v, arg);
-				v->type |= VF_CHILD;
-				v->x.parent = arg;
-				if (++v - vbeg >= op->r.f->nargs)
+				L.v = evaluate(nextarg(&op1), v1);
+				copyvar(R.v, L.v);
+				R.v->type |= VF_CHILD;
+				R.v->x.parent = L.v;
+				if (++R.v - X.v >= op->r.f->nargs)
 					break;
 			}
 
-			v = fnargs;
-			fnargs = vbeg;
-			sv_progname = g_progname;
+			R.v = fnargs;
+			fnargs = X.v;
 
-			if (op->r.f->type == AWKFUNC)
-				res = evaluate(op->r.f->x.body.first, res);
-			else if (op->r.f->type == CFUNC)
-				res = op->r.f->x.cfunc(res, fnargs, op->r.f->nargs);
+			L.s = programname;
+			res = evaluate(op->r.f->body.first, res);
+			programname = L.s;
 
-			g_progname = sv_progname;
 			nvfree(fnargs);
-			fnargs = v;
-
+			fnargs = R.v;
 			break;
-		}
 
-		case XC( OC_GETLINE ):
-		case XC( OC_PGETLINE ): {
-			rstream *rsm;
-			int i;
-
-			if (op1) {
-				rsm = newfile(L.s);
-				if (!rsm->F) {
+		  case XC( OC_GETLINE ):
+		  case XC( OC_PGETLINE ):
+		  	if (op1) {
+				X.rsm = newfile(L.s);
+				if (! X.rsm->F) {
 					if ((opinfo & OPCLSMASK) == OC_PGETLINE) {
-						rsm->F = popen(L.s, "r");
-						rsm->is_pipe = TRUE;
+						X.rsm->F = popen(L.s, "r");
+						X.rsm->is_pipe = TRUE;
 					} else {
-						rsm->F = fopen_for_read(L.s);  /* not xfopen! */
+						X.rsm->F = fopen(L.s, "r");		/* not bb_xfopen! */
 					}
 				}
 			} else {
-				if (!iF)
-					iF = next_input_file();
-				rsm = iF;
+				if (! iF) iF = next_input_file();
+				X.rsm = iF;
 			}
 
-			if (!rsm->F) {
-				setvar_i(intvar[ERRNO], errno);
+			if (! X.rsm->F) {
+				setvar_i(V[ERRNO], errno);
 				setvar_i(res, -1);
 				break;
 			}
 
-			if (!op->r.n)
-				R.v = intvar[F0];
+			if (! op->r.n)
+				R.v = V[F0];
 
-			i = awk_getline(rsm, R.v);
-			if (i > 0 && !op1) {
-				incvar(intvar[FNR]);
-				incvar(intvar[NR]);
+			L.i = awk_getline(X.rsm, R.v);
+			if (L.i > 0) {
+				if (! op1) {
+					incvar(V[FNR]);
+					incvar(V[NR]);
+				}
 			}
-			setvar_i(res, i);
+			setvar_i(res, L.i);
 			break;
-		}
 
-		/* simple builtins */
-		case XC( OC_FBLTIN ): {
-			double R_d = R_d; /* for compiler */
+   		  /* simple builtins */
+		  case XC( OC_FBLTIN ):
+		  	switch (opn) {
 
-			switch (opn) {
-			case F_in:
-				R_d = (int)L_d;
+			  case F_in:
+			  	R.d = (int)L.d;
 				break;
 
-			case F_rn:
-				R_d = (double)rand() / (double)RAND_MAX;
+			  case F_rn:
+			  	R.d =  (double)rand() / (double)RAND_MAX;
 				break;
 
-			case F_co:
-				if (ENABLE_FEATURE_AWK_LIBM) {
-					R_d = cos(L_d);
-					break;
-				}
-
-			case F_ex:
-				if (ENABLE_FEATURE_AWK_LIBM) {
-					R_d = exp(L_d);
-					break;
-				}
-
-			case F_lg:
-				if (ENABLE_FEATURE_AWK_LIBM) {
-					R_d = log(L_d);
-					break;
-				}
-
-			case F_si:
-				if (ENABLE_FEATURE_AWK_LIBM) {
-					R_d = sin(L_d);
-					break;
-				}
-
-			case F_sq:
-				if (ENABLE_FEATURE_AWK_LIBM) {
-					R_d = sqrt(L_d);
-					break;
-				}
-
-				syntax_error(EMSG_NO_MATH);
+#ifdef CONFIG_FEATURE_AWK_MATH
+			  case F_co:
+			  	R.d = cos(L.d);
 				break;
 
-			case F_sr:
-				R_d = (double)seed;
-				seed = op1 ? (unsigned)L_d : (unsigned)time(NULL);
+			  case F_ex:
+			  	R.d = exp(L.d);
+				break;
+
+			  case F_lg:
+			  	R.d = log(L.d);
+				break;
+
+			  case F_si:
+			  	R.d = sin(L.d);
+				break;
+
+			  case F_sq:
+			  	R.d = sqrt(L.d);
+				break;
+#else
+			  case F_co:
+			  case F_ex:
+			  case F_lg:
+			  case F_si:
+			  case F_sq:
+				runtime_error(EMSG_NO_MATH);
+				break;
+#endif
+
+			  case F_sr:
+				R.d = (double)seed;
+				seed = op1 ? (unsigned int)L.d : (unsigned int)time(NULL);
 				srand(seed);
 				break;
 
-			case F_ti:
-				R_d = time(NULL);
+			  case F_ti:
+				R.d = time(NULL);
 				break;
 
-			case F_le:
-				if (!op1)
-					L.s = getvar_s(intvar[F0]);
-				R_d = strlen(L.s);
+			  case F_le:
+			  	if (! op1)
+					L.s = getvar_s(V[F0]);
+				R.d = bb_strlen(L.s);
 				break;
 
-			case F_sy:
-				fflush_all();
-				R_d = (ENABLE_FEATURE_ALLOW_EXEC && L.s && *L.s)
-						? (system(L.s) >> 8) : 0;
+			  case F_sy:
+				fflush(NULL);
+				R.d = (L.s && *L.s) ? system(L.s) : 0;
 				break;
 
-			case F_ff:
-				if (!op1) {
+			  case F_ff:
+				if (! op1)
 					fflush(stdout);
-				} else if (L.s && *L.s) {
-					rstream *rsm = newfile(L.s);
-					fflush(rsm->F);
-				} else {
-					fflush_all();
+				else {
+					if (L.s && *L.s) {
+						X.rsm = newfile(L.s);
+						fflush(X.rsm->F);
+					} else {
+						fflush(NULL);
+					}
 				}
 				break;
 
-			case F_cl: {
-				rstream *rsm;
-				int err = 0;
-				rsm = (rstream *)hash_search(fdhash, L.s);
-				debug_printf_eval("OC_FBLTIN F_cl rsm:%p\n", rsm);
-				if (rsm) {
-					debug_printf_eval("OC_FBLTIN F_cl "
-						"rsm->is_pipe:%d, ->F:%p\n",
-						rsm->is_pipe, rsm->F);
-					/* Can be NULL if open failed. Example:
-					 * getline line <"doesnt_exist";
-					 * close("doesnt_exist"); <--- here rsm->F is NULL
-					 */
-					if (rsm->F)
-						err = rsm->is_pipe ? pclose(rsm->F) : fclose(rsm->F);
-					free(rsm->buffer);
+			  case F_cl:
+				X.rsm = (rstream *)hash_search(fdhash, L.s);
+				if (X.rsm) {
+					R.i = X.rsm->is_pipe ? pclose(X.rsm->F) : fclose(X.rsm->F);
+					free(X.rsm->buffer);
 					hash_remove(fdhash, L.s);
 				}
-				if (err)
-					setvar_i(intvar[ERRNO], errno);
-				R_d = (double)err;
+				if (R.i != 0)
+					setvar_i(V[ERRNO], errno);
+				R.d = (double)R.i;
 				break;
 			}
-			} /* switch */
-			setvar_i(res, R_d);
+			setvar_i(res, R.d);
 			break;
-		}
 
-		case XC( OC_BUILTIN ):
+		  case XC( OC_BUILTIN ):
 			res = exec_builtin(op, res);
 			break;
 
-		case XC( OC_SPRINTF ):
-			setvar_p(res, awk_printf(op1));
+		  case XC( OC_SPRINTF ):
+		  	setvar_p(res, awk_printf(op1));
 			break;
 
-		case XC( OC_UNARY ): {
-			double Ld, R_d;
-
-			Ld = R_d = getvar_i(R.v);
-			switch (opn) {
-			case 'P':
-				Ld = ++R_d;
+		  case XC( OC_UNARY ):
+		  	X.v = R.v;
+		  	L.d = R.d = getvar_i(R.v);
+		  	switch (opn) {
+			  case 'P':
+			  	L.d = ++R.d;
 				goto r_op_change;
-			case 'p':
-				R_d++;
+			  case 'p':
+			  	R.d++;
 				goto r_op_change;
-			case 'M':
-				Ld = --R_d;
+			  case 'M':
+			  	L.d = --R.d;
 				goto r_op_change;
-			case 'm':
-				R_d--;
- r_op_change:
-				setvar_i(R.v, R_d);
+			  case 'm':
+			  	R.d--;
+				goto r_op_change;
+			  case '!':
+			    L.d = istrue(X.v) ? 0 : 1;
 				break;
-			case '!':
-				Ld = !istrue(R.v);
+			  case '-':
+			  	L.d = -R.d;
 				break;
-			case '-':
-				Ld = -R_d;
-				break;
+			r_op_change:
+				setvar_i(X.v, R.d);
 			}
-			setvar_i(res, Ld);
+			setvar_i(res, L.d);
 			break;
-		}
 
-		case XC( OC_FIELD ): {
-			int i = (int)getvar_i(R.v);
-			if (i == 0) {
-				res = intvar[F0];
+		  case XC( OC_FIELD ):
+		  	R.i = (int)getvar_i(R.v);
+		  	if (R.i == 0) {
+				res = V[F0];
 			} else {
 				split_f0();
-				if (i > nfields)
-					fsrealloc(i);
-				res = &Fields[i - 1];
+				if (R.i > nfields)
+					fsrealloc(R.i);
+
+				res = &Fields[R.i-1];
 			}
 			break;
-		}
 
-		/* concatenation (" ") and index joining (",") */
-		case XC( OC_CONCAT ):
-		case XC( OC_COMMA ): {
-			const char *sep = "";
-			if ((opinfo & OPCLSMASK) == OC_COMMA)
-				sep = getvar_s(intvar[SUBSEP]);
-			setvar_p(res, xasprintf("%s%s%s", L.s, sep, R.s));
+		  /* concatenation (" ") and index joining (",") */
+		  case XC( OC_CONCAT ):
+		  case XC( OC_COMMA ):
+			opn = bb_strlen(L.s) + bb_strlen(R.s) + 2;
+		  	X.s = (char *)xmalloc(opn);
+			strcpy(X.s, L.s);
+			if ((opinfo & OPCLSMASK) == OC_COMMA) {
+				L.s = getvar_s(V[SUBSEP]);
+				X.s = (char *)xrealloc(X.s, opn + bb_strlen(L.s));
+				strcat(X.s, L.s);
+			}
+			strcat(X.s, R.s);
+			setvar_p(res, X.s);
 			break;
-		}
 
-		case XC( OC_LAND ):
+		  case XC( OC_LAND ):
 			setvar_i(res, istrue(L.v) ? ptest(op->r.n) : 0);
 			break;
 
-		case XC( OC_LOR ):
+		  case XC( OC_LOR ):
 			setvar_i(res, istrue(L.v) ? 1 : ptest(op->r.n));
 			break;
 
-		case XC( OC_BINARY ):
-		case XC( OC_REPLACE ): {
-			double R_d = getvar_i(R.v);
-			debug_printf_eval("BINARY/REPLACE: R_d:%f opn:%c\n", R_d, opn);
+		  case XC( OC_BINARY ):
+		  case XC( OC_REPLACE ):
+		  	R.d = getvar_i(R.v);
 			switch (opn) {
-			case '+':
-				L_d += R_d;
+			  case '+':
+			  	L.d += R.d;
 				break;
-			case '-':
-				L_d -= R_d;
+			  case '-':
+			  	L.d -= R.d;
 				break;
-			case '*':
-				L_d *= R_d;
+			  case '*':
+			  	L.d *= R.d;
 				break;
-			case '/':
-				if (R_d == 0)
-					syntax_error(EMSG_DIV_BY_ZERO);
-				L_d /= R_d;
+			  case '/':
+			  	if (R.d == 0) runtime_error(EMSG_DIV_BY_ZERO);
+			  	L.d /= R.d;
 				break;
-			case '&':
-				if (ENABLE_FEATURE_AWK_LIBM)
-					L_d = pow(L_d, R_d);
-				else
-					syntax_error(EMSG_NO_MATH);
+			  case '&':
+#ifdef CONFIG_FEATURE_AWK_MATH
+			  	L.d = pow(L.d, R.d);
+#else
+				runtime_error(EMSG_NO_MATH);
+#endif
 				break;
-			case '%':
-				if (R_d == 0)
-					syntax_error(EMSG_DIV_BY_ZERO);
-				L_d -= (int)(L_d / R_d) * R_d;
+			  case '%':
+			  	if (R.d == 0) runtime_error(EMSG_DIV_BY_ZERO);
+			  	L.d -= (int)(L.d / R.d) * R.d;
 				break;
 			}
-			debug_printf_eval("BINARY/REPLACE result:%f\n", L_d);
-			res = setvar_i(((opinfo & OPCLSMASK) == OC_BINARY) ? res : L.v, L_d);
+			res = setvar_i(((opinfo&OPCLSMASK) == OC_BINARY) ? res : X.v, L.d);
 			break;
-		}
 
-		case XC( OC_COMPARE ): {
-			int i = i; /* for compiler */
-			double Ld;
-
+		  case XC( OC_COMPARE ):
 			if (is_numeric(L.v) && is_numeric(R.v)) {
-				Ld = getvar_i(L.v) - getvar_i(R.v);
+				L.d = getvar_i(L.v) - getvar_i(R.v);
 			} else {
-				const char *l = getvar_s(L.v);
-				const char *r = getvar_s(R.v);
-				Ld = icase ? strcasecmp(l, r) : strcmp(l, r);
+				L.s = getvar_s(L.v);
+				R.s = getvar_s(R.v);
+				L.d = icase ? strcasecmp(L.s, R.s) : strcmp(L.s, R.s);
 			}
 			switch (opn & 0xfe) {
-			case 0:
-				i = (Ld > 0);
+			  case 0:
+			  	R.i = (L.d > 0);
 				break;
-			case 2:
-				i = (Ld >= 0);
+			  case 2:
+			  	R.i = (L.d >= 0);
 				break;
-			case 4:
-				i = (Ld == 0);
+			  case 4:
+			  	R.i = (L.d == 0);
 				break;
 			}
-			setvar_i(res, (i == 0) ^ (opn & 1));
+			setvar_i(res, (opn & 0x1 ? R.i : !R.i) ? 1 : 0);
 			break;
-		}
 
-		default:
-			syntax_error(EMSG_POSSIBLE_ERROR);
+		  default:
+		  	runtime_error(EMSG_POSSIBLE_ERROR);
 		}
 		if ((opinfo & OPCLSMASK) <= SHIFT_TIL_THIS)
 			op = op->a.n;
@@ -2896,37 +2534,30 @@ static var *evaluate(node *op, var *res)
 			break;
 		if (nextrec)
 			break;
-	} /* while (op) */
-
+	}
 	nvfree(v1);
-	debug_printf_eval("returning from %s(): %p\n", __func__, res);
 	return res;
-#undef fnargs
-#undef seed
-#undef sreg
 }
 
 
 /* -------- main & co. -------- */
 
-static int awk_exit(int r)
-{
-	var tv;
-	unsigned i;
+static int awk_exit(int r) {
+
+	unsigned int i;
 	hash_item *hi;
+	static var tv;
 
-	zero_out_var(&tv);
-
-	if (!exiting) {
+	if (! exiting) {
 		exiting = TRUE;
 		nextrec = FALSE;
 		evaluate(endseq.first, &tv);
 	}
 
 	/* waiting for children */
-	for (i = 0; i < fdhash->csize; i++) {
+	for (i=0; i<fdhash->csize; i++) {
 		hi = fdhash->items[i];
-		while (hi) {
+		while(hi) {
 			if (hi->data.rs.F && hi->data.rs.is_pipe)
 				pclose(hi->data.rs.F);
 			hi = hi->next;
@@ -2938,225 +2569,73 @@ static int awk_exit(int r)
 
 /* if expr looks like "var=value", perform assignment and return 1,
  * otherwise return 0 */
-static int is_assignment(const char *expr)
-{
-	char *exprc, *val, *s, *s1;
+static int is_assignment(char *expr) {
 
-	if (!isalnum_(*expr) || (val = strchr(expr, '=')) == NULL) {
+	char *exprc, *s, *s0, *s1;
+
+	exprc = bb_xstrdup(expr);
+	if (!isalnum_(*exprc) || (s = strchr(exprc, '=')) == NULL) {
+		free(exprc);
 		return FALSE;
 	}
 
-	exprc = xstrdup(expr);
-	val = exprc + (val - expr);
-	*val++ = '\0';
+	*(s++) = '\0';
+	s0 = s1 = s;
+	while (*s)
+		*(s1++) = nextchar(&s);
 
-	s = s1 = val;
-	while ((*s1 = nextchar(&s)) != '\0')
-		s1++;
-
-	setvar_u(newvar(exprc), val);
+	*s1 = '\0';
+	setvar_u(newvar(exprc), s0);
 	free(exprc);
 	return TRUE;
 }
 
 /* switch to next input file */
-static rstream *next_input_file(void)
-{
-#define rsm          (G.next_input_file__rsm)
-#define files_happen (G.next_input_file__files_happen)
+static rstream *next_input_file(void) {
 
+	static rstream rsm;
 	FILE *F = NULL;
-	const char *fname, *ind;
+	char *fname, *ind;
+	static int files_happen = FALSE;
 
-	if (rsm.F)
-		fclose(rsm.F);
+	if (rsm.F) fclose(rsm.F);
 	rsm.F = NULL;
 	rsm.pos = rsm.adv = 0;
 
 	do {
-		if (getvar_i(intvar[ARGIND])+1 >= getvar_i(intvar[ARGC])) {
+		if (getvar_i(V[ARGIND])+1 >= getvar_i(V[ARGC])) {
 			if (files_happen)
 				return NULL;
 			fname = "-";
 			F = stdin;
 		} else {
-			ind = getvar_s(incvar(intvar[ARGIND]));
-			fname = getvar_s(findvar(iamarray(intvar[ARGV]), ind));
+			ind = getvar_s(incvar(V[ARGIND]));
+			fname = getvar_s(findvar(iamarray(V[ARGV]), ind));
 			if (fname && *fname && !is_assignment(fname))
-				F = xfopen_stdin(fname);
+				F = afopen(fname, "r");
 		}
 	} while (!F);
 
 	files_happen = TRUE;
-	setvar_s(intvar[FILENAME], fname);
+	setvar_s(V[FILENAME], fname);
 	rsm.F = F;
 	return &rsm;
-#undef rsm
-#undef files_happen
 }
 
-/* read the contents of an entire file */
-static char *get_file(const char *fname)
-{
-	FILE *F;
-	char *s = NULL;
-	int i, j, flen;
+extern int awk_main(int argc, char **argv) {
 
-	F = fopen(fname, "r");
-	if (!F) {
-		return NULL;
-	}
-
-	if (fseek(F, 0, SEEK_END) == 0) {
-		flen = ftell(F);
-		s = (char *)xmalloc(flen+4);
-		fseek(F, 0, SEEK_SET);
-		i = 1 + fread(s+1, 1, flen, F);
-	} else {
-		for (i=j=1; j>0; i+=j) {
-			s = (char *)xrealloc(s, i+4096);
-			j = fread(s+i, 1, 4094, F);
-		}
-	}
-
-	s[i] = '\0';
-	fclose(F);
-	return s;
-}
-
-
-/* parse_include():
- *
- * taken from parse_program from awk.c
- * END{} is not parsed here, and BEGIN{} is executed immediately
- */
-static void parse_include(char *p)
-{
-	uint32_t tclass;
-	chain *initseq = NULL;
-	chain tmp;
-	func *f;
-	var *v, *tv;
-
-	tv = nvalloc(1);
-	memset(&tmp, 0, sizeof(tmp));
-	g_pos = p;
-	t_lineno = 1;
-	while ((tclass = next_token(TC_EOF | TC_OPSEQ |
-				TC_OPTERM | TC_BEGIN | TC_FUNCDECL)) != TC_EOF) {
-		if (tclass & TC_OPTERM)
-			continue;
-
-		seq = &tmp;
-		if (tclass & TC_BEGIN) {
-			initseq = xzalloc(sizeof(chain));
-			seq = initseq;
-			chain_group();
-		} else if (tclass & TC_FUNCDECL) {
-			next_token(TC_FUNCTION);
-			g_pos++;
-			f = newfunc(t_string);
-			f->type = AWKFUNC;
-			f->x.body.first = NULL;
-			f->nargs = 0;
-			while (next_token(TC_VARIABLE | TC_SEQTERM) & TC_VARIABLE) {
-				v = findvar(ahash, t_string);
-				v->x.aidx = (f->nargs)++;
-
-				if (next_token(TC_COMMA | TC_SEQTERM) & TC_SEQTERM)
-					break;
-			}
-			seq = &(f->x.body);
-			chain_group();
-			clear_array(ahash);
-		}
-	}
-	if (initseq && initseq->first)
-		tv = evaluate(initseq->first, tv);
-	nvfree(tv);
-}
-
-
-/* include an awk file and run its BEGIN{} section */
-static xhash *includes = NULL;
-static void include_file(const char *filename)
-{
-	char *s;
+	char *s, *s1;
+	int i, j, c;
 	var *v;
-	int oldlnr = g_lineno;
-	const char *oldprg = g_progname;
-
-	if (!includes)
-		includes = hash_init();
-
-	/* find out if the file has been included already */
-	v = findvar(includes, filename);
-	if (istrue(v))
-		return;
-	setvar_s(v, "1");
-
-	/* read include file */
-	s = get_file(filename);
-	if (!s) {
-		fprintf(stderr, "Could not open file.\n");
-		return;
-	}
-	g_lineno = 1;
-	g_progname = xstrdup(filename);
-	parse_include(s+1);
-	free(s);
-	g_lineno = oldlnr;
-	g_progname = oldprg;
-}
-
-static var *include(var *res, var *args, int nargs)
-{
-	const char *s;
-
-	nargs = nargs; /* shut up, gcc */
-	s = getvar_s(args);
-	if (s && (strlen(s) > 0))
-		include_file(s);
-
-	return res;
-}
-
-/* registers a global c function for the awk interpreter */
-static void register_cfunc(const char *name, awk_cfunc cfunc, int nargs)
-{
-	func *f;
-
-	f = newfunc(name);
-	f->type = CFUNC;
-	f->x.cfunc = cfunc;
-	f->nargs = nargs;
-}
-
-int awk_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int awk_main(int argc, char **argv)
-{
-	unsigned opt;
-	char *opt_F, *opt_W;
-	llist_t *list_v = NULL;
-	llist_t *list_f = NULL;
-	int i, j;
-	var *v;
-	var tv;
+	static var tv;
 	char **envp;
-	char *vnames = (char *)vNames; /* cheat */
-	char *vvalues = (char *)vValues;
-
-	INIT_G();
-
-	/* Undo busybox.c, or else strtod may eat ','! This breaks parsing:
-	 * $1,$2 == '$1,' '$2', NOT '$1' ',' '$2' */
-	if (ENABLE_LOCALE_SUPPORT)
-		setlocale(LC_NUMERIC, "C");
-
-	zero_out_var(&tv);
+	static int from_file = FALSE;
+	rstream *rsm;
+	FILE *F, *stdfiles[3];
+	static char * stdnames = "/dev/stdin\0/dev/stdout\0/dev/stderr";
 
 	/* allocate global buffer */
-	g_buf = xmalloc(MAXVARFMT + 1);
+	buf = xmalloc(MAXVARFMT+1);
 
 	vhash = hash_init();
 	ahash = hash_init();
@@ -3164,115 +2643,121 @@ int awk_main(int argc, char **argv)
 	fnhash = hash_init();
 
 	/* initialize variables */
-	for (i = 0; *vnames; i++) {
-		intvar[i] = v = newvar(nextword(&vnames));
-		if (*vvalues != '\377')
-			setvar_s(v, nextword(&vvalues));
+	for (i=0;  *vNames;  i++) {
+		V[i] = v = newvar(nextword(&vNames));
+		if (*vValues != '\377')
+			setvar_s(v, nextword(&vValues));
 		else
 			setvar_i(v, 0);
 
-		if (*vnames == '*') {
+		if (*vNames == '*') {
 			v->type |= VF_SPECIAL;
-			vnames++;
+			vNames++;
 		}
 	}
 
-	handle_special(intvar[FS]);
-	handle_special(intvar[RS]);
+	handle_special(V[FS]);
+	handle_special(V[RS]);
 
-	newfile("/dev/stdin")->F = stdin;
-	newfile("/dev/stdout")->F = stdout;
-	newfile("/dev/stderr")->F = stderr;
+	stdfiles[0] = stdin;
+	stdfiles[1] = stdout;
+	stdfiles[2] = stderr;
+	for (i=0; i<3; i++) {
+		rsm = newfile(nextword(&stdnames));
+		rsm->F = stdfiles[i];
+	}
 
-	/* Huh, people report that sometimes environ is NULL. Oh well. */
-	if (environ) for (envp = environ; *envp; envp++) {
-		/* environ is writable, thus we don't strdup it needlessly */
-		char *s = *envp;
-		char *s1 = strchr(s, '=');
-		if (s1) {
-			*s1 = '\0';
-			/* Both findvar and setvar_u take const char*
-			 * as 2nd arg -> environment is not trashed */
-			setvar_u(findvar(iamarray(intvar[ENVIRON]), s), s1 + 1);
-			*s1 = '=';
+	for (envp=environ; *envp; envp++) {
+		s = bb_xstrdup(*envp);
+		s1 = strchr(s, '=');
+		if (!s1) {
+			goto keep_going;
+		}
+		*(s1++) = '\0';
+		setvar_u(findvar(iamarray(V[ENVIRON]), s), s1);
+keep_going:
+		free(s);
+	}
+
+	while((c = getopt(argc, argv, "F:v:f:W:")) != EOF) {
+		switch (c) {
+			case 'F':
+				setvar_s(V[FS], optarg);
+				break;
+			case 'v':
+				if (! is_assignment(optarg))
+					bb_show_usage();
+				break;
+			case 'f':
+				from_file = TRUE;
+				F = afopen(programname = optarg, "r");
+				s = NULL;
+				/* one byte is reserved for some trick in next_token */
+				for (i=j=1; j>0; i+=j) {
+					s = (char *)xrealloc(s, i+4096);
+					j = fread(s+i, 1, 4094, F);
+				}
+				s[i] = '\0';
+				fclose(F);
+				parse_program(s+1);
+				free(s);
+				break;
+			case 'W':
+				bb_error_msg("Warning: unrecognized option '-W %s' ignored\n", optarg);
+				break;
+
+			default:
+				bb_show_usage();
 		}
 	}
 
-	register_cfunc("include", include, 1);
-
-	opt_complementary = "v::f::"; /* -v and -f can occur multiple times */
-	opt = getopt32(argv, "F:v:f:W:", &opt_F, &list_v, &list_f, &opt_W);
-	argv += optind;
-	argc -= optind;
-	if (opt & 0x1)
-		setvar_s(intvar[FS], opt_F); // -F
-	while (list_v) { /* -v */
-		if (!is_assignment(llist_pop(&list_v)))
+	if (!from_file) {
+		if (argc == optind)
 			bb_show_usage();
-	}
-	if (list_f) { /* -f */
-		do {
-			char *s = NULL;
-			FILE *from_file;
+		programname="cmd. line";
+		parse_program(argv[optind++]);
 
-			g_progname = llist_pop(&list_f);
-			from_file = xfopen_stdin(g_progname);
-			/* one byte is reserved for some trick in next_token */
-			for (i = j = 1; j > 0; i += j) {
-				s = xrealloc(s, i + 4096);
-				j = fread(s + i, 1, 4094, from_file);
-			}
-			s[i] = '\0';
-			fclose(from_file);
-			parse_program(s + 1);
-			free(s);
-		} while (list_f);
-		argc++;
-	} else { // no -f: take program from 1st parameter
-		if (!argc)
-			bb_show_usage();
-		g_progname = "cmd. line";
-		parse_program(*argv++);
 	}
-	if (opt & 0x8) // -W
-		bb_error_msg("warning: unrecognized option '-W %s' ignored", opt_W);
 
 	/* fill in ARGV array */
-	setvar_i(intvar[ARGC], argc);
-	setari_u(intvar[ARGV], 0, "awk");
-	i = 0;
-	while (*argv)
-		setari_u(intvar[ARGV], ++i, *argv++);
+	setvar_i(V[ARGC], argc - optind + 1);
+	setari_u(V[ARGV], 0, "awk");
+	for(i=optind; i < argc; i++)
+		setari_u(V[ARGV], i+1-optind, argv[i]);
 
 	evaluate(beginseq.first, &tv);
-	if (!mainseq.first && !endseq.first)
+	if (! mainseq.first && ! endseq.first)
 		awk_exit(EXIT_SUCCESS);
 
 	/* input file could already be opened in BEGIN block */
-	if (!iF)
-		iF = next_input_file();
+	if (! iF) iF = next_input_file();
 
 	/* passing through input files */
 	while (iF) {
-		nextfile = FALSE;
-		setvar_i(intvar[FNR], 0);
 
-		while ((i = awk_getline(iF, intvar[F0])) > 0) {
+		nextfile = FALSE;
+		setvar_i(V[FNR], 0);
+
+		while ((c = awk_getline(iF, V[F0])) > 0) {
+
 			nextrec = FALSE;
-			incvar(intvar[NR]);
-			incvar(intvar[FNR]);
+			incvar(V[NR]);
+			incvar(V[FNR]);
 			evaluate(mainseq.first, &tv);
 
 			if (nextfile)
 				break;
 		}
 
-		if (i < 0)
-			syntax_error(strerror(errno));
+		if (c < 0)
+			runtime_error(strerror(errno));
 
 		iF = next_input_file();
+
 	}
 
 	awk_exit(EXIT_SUCCESS);
-	/*return 0;*/
+
+	return 0;
 }
+
