@@ -53,63 +53,6 @@
     The postal address is:
       Richard Gooch, c/o ATNF, P. O. Box 76, Epping, N.S.W., 2121, Australia.
 */
-//config:config DEVFSD
-//config:	bool "devfsd (obsolete)"
-//config:	default n
-//config:	select FEATURE_SYSLOG
-//config:	help
-//config:	This is deprecated and should NOT be used anymore.
-//config:	Use linux >= 2.6 (optionally with hotplug) and mdev instead!
-//config:	See docs/mdev.txt for detailed instructions on how to use mdev
-//config:	instead.
-//config:
-//config:	Provides compatibility with old device names on a devfs systems.
-//config:	You should set it to true if you have devfs enabled.
-//config:	The following keywords in devsfd.conf are supported:
-//config:	"CLEAR_CONFIG", "INCLUDE", "OPTIONAL_INCLUDE", "RESTORE",
-//config:	"PERMISSIONS", "EXECUTE", "COPY", "IGNORE",
-//config:	"MKOLDCOMPAT", "MKNEWCOMPAT","RMOLDCOMPAT", "RMNEWCOMPAT".
-//config:
-//config:	But only if they are written UPPERCASE!!!!!!!!
-//config:
-//config:config DEVFSD_MODLOAD
-//config:	bool "Adds support for MODLOAD keyword in devsfd.conf"
-//config:	default y
-//config:	depends on DEVFSD
-//config:	help
-//config:	This actually doesn't work with busybox modutils but needs
-//config:	the external modutils.
-//config:
-//config:config DEVFSD_FG_NP
-//config:	bool "Enable the -fg and -np options"
-//config:	default y
-//config:	depends on DEVFSD
-//config:	help
-//config:	-fg  Run the daemon in the foreground.
-//config:	-np  Exit after parsing config. Do not poll for events.
-//config:
-//config:config DEVFSD_VERBOSE
-//config:	bool "Increases logging (and size)"
-//config:	default y
-//config:	depends on DEVFSD
-//config:	help
-//config:	Increases logging to stderr or syslog.
-//config:
-//config:config FEATURE_DEVFS
-//config:	bool "Use devfs names for all devices (obsolete)"
-//config:	default n
-//config:	help
-//config:	This is obsolete and should NOT be used anymore.
-//config:	Use linux >= 2.6 (optionally with hotplug) and mdev instead!
-//config:
-//config:	For legacy systems -- if there is no way around devfsd -- this
-//config:	tells busybox to look for names like /dev/loop/0 instead of
-//config:	/dev/loop0. If your /dev directory has normal names instead of
-//config:	devfs names, you don't want this.
-
-//applet:IF_DEVFSD(APPLET(devfsd, BB_DIR_SBIN, BB_SUID_DROP))
-
-//kbuild:lib-$(CONFIG_DEVFSD) += devfsd.o
 
 //usage:#define devfsd_trivial_usage
 //usage:       "mntpnt [-v]" IF_DEVFSD_FG_NP("[-fg][-np]")
@@ -342,27 +285,21 @@ static const char bb_msg_variable_not_found[] ALIGN1 = "variable: %s not found";
 /* Busybox stuff */
 #if ENABLE_DEVFSD_VERBOSE || ENABLE_DEBUG
 #define info_logger(p, fmt, args...)                 bb_info_msg(fmt, ## args)
-#define simple_info_logger(p, msg)                   bb_simple_info_msg(msg)
 #define msg_logger(p, fmt, args...)                  bb_error_msg(fmt, ## args)
-#define simple_msg_logger(p, msg)                    bb_simple_error_msg(msg)
 #define msg_logger_and_die(p, fmt, args...)          bb_error_msg_and_die(fmt, ## args)
-#define simple_msg_logger_and_die(p, msg)            bb_simple_error_msg_and_die(msg)
 #define error_logger(p, fmt, args...)                bb_perror_msg(fmt, ## args)
 #define error_logger_and_die(p, fmt, args...)        bb_perror_msg_and_die(fmt, ## args)
 #else
 #define info_logger(p, fmt, args...)
-#define simple_info_logger(p, msg)
 #define msg_logger(p, fmt, args...)
-#define simple_msg_logger(p, msg)
 #define msg_logger_and_die(p, fmt, args...)           exit(EXIT_FAILURE)
-#define simple_msg_logger_and_die(p, msg)             exit(EXIT_FAILURE)
 #define error_logger(p, fmt, args...)
 #define error_logger_and_die(p, fmt, args...)         exit(EXIT_FAILURE)
 #endif
 
 static void safe_memcpy(char *dest, const char *src, int len)
 {
-	memcpy(dest, src, len);
+	memcpy(dest , src, len);
 	dest[len] = '\0';
 }
 
@@ -453,7 +390,7 @@ int devfsd_main(int argc, char **argv)
 				DEVFSD_PROTOCOL_REVISION_DAEMON, bb_msg_proto_rev, proto_rev);
 		if (DEVFSD_PROTOCOL_REVISION_DAEMON != proto_rev)
 			bb_error_msg_and_die("%s mismatch!", bb_msg_proto_rev);
-		exit_SUCCESS(); /* -v */
+		exit(EXIT_SUCCESS); /* -v */
 	}
 	/*  Tell kernel we are special(i.e. we get to see hidden entries)  */
 	xioctl(fd, DEVFSDIOC_SET_EVENT_MASK, 0);
@@ -474,7 +411,7 @@ int devfsd_main(int argc, char **argv)
 	dir_operation(SERVICE, mount_point, 0, NULL);
 
 	if (ENABLE_DEVFSD_FG_NP && no_polling)
-		exit_SUCCESS();
+		exit(EXIT_SUCCESS);
 
 	if (ENABLE_DEVFSD_VERBOSE || ENABLE_DEBUG)
 		logmode = LOGMODE_BOTH;
@@ -698,7 +635,7 @@ static void process_config_line(const char *line, unsigned long *event_mask)
 	return;
 
  process_config_line_err:
-	msg_logger_and_die(LOG_ERR, bb_msg_bad_config, msg, line);
+	msg_logger_and_die(LOG_ERR, bb_msg_bad_config, msg , line);
 }  /*  End Function process_config_line   */
 
 static int do_servicing(int fd, unsigned long event_mask)
@@ -731,7 +668,7 @@ static int do_servicing(int fd, unsigned long event_mask)
 		caught_sighup = FALSE;
 		return c_sighup;
 	}
-	simple_msg_logger_and_die(LOG_ERR, "read error on control file");
+	msg_logger_and_die(LOG_ERR, "read error on control file");
 }   /*  End Function do_servicing  */
 
 static void service_name(const struct devfsd_notify_struct *info)
@@ -790,7 +727,7 @@ static void service_name(const struct devfsd_notify_struct *info)
 				action_compat(info, entry->action.what);
 				break;
 			default:
-				simple_msg_logger_and_die(LOG_ERR, "Unknown action");
+				msg_logger_and_die(LOG_ERR, "Unknown action");
 		}
 	}
 }   /*  End Function service_name  */
@@ -928,7 +865,7 @@ static void action_compat(const struct devfsd_notify_struct *info, unsigned int 
 	unsigned int i;
 	char rewind_;
 	/* 1 to 5  "scsi/" , 6 to 9 "ide/host" */
-	static const char *const fmt[] ALIGN_PTR = {
+	static const char *const fmt[] = {
 		NULL ,
 		"sg/c%db%dt%du%d",		/* scsi/generic */
 		"sd/c%db%dt%du%d",		/* scsi/disc */
@@ -976,7 +913,7 @@ static void action_compat(const struct devfsd_notify_struct *info, unsigned int 
 				rewind_ = info->devname[info->namelen - 1];
 				if (rewind_ != 'n')
 					rewind_ = '\0';
-				mode = 0;
+				mode=0;
 				if (ptr[2] ==  'l' /*108*/ || ptr[2] == 'm'/*109*/)
 					mode = ptr[2] - 107; /* 1 or 2 */
 				if (ptr[2] ==  'a')
@@ -1106,7 +1043,7 @@ static int copy_inode(const char *destpath, const struct stat *dest_stat,
 do_chown:
 			if (chown(destpath, source_stat->st_uid, source_stat->st_gid) == 0)
 				return TRUE;
-			/*break;*/
+		/*break;*/
 	}
 	return FALSE;
 }   /*  End Function copy_inode  */
@@ -1205,19 +1142,19 @@ static void signal_handler(int sig)
 
 static const char *get_variable(const char *variable, void *info)
 {
+	static char sbuf[sizeof(int)*3 + 2]; /* sign and NUL */
 	static char *hostname;
 
 	struct get_variable_info *gv_info = info;
 	const char *field_names[] = {
-			"hostname", "mntpt", "devpath", "devname", "uid", "gid", "mode",
-			NULL, mount_point, gv_info->devpath, gv_info->devname, NULL
+			"hostname", "mntpt", "devpath", "devname",
+			"uid", "gid", "mode", hostname, mount_point,
+			gv_info->devpath, gv_info->devname, NULL
 	};
 	int i;
 
 	if (!hostname)
 		hostname = safe_gethostname();
-	field_names[7] = hostname;
-
 	/* index_in_str_array returns i>=0  */
 	i = index_in_str_array(field_names, variable);
 
@@ -1227,11 +1164,12 @@ static const char *get_variable(const char *variable, void *info)
 		return field_names[i + 7];
 
 	if (i == 4)
-		return auto_string(xasprintf("%u", gv_info->info->uid));
-	if (i == 5)
-		return auto_string(xasprintf("%u", gv_info->info->gid));
-	/* i == 6 */
-	return auto_string(xasprintf("%o", gv_info->info->mode));
+		sprintf(sbuf, "%u", gv_info->info->uid);
+	else if (i == 5)
+		sprintf(sbuf, "%u", gv_info->info->gid);
+	else if (i == 6)
+		sprintf(sbuf, "%o", gv_info->info->mode);
+	return sbuf;
 }   /*  End Function get_variable  */
 
 static void service(struct stat statbuf, char *path)
@@ -1467,8 +1405,9 @@ const char *get_old_name(const char *devname, unsigned int namelen,
 	int indexx;
 	const char *pty1;
 	const char *pty2;
+	size_t len;
 	/* 1 to 5  "scsi/" , 6 to 9 "ide/host", 10 sbp/, 11 vcc/, 12 pty/ */
-	static const char *const fmt[] ALIGN_PTR = {
+	static const char *const fmt[] = {
 		NULL ,
 		"sg%u",			/* scsi/generic */
 		NULL,			/* scsi/disc */
@@ -1486,11 +1425,12 @@ const char *get_old_name(const char *devname, unsigned int namelen,
 	};
 
 	for (trans = translate_table; trans->match != NULL; ++trans) {
-		char *after_match = is_prefixed_with(devname, trans->match);
-		if (after_match) {
+		len = strlen(trans->match);
+
+		if (strncmp(devname, trans->match, len) == 0) {
 			if (trans->format == NULL)
-				return after_match;
-			sprintf(buffer, trans->format, after_match);
+				return devname + len;
+			sprintf(buffer, trans->format, devname + len);
 			return buffer;
 		}
 	}
@@ -1595,11 +1535,11 @@ static char *write_old_sd_name(char *buffer,
 		return buffer;
 	}
 	if ((major > 64) && (major < 72)) {
-		disc_index = ((major - 64) << 4) + (minor >> 4);
+		disc_index = ((major - 64) << 4) +(minor >> 4);
 		if (disc_index < 26)
 			sprintf(buffer, "sd%c%s", 'a' + disc_index, part);
 		else
-			sprintf(buffer, "sd%c%c%s", 'a' + (disc_index / 26) - 1, 'a' + disc_index % 26, part);
+			sprintf(buffer, "sd%c%c%s", 'a' +(disc_index / 26) - 1, 'a' + disc_index % 26, part);
 		return buffer;
 	}
 	return NULL;
@@ -1695,7 +1635,7 @@ int st_expr_expand(char *output, unsigned int length, const char *input,
 	}
 	return FALSE;
 st_expr_expand_out:
-	simple_info_logger(LOG_INFO, bb_msg_small_buffer);
+	info_logger(LOG_INFO, bb_msg_small_buffer);
 	return FALSE;
 }   /*  End Function st_expr_expand  */
 
@@ -1779,7 +1719,7 @@ static const char *expand_variable(char *buffer, unsigned int length,
 		return input + len;
 	}
 	if (ch != ':' || ptr[1] != '-') {
-		simple_info_logger(LOG_INFO, "illegal char in var name");
+		info_logger(LOG_INFO, "illegal char in var name");
 		return NULL;
 	}
 	/*  It's that handy "${var:-word}" expression. Check if var is defined  */
@@ -1842,7 +1782,7 @@ static const char *expand_variable(char *buffer, unsigned int length,
 	*out_pos += len;
 	return input;
 expand_variable_out:
-	simple_info_logger(LOG_INFO, bb_msg_small_buffer);
+	info_logger(LOG_INFO, bb_msg_small_buffer);
 	return NULL;
 }   /*  End Function expand_variable  */
 

@@ -1,6 +1,5 @@
 /* vi: set sw=4 ts=4: */
-/*
- * Port to Busybox Copyright (C) 2006 Jesse Dutton <jessedutton@gmail.com>
+/* Port to Busybox Copyright (C) 2006 Jesse Dutton <jessedutton@gmail.com>
  *
  * Licensed under GPLv2, see file LICENSE in this source tree.
  *
@@ -10,15 +9,11 @@
  *                   Netbeat AG
  * Upstream has GPL v2 or later
  */
-//applet:IF_DHCPRELAY(APPLET(dhcprelay, BB_DIR_USR_SBIN, BB_SUID_DROP))
-
-//kbuild:lib-$(CONFIG_DHCPRELAY) += dhcprelay.o
 
 //usage:#define dhcprelay_trivial_usage
 //usage:       "CLIENT_IFACE[,CLIENT_IFACE2]... SERVER_IFACE [SERVER_IP]"
 //usage:#define dhcprelay_full_usage "\n\n"
-//usage:       "Relay DHCP requests between clients and server.\n"
-//usage:       "Without SERVER_IP, requests are broadcast on SERVER_IFACE."
+//usage:       "Relay DHCP requests between clients and server"
 
 #include "common.h"
 
@@ -32,16 +27,15 @@
 /* This list holds information about clients. The xid_* functions manipulate this list. */
 struct xid_item {
 	unsigned timestamp;
-	unsigned iface_no;
+	int client;
 	uint32_t xid;
 	struct sockaddr_in ip;
 	struct xid_item *next;
 } FIX_ALIASING;
 
-#define dhcprelay_xid_list (*(struct xid_item*)bb_common_bufsiz1)
-#define INIT_G() do { setup_common_bufsiz(); } while (0)
+#define dhcprelay_xid_list (*(struct xid_item*)&bb_common_bufsiz1)
 
-static struct xid_item *xid_add(uint32_t xid, struct sockaddr_in *ip, unsigned iface_no)
+static struct xid_item *xid_add(uint32_t xid, struct sockaddr_in *ip, int client)
 {
 	struct xid_item *item;
 
@@ -51,7 +45,7 @@ static struct xid_item *xid_add(uint32_t xid, struct sockaddr_in *ip, unsigned i
 	/* add xid entry */
 	item->ip = *ip;
 	item->xid = xid;
-	item->iface_no = iface_no;
+	item->client = client;
 	item->timestamp = monotonic_sec();
 	item->next = dhcprelay_xid_list.next;
 	dhcprelay_xid_list.next = item;
@@ -128,10 +122,10 @@ static int get_dhcp_packet_type(struct dhcp_packet *p)
  * make_iface_list - parses client/server interface names
  * returns array
  */
-static char **make_iface_list(char **client_and_server_ifaces, unsigned *client_number)
+static char **make_iface_list(char **client_and_server_ifaces, int *client_number)
 {
 	char *s, **iface_list;
-	unsigned i, cn;
+	int i, cn;
 
 	/* get number of items */
 	cn = 2; /* 1 server iface + at least 1 client one */
@@ -166,9 +160,9 @@ static char **make_iface_list(char **client_and_server_ifaces, unsigned *client_
 /* Creates listen sockets (in fds) bound to client and server ifaces,
  * and returns numerically max fd.
  */
-static unsigned init_sockets(char **iface_list, unsigned num_clients, int *fds)
+static int init_sockets(char **iface_list, int num_clients, int *fds)
 {
-	unsigned i, n;
+	int i, n;
 
 	n = 0;
 	for (i = 0; i < num_clients; i++) {
@@ -187,7 +181,7 @@ static int sendto_ip4(int sock, const void *msg, int msg_len, struct sockaddr_in
 	err = sendto(sock, msg, msg_len, 0, (struct sockaddr*) to, sizeof(*to));
 	err -= msg_len;
 	if (err)
-		bb_simple_perror_msg("sendto");
+		bb_perror_msg("sendto");
 	return err;
 }
 
@@ -196,14 +190,13 @@ static int sendto_ip4(int sock, const void *msg, int msg_len, struct sockaddr_in
  * p - packet to send
  * client - number of the client
  */
-static void pass_to_server(struct dhcp_packet *p, int packet_len, unsigned from_iface_no, int *fds,
+static void pass_to_server(struct dhcp_packet *p, int packet_len, int client, int *fds,
 			struct sockaddr_in *client_addr, struct sockaddr_in *server_addr)
 {
 	int type;
 
 	/* check packet_type */
 	type = get_dhcp_packet_type(p);
-//FIXME: the above does not consider packet_len!
 	if (type != DHCPDISCOVER && type != DHCPREQUEST
 	 && type != DHCPDECLINE && type != DHCPRELEASE
 	 && type != DHCPINFORM
@@ -212,10 +205,7 @@ static void pass_to_server(struct dhcp_packet *p, int packet_len, unsigned from_
 	}
 
 	/* create new xid entry */
-	xid_add(p->xid, client_addr, from_iface_no);
-//TODO: since we key request/reply pairs on xid values, shouldn't we drop new requests
-//with xid accidentally matching a xid of one of requests we currently hold
-//waiting for their replies?
+	xid_add(p->xid, client_addr, client);
 
 	/* forward request to server */
 	/* note that we send from fds[0] which is bound to SERVER_PORT (67).
@@ -234,56 +224,49 @@ static void pass_to_client(struct dhcp_packet *p, int packet_len, int *fds)
 	int type;
 	struct xid_item *item;
 
-	/* check packet type */
-	type = get_dhcp_packet_type(p);
-//FIXME: the above does not consider packet_len!
-	if (type != DHCPOFFER && type != DHCPACK && type != DHCPNAK) {
-		return;
-	}
-
 	/* check xid */
 	item = xid_find(p->xid);
 	if (!item) {
 		return;
 	}
-//NB: RFC 1542 section 4.1 seems to envision the logic that
-//relay agents use giaddr (dhcp_msg.gateway_nip in our code)
-//to find out on which interface to reply.
-//(server is meant to copy giaddr from our request packet to its reply).
-//Above, we don't use that logic, instead we use xid as a key.
+
+	/* check packet type */
+	type = get_dhcp_packet_type(p);
+	if (type != DHCPOFFER && type != DHCPACK && type != DHCPNAK) {
+		return;
+	}
 
 //TODO: also do it if (p->flags & htons(BROADCAST_FLAG)) is set!
 	if (item->ip.sin_addr.s_addr == htonl(INADDR_ANY))
 		item->ip.sin_addr.s_addr = htonl(INADDR_BROADCAST);
 
-	sendto_ip4(fds[item->iface_no], p, packet_len, &item->ip);
-	/* ^^^ if send error occurred, we can't do much, hence no check */
+	if (sendto_ip4(fds[item->client], p, packet_len, &item->ip) != 0) {
+		return; /* send error occurred */
+	}
 
 	/* remove xid entry */
 	xid_del(p->xid);
 }
 
 int dhcprelay_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int dhcprelay_main(int argc UNUSED_PARAM, char **argv)
+int dhcprelay_main(int argc, char **argv)
 {
 	struct sockaddr_in server_addr;
 	char **iface_list;
 	int *fds;
-	unsigned num_sockets, max_socket;
+	int num_sockets, max_socket;
 	uint32_t our_nip;
-
-	INIT_G();
 
 	server_addr.sin_family = AF_INET;
 	server_addr.sin_addr.s_addr = htonl(INADDR_BROADCAST);
 	server_addr.sin_port = htons(SERVER_PORT);
 
 	/* dhcprelay CLIENT_IFACE1[,CLIENT_IFACE2...] SERVER_IFACE [SERVER_IP] */
-	if (!argv[1] || !argv[2])
-		bb_show_usage();
-	if (argv[3]) {
+	if (argc == 4) {
 		if (!inet_aton(argv[3], &server_addr.sin_addr))
-			bb_simple_perror_msg_and_die("bad server IP");
+			bb_perror_msg_and_die("bad server IP");
+	} else if (argc != 3) {
+		bb_show_usage();
 	}
 
 	iface_list = make_iface_list(argv + 1, &num_sockets);
@@ -303,7 +286,7 @@ int dhcprelay_main(int argc UNUSED_PARAM, char **argv)
 // every N minutes?
 		fd_set rfds;
 		struct timeval tv;
-		unsigned i;
+		int i;
 
 		FD_ZERO(&rfds);
 		for (i = 0; i < num_sockets; i++)
@@ -314,17 +297,15 @@ int dhcprelay_main(int argc UNUSED_PARAM, char **argv)
 			int packlen;
 			struct dhcp_packet dhcp_msg;
 
-			/* from server */
+			/* server */
 			if (FD_ISSET(fds[0], &rfds)) {
 				packlen = udhcp_recv_kernel_packet(&dhcp_msg, fds[0]);
-//NB: we do not check source port here. Should we?
-//It should be SERVER_PORT.
 				if (packlen > 0) {
 					pass_to_client(&dhcp_msg, packlen, fds);
 				}
 			}
 
-			/* from clients */
+			/* clients */
 			for (i = 1; i < num_sockets; i++) {
 				struct sockaddr_in client_addr;
 				socklen_t addr_size;
@@ -337,11 +318,6 @@ int dhcprelay_main(int argc UNUSED_PARAM, char **argv)
 						(struct sockaddr *)(&client_addr), &addr_size);
 				if (packlen <= 0)
 					continue;
-//NB: we do not check source port here. Should we?
-//It should be CLIENT_PORT for clients.
-//It can be SERVER_PORT for relay agents (in which case giaddr must be != 0.0.0.0),
-//but is it even supported to chain relay agents like this?
-//(we still copy client_addr.port and use it to reply to the port we got request from)
 
 				/* Get our IP on corresponding client_iface */
 // RFC 1542
@@ -379,7 +355,7 @@ int dhcprelay_main(int argc UNUSED_PARAM, char **argv)
 //   which the reply must be sent (i.e., the host or router interface
 //   connected to the same network as the BOOTP client).  If the content
 //   of the 'giaddr' field does not match one of the relay agent's
-//   directly-connected logical interfaces, the BOOTREPLY message MUST be
+//   directly-connected logical interfaces, the BOOTREPLY messsage MUST be
 //   silently discarded.
 				if (udhcp_read_interface(iface_list[i], NULL, &dhcp_msg.gateway_nip, NULL)) {
 					/* Fall back to our IP on server iface */

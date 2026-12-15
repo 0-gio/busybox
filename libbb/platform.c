@@ -17,23 +17,6 @@ char* FAST_FUNC strchrnul(const char *s, int c)
 }
 #endif
 
-#ifndef HAVE_USLEEP
-int FAST_FUNC usleep(unsigned usec)
-{
-	struct timespec ts;
-	ts.tv_sec = usec / 1000000u;
-	ts.tv_nsec = (usec % 1000000u) * 1000u;
-	/*
-	 * If a signal has non-default handler, nanosleep returns early.
-	 * Our version of usleep doesn't return early
-	 * if interrupted by such signals:
-	 */
-	while (nanosleep(&ts, &ts) != 0)
-		continue;
-	return 0;
-}
-#endif
-
 #ifndef HAVE_VASPRINTF
 int FAST_FUNC vasprintf(char **string_ptr, const char *format, va_list p)
 {
@@ -106,8 +89,7 @@ void* FAST_FUNC memrchr(const void *s, int c, size_t n)
 /* This is now actually part of POSIX.1, but was only added in 2008 */
 char* FAST_FUNC mkdtemp(char *template)
 {
-	/* NB: on error, mktemp returns an empty string, not NULL */
-	if (mktemp(template)[0] == '\0' || mkdir(template, 0700) != 0)
+	if (mktemp(template) == NULL || mkdir(template, 0700) != 0)
 		return NULL;
 	return template;
 }
@@ -166,18 +148,6 @@ char* FAST_FUNC stpcpy(char *p, const char *to_add)
 }
 #endif
 
-#ifndef HAVE_STPNCPY
-char* FAST_FUNC stpncpy(char *p, const char *to_add, size_t n)
-{
-	while (n != 0 && (*p = *to_add) != '\0') {
-		p++;
-		to_add++;
-		n--;
-	}
-	return p;
-}
-#endif
-
 #ifndef HAVE_GETLINE
 ssize_t FAST_FUNC getline(char **lineptr, size_t *n, FILE *stream)
 {
@@ -204,24 +174,5 @@ ssize_t FAST_FUNC getline(char **lineptr, size_t *n, FILE *stream)
 	*lineptr = line;
 	*n = alloced;
 	return len;
-}
-#endif
-
-#ifndef HAVE_TTYNAME_R
-int ttyname_r(int fd, char *buf, size_t buflen)
-{
-	int r;
-	char path[sizeof("/proc/self/fd/%d") + sizeof(int)*3];
-
-	if (!isatty(fd))
-		return errno == EINVAL ? ENOTTY : errno;
-	sprintf(path, "/proc/self/fd/%d", fd);
-	r = readlink(path, buf, buflen);
-	if (r < 0)
-		return errno;
-	if (r >= buflen)
-		return ERANGE;
-	buf[r] = '\0';
-	return 0;
 }
 #endif

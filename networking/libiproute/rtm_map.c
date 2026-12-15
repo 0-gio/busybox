@@ -7,66 +7,57 @@
  *
  * Authors: Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
  */
+
 #include "libbb.h"
 #include "rt_names.h"
 #include "utils.h"
 
-static const char keywords[] ALIGN1 =
-	"local\0""nat\0""broadcast\0""brd\0""anycast\0"
-	"multicast\0""prohibit\0""unreachable\0""blackhole\0"
-	"xresolve\0""unicast\0""throw\0";
-enum {
-	ARG_local = 1, ARG_nat, ARG_broadcast, ARG_brd, ARG_anycast,
-	ARG_multicast, ARG_prohibit, ARG_unreachable, ARG_blackhole,
-	ARG_xresolve, ARG_unicast, ARG_throw
-};
-#define str_local       keywords
-#define str_nat         (str_local       + sizeof("local"))
-#define str_broadcast   (str_nat         + sizeof("nat"))
-#define str_brd         (str_broadcast   + sizeof("broadcast"))
-#define str_anycast     (str_brd         + sizeof("brd"))
-#define str_multicast   (str_anycast     + sizeof("anycast"))
-#define str_prohibit    (str_multicast   + sizeof("multicast"))
-#define str_unreachable (str_prohibit    + sizeof("prohibit"))
-#define str_blackhole   (str_unreachable + sizeof("unreachable"))
-#define str_xresolve    (str_blackhole   + sizeof("blackhole"))
-#define str_unicast     (str_xresolve    + sizeof("xresolve"))
-#define str_throw       (str_unicast     + sizeof("unicast"))
-
-const char* FAST_FUNC rtnl_rtntype_n2a(int id)
+const char* FAST_FUNC rtnl_rtntype_n2a(int id, char *buf)
 {
 	switch (id) {
 	case RTN_UNSPEC:
 		return "none";
 	case RTN_UNICAST:
-		return str_unicast;
+		return "unicast";
 	case RTN_LOCAL:
-		return str_local;
+		return "local";
 	case RTN_BROADCAST:
-		return str_broadcast;
+		return "broadcast";
 	case RTN_ANYCAST:
-		return str_anycast;
+		return "anycast";
 	case RTN_MULTICAST:
-		return str_multicast;
+		return "multicast";
 	case RTN_BLACKHOLE:
-		return str_blackhole;
+		return "blackhole";
 	case RTN_UNREACHABLE:
-		return str_unreachable;
+		return "unreachable";
 	case RTN_PROHIBIT:
-		return str_prohibit;
+		return "prohibit";
 	case RTN_THROW:
-		return str_throw;
+		return "throw";
 	case RTN_NAT:
-		return str_nat;
+		return "nat";
 	case RTN_XRESOLVE:
-		return str_xresolve;
+		return "xresolve";
 	default:
-		return itoa(id);
+		/* buf is SPRINT_BSIZE big */
+		sprintf(buf, "%d", id);
+		return buf;
 	}
 }
 
+
 int FAST_FUNC rtnl_rtntype_a2n(int *id, char *arg)
 {
+	static const char keywords[] ALIGN1 =
+		"local\0""nat\0""broadcast\0""brd\0""anycast\0"
+		"multicast\0""prohibit\0""unreachable\0""blackhole\0"
+		"xresolve\0""unicast\0""throw\0";
+	enum {
+		ARG_local = 1, ARG_nat, ARG_broadcast, ARG_brd, ARG_anycast,
+		ARG_multicast, ARG_prohibit, ARG_unreachable, ARG_blackhole,
+		ARG_xresolve, ARG_unicast, ARG_throw
+	};
 	const smalluint key = index_in_substrings(keywords, arg) + 1;
 	char *end;
 	unsigned long res;

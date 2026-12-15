@@ -1,3 +1,5 @@
+=back
+
 =head1 LIBC NSS
 
 GNU Libc (glibc) uses the Name Service Switch (NSS) to configure the behavior
@@ -37,7 +39,6 @@ incorrect, please send in an update.
 =for html <br>
 
 Emanuele Aina <emanuele.aina@tiscali.it>
-
     run-parts
 
 =for html <br>

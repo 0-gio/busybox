@@ -9,6 +9,7 @@
 #include <net/if_arp.h>
 
 #include "common.h"
+#include "dhcpd.h"
 
 struct arpMsg {
 	/* Ethernet header */
@@ -38,8 +39,7 @@ int FAST_FUNC arpping(uint32_t test_nip,
 		const uint8_t *safe_mac,
 		uint32_t from_ip,
 		uint8_t *from_mac,
-		const char *interface,
-		unsigned timeo)
+		const char *interface)
 {
 	int timeout_ms;
 	struct pollfd pfd[1];
@@ -47,19 +47,15 @@ int FAST_FUNC arpping(uint32_t test_nip,
 	int rv = 1;             /* "no reply received" yet */
 	struct sockaddr addr;   /* for interface name */
 	struct arpMsg arp;
-	const char *msg;
-
-	if (!timeo)
-		return 1;
 
 	s = socket(PF_PACKET, SOCK_PACKET, htons(ETH_P_ARP));
 	if (s == -1) {
-		bb_simple_perror_msg(bb_msg_can_not_create_raw_socket);
+		bb_perror_msg(bb_msg_can_not_create_raw_socket);
 		return -1;
 	}
 
 	if (setsockopt_broadcast(s) == -1) {
-		bb_simple_perror_msg("can't enable bcast on ARP socket");
+		bb_perror_msg("can't enable bcast on raw socket");
 		goto ret;
 	}
 
@@ -87,7 +83,7 @@ int FAST_FUNC arpping(uint32_t test_nip,
 	}
 
 	/* wait for arp reply, and check it */
-	timeout_ms = (int)timeo;
+	timeout_ms = 2000;
 	do {
 		typedef uint32_t aliased_uint32_t FIX_ALIASING;
 		int r;
@@ -128,13 +124,10 @@ int FAST_FUNC arpping(uint32_t test_nip,
 		 * this is more under/overflow-resistant
 		 * (people did see overflows here when system time jumps):
 		 */
-	} while ((unsigned)timeout_ms <= timeo);
+	} while ((unsigned)timeout_ms <= 2000);
 
  ret:
 	close(s);
-	msg = "no ARP reply received for this address";
-	if (rv == 0)
-		msg += 3;
-	log1s(msg);
+	log1("%srp reply received for this address", rv ? "No a" : "A");
 	return rv;
 }

@@ -6,14 +6,10 @@
  *
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
-#if !ENABLE_USE_BB_CRYPT
-# if !defined(__FreeBSD__)
-#  include <crypt.h>
-# endif
-#endif
+
 #include "libbb.h"
 
-/* static const uint8_t ascii64[] ALIGN1 =
+/* static const uint8_t ascii64[] =
  * "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
  */
 
@@ -34,7 +30,7 @@ static int i64c(int i)
 int FAST_FUNC crypt_make_salt(char *p, int cnt /*, int x */)
 {
 	/* was: x += ... */
-	unsigned x = getpid() + monotonic_us();
+	int x = getpid() + monotonic_us();
 	do {
 		/* x = (x*1664525 + 1013904223) % 2^32 generator is lame
 		 * (low-order bit is not "random", etc...),
@@ -56,18 +52,14 @@ char* FAST_FUNC crypt_make_pw_salt(char salt[MAX_PW_SALT_LEN], const char *algo)
 {
 	int len = 2/2;
 	char *salt_ptr = salt;
-
-	/* Standard chpasswd uses uppercase algos ("MD5", not "md5").
-	 * Need to be case-insensitive in the code below.
-	 */
-	if ((algo[0]|0x20) != 'd') { /* not des */
+	if (algo[0] != 'd') { /* not des */
 		len = 8/2; /* so far assuming md5 */
 		*salt_ptr++ = '$';
 		*salt_ptr++ = '1';
 		*salt_ptr++ = '$';
 #if !ENABLE_USE_BB_CRYPT || ENABLE_USE_BB_CRYPT_SHA
-		if ((algo[0]|0x20) == 's') { /* sha */
-			salt[1] = '5' + (strcasecmp(algo, "sha512") == 0);
+		if (algo[0] == 's') { /* sha */
+			salt[1] = '5' + (strcmp(algo, "sha512") == 0);
 			len = 16/2;
 		}
 #endif
@@ -122,7 +114,6 @@ static char *my_crypt(const char *key, const char *salt)
 	if (!des_cctx)
 		des_cctx = const_des_init();
 	des_ctx = des_init(des_ctx, des_cctx);
-	/* Can return NULL if salt is bad ("" or "<one_char>") */
 	return des_crypt(des_ctx, xzalloc(DES_OUT_BUFSIZE), (unsigned char*)key, (unsigned char*)salt);
 }
 
@@ -140,8 +131,6 @@ char* FAST_FUNC pw_encrypt(const char *clear, const char *salt, int cleanup)
 	char *encrypted;
 
 	encrypted = my_crypt(clear, salt);
-	if (!encrypted)
-		bb_simple_error_msg_and_die("bad salt");
 
 	if (cleanup)
 		my_crypt_cleanup();
@@ -153,16 +142,7 @@ char* FAST_FUNC pw_encrypt(const char *clear, const char *salt, int cleanup)
 
 char* FAST_FUNC pw_encrypt(const char *clear, const char *salt, int cleanup)
 {
-	char *encrypted;
-
-	encrypted = crypt(clear, salt);
-	/*
-	 * glibc used to return "" on malformed salts (for example, ""),
-	 * but since 2.17 it returns NULL.
-	 */
-	if (!encrypted || !encrypted[0])
-		bb_simple_error_msg_and_die("bad salt");
-	return xstrdup(encrypted);
+	return xstrdup(crypt(clear, salt));
 }
 
 #endif

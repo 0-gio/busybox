@@ -6,7 +6,6 @@
  */
 #include "common.h"
 #include "d6_common.h"
-#include "dhcpc.h"
 #include "dhcpd.h"
 #include <netinet/in.h>
 #include <netinet/if_ether.h>
@@ -23,38 +22,39 @@ void FAST_FUNC d6_dump_packet(struct d6_packet *packet)
 		, packet->d6_xid32
 	);
 	//*bin2hex(buf, (void *) packet->chaddr, sizeof(packet->chaddr)) = '\0';
-	//bb_error_msg(" chaddr %s", buf);
+	//bb_info_msg(" chaddr %s", buf);
 }
 #endif
 
-int FAST_FUNC d6_recv_kernel_packet(struct in6_addr *peer_ipv6 UNUSED_PARAM,
-		struct d6_packet *packet, int fd)
+int FAST_FUNC d6_recv_kernel_packet(struct in6_addr *peer_ipv6
+	UNUSED_PARAM
+	, struct d6_packet *packet, int fd)
 {
 	int bytes;
 
 	memset(packet, 0, sizeof(*packet));
 	bytes = safe_read(fd, packet, sizeof(*packet));
 	if (bytes < 0) {
-		log1s("packet read error, ignoring");
+		log1("Packet read error, ignoring");
 		return bytes; /* returns -1 */
 	}
 
 	if (bytes < offsetof(struct d6_packet, d6_options)) {
-		bb_simple_info_msg("packet with bad magic, ignoring");
+		bb_info_msg("Packet with bad magic, ignoring");
 		return -2;
 	}
-	log2("received %s", "a packet");
-	/* log2 because more informative msg for valid packets is printed later at log1 level */
+	log1("Received a packet");
 	d6_dump_packet(packet);
 
 	return bytes;
 }
 
 /* Construct a ipv6+udp header for a packet, send packet */
-int FAST_FUNC d6_send_raw_packet_from_client_data_ifindex(
+int FAST_FUNC d6_send_raw_packet(
 		struct d6_packet *d6_pkt, unsigned d6_pkt_size,
 		struct in6_addr *src_ipv6, int source_port,
-		struct in6_addr *dst_ipv6, int dest_port, const uint8_t *dest_arp)
+		struct in6_addr *dst_ipv6, int dest_port, const uint8_t *dest_arp,
+		int ifindex)
 {
 	struct sockaddr_ll dest_sll;
 	struct ip6_udp_d6_packet packet;
@@ -74,28 +74,16 @@ int FAST_FUNC d6_send_raw_packet_from_client_data_ifindex(
 
 	dest_sll.sll_family = AF_PACKET;
 	dest_sll.sll_protocol = htons(ETH_P_IPV6);
-	dest_sll.sll_ifindex = client_data.ifindex;
-	/*dest_sll.sll_hatype = ARPHRD_???;*/
-	/*dest_sll.sll_pkttype = PACKET_???;*/
+	dest_sll.sll_ifindex = ifindex;
 	dest_sll.sll_halen = 6;
 	memcpy(dest_sll.sll_addr, dest_arp, 6);
 
-//TODO: is bind() necessary? we sendto() to this destination, should work anyway
 	if (bind(fd, (struct sockaddr *)&dest_sll, sizeof(dest_sll)) < 0) {
 		msg = "bind(%s)";
 		goto ret_close;
 	}
 
 	packet.ip6.ip6_vfc = (6 << 4); /* 4 bits version, top 4 bits of tclass */
-// In case we have no IPv6 on our interface at all, we can try
-// to fill "all hosts" mcast address as source:
-//	/* FF02::1 is Link-local "All_Nodes" address */
-//	packet.ip6.ip6_dst.s6_addr[0] = 0xff;
-//	packet.ip6.ip6_dst.s6_addr[1] = 0x02;
-//	packet.ip6.ip6_dst.s6_addr[15] = 0x01;
-// Maybe some servers will be able to respond to us this way?
-// Users report that leaving ::0 address there makes servers try to reply to ::0,
-// which doesn't work.
 	if (src_ipv6)
 		packet.ip6.ip6_src = *src_ipv6; /* struct copy */
 	packet.ip6.ip6_dst = *dst_ipv6; /* struct copy */
@@ -113,8 +101,8 @@ int FAST_FUNC d6_send_raw_packet_from_client_data_ifindex(
 	 */
 	packet.ip6.ip6_hlim = IPPROTO_UDP;
 	packet.udp.check = inet_cksum(
-			(uint8_t *)&packet + 4,
-			offsetof(struct ip6_udp_d6_packet, data) - 4 + d6_pkt_size
+				(uint16_t *)&packet + 2,
+				offsetof(struct ip6_udp_d6_packet, data) - 4 + d6_pkt_size
 	);
 	/* fix 'hop limit' and 'next header' after UDP checksumming */
 	packet.ip6.ip6_hlim = 1; /* observed Windows machines to use hlim=1 */
@@ -136,7 +124,7 @@ int FAST_FUNC d6_send_raw_packet_from_client_data_ifindex(
 }
 
 /* Let the kernel do all the work for packet generation */
-int FAST_FUNC d6_send_kernel_packet_from_client_data_ifindex(
+int FAST_FUNC d6_send_kernel_packet(
 		struct d6_packet *d6_pkt, unsigned d6_pkt_size,
 		struct in6_addr *src_ipv6, int source_port,
 		struct in6_addr *dst_ipv6, int dest_port)
@@ -166,7 +154,6 @@ int FAST_FUNC d6_send_kernel_packet_from_client_data_ifindex(
 	sa.sin6_family = AF_INET6;
 	sa.sin6_port = htons(dest_port);
 	sa.sin6_addr = *dst_ipv6; /* struct copy */
-	sa.sin6_scope_id = client_data.ifindex;
 	if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) == -1) {
 		msg = "connect";
 		goto ret_close;

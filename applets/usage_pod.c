@@ -71,7 +71,7 @@ int main(void)
 		} else {
 			printf(", ");
 		}
-		printf("%s", usage_array[i].aname);
+		printf(usage_array[i].aname);
 		col += len2;
 	}
 	printf("\n\n");
@@ -90,8 +90,6 @@ int main(void)
 				printf("%s\n\n", usage_array[i].aname);
 		}
 	}
-	printf("=back\n\n");
-
 	return 0;
 }
 

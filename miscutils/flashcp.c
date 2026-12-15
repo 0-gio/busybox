@@ -6,22 +6,11 @@
  *
  * Licensed under GPLv2, see file LICENSE in this source tree.
  */
-//config:config FLASHCP
-//config:	bool "flashcp (5.3 kb)"
-//config:	default n  # doesn't build on Ubuntu 8.04
-//config:	help
-//config:	The flashcp binary, inspired by mtd-utils as of git head 5eceb74f7.
-//config:	This utility is used to copy images into a MTD device.
-
-//applet:IF_FLASHCP(APPLET(flashcp, BB_DIR_USR_SBIN, BB_SUID_DROP))
-/* not NOEXEC: if flash operation stalls, use less memory in "hung" process */
-
-//kbuild:lib-$(CONFIG_FLASHCP) += flashcp.o
 
 //usage:#define flashcp_trivial_usage
-//usage:       "[-v] FILE MTD_DEVICE"
+//usage:       "-v FILE MTD_DEVICE"
 //usage:#define flashcp_full_usage "\n\n"
-//usage:       "Copy FILE to MTD device\n"
+//usage:       "Copy an image to MTD device\n"
 //usage:     "\n	-v	Verbose"
 
 #include "libbb.h"
@@ -32,7 +21,7 @@
 
 #define OPT_v (1 << 0)
 
-#define BUFSIZE (4 * 1024)
+#define BUFSIZE (8 * 1024)
 
 static void progress(int mode, uoff_t count, uoff_t total)
 {
@@ -69,7 +58,8 @@ int flashcp_main(int argc UNUSED_PARAM, char **argv)
 	RESERVE_CONFIG_UBUFFER(buf, BUFSIZE);
 	RESERVE_CONFIG_UBUFFER(buf2, BUFSIZE);
 
-	/*opts =*/ getopt32(argv, "^" "v" "\0" "=2"/*exactly 2 non-option args: file,dev*/);
+	opt_complementary = "=2"; /* exactly 2 non-option args: file, dev */
+	/*opts =*/ getopt32(argv, "v");
 	argv += optind;
 //	filename = *argv++;
 //	devicename = *argv;

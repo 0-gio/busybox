@@ -11,9 +11,6 @@ busybox.cfg.nosuid: $(srctree)/applets/busybox.mksuid $(objtree)/include/autocon
 	$(Q)-SUID="DROP" $(SHELL) $^ > $@
 
 .PHONY: install
-ifeq ($(CONFIG_INSTALL_APPLET_DONT),y)
-INSTALL_OPTS:= --none
-endif
 ifeq ($(CONFIG_INSTALL_APPLET_SYMLINKS),y)
 INSTALL_OPTS:= --symlinks
 endif
@@ -31,10 +28,6 @@ ifeq ($(CONFIG_INSTALL_SH_APPLET_SCRIPT_WRAPPER),y)
 INSTALL_OPTS:= --scriptwrapper
 endif
 endif
-ifeq ($(CONFIG_FEATURE_INDIVIDUAL),y)
-INSTALL_OPTS:= --binaries
-LIBBUSYBOX_SONAME:= 0_lib/libbusybox.so.$(BB_VER)
-endif
 install: $(srctree)/applets/install.sh busybox busybox.links
 	$(Q)DO_INSTALL_LIBS="$(strip $(LIBBUSYBOX_SONAME) $(DO_INSTALL_LIBS))" \
 		$(SHELL) $< $(CONFIG_PREFIX) $(INSTALL_OPTS)
@@ -49,9 +42,6 @@ ifeq ($(strip $(CONFIG_FEATURE_SUID)),y)
 	@echo
 endif
 
-install-noclobber: INSTALL_OPTS+=--noclobber
-install-noclobber: install
-
 uninstall: busybox.links
 	rm -f $(CONFIG_PREFIX)/bin/busybox
 	for i in `cat busybox.links` ; do rm -f $(CONFIG_PREFIX)$$i; done
@@ -61,15 +51,29 @@ ifneq ($(strip $(DO_INSTALL_LIBS)),n)
 	done
 endif
 
+############ realtek.com, porting from 1.12.4 #############
+INSTALLER=install-romfs.sh
+# Added by Mason Yu
+DIR_ROMFS=$(ROMFSDIR)
+TARGETDIR=$(DIR_ROMFS)/bin/ --nosubdir
+
+# Before copying, remove all existing busybox links
+romfs: $(INSTALLER) busybox.links
+	if [ -f "$(DIR_ROMFS)/bin/busybox" ]; then \
+        inode=`ls -i $(DIR_ROMFS)/bin/busybox | awk '{print $$1}'`; \
+        ls -iL "$(DIR_ROMFS)/bin" | grep "^ *$$inode" | awk '{print $$2}' | \
+        sed "s:^:$(DIR_ROMFS)/bin/:" | env -i xargs rm -f; \
+	fi	
+	$(ROMFSINST) /bin/busybox
+	$(SHELL) $< $(TARGETDIR)
+############################################################
+
+
 # Not very elegant: copies testsuite to objdir...
 # (cp -pPR is POSIX-compliant (cp -dpR or cp -a would not be))
 .PHONY: check
 .PHONY: test
-ifeq ($(CONFIG_UNIT_TEST),y)
-UNIT_CMD = ./busybox unit
-endif
 check test: busybox busybox.links
-	$(UNIT_CMD)
 	test -d $(objtree)/testsuite || cp -pPR $(srctree)/testsuite $(objtree)
 	bindir=$(objtree) srcdir=$(srctree)/testsuite \
 	$(SHELL) -c "cd $(objtree)/testsuite && $(srctree)/testsuite/runtest $(if $(KBUILD_VERBOSE:0=),-v)"

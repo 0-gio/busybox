@@ -153,76 +153,6 @@
  *                      setgid(specified group)
  *                      setuid()
  */
-//config:config INETD
-//config:	bool "inetd (18 kb)"
-//config:	default y
-//config:	select FEATURE_SYSLOG
-//config:	help
-//config:	Internet superserver daemon
-//config:
-//config:config FEATURE_INETD_SUPPORT_BUILTIN_ECHO
-//config:	bool "Support echo service on port 7"
-//config:	default y
-//config:	depends on INETD
-//config:	help
-//config:	Internal service which echoes data back.
-//config:	Activated by configuration lines like these:
-//config:		echo stream tcp nowait root internal
-//config:		echo dgram  udp wait   root internal
-//config:
-//config:config FEATURE_INETD_SUPPORT_BUILTIN_DISCARD
-//config:	bool "Support discard service on port 8"
-//config:	default y
-//config:	depends on INETD
-//config:	help
-//config:	Internal service which discards all input.
-//config:	Activated by configuration lines like these:
-//config:		discard stream tcp nowait root internal
-//config:		discard dgram  udp wait   root internal
-//config:
-//config:config FEATURE_INETD_SUPPORT_BUILTIN_TIME
-//config:	bool "Support time service on port 37"
-//config:	default y
-//config:	depends on INETD
-//config:	help
-//config:	Internal service which returns big-endian 32-bit number
-//config:	of seconds passed since 1900-01-01. The number wraps around
-//config:	on overflow.
-//config:	Activated by configuration lines like these:
-//config:		time stream tcp nowait root internal
-//config:		time dgram  udp wait   root internal
-//config:
-//config:config FEATURE_INETD_SUPPORT_BUILTIN_DAYTIME
-//config:	bool "Support daytime service on port 13"
-//config:	default y
-//config:	depends on INETD
-//config:	help
-//config:	Internal service which returns human-readable time.
-//config:	Activated by configuration lines like these:
-//config:		daytime stream tcp nowait root internal
-//config:		daytime dgram  udp wait   root internal
-//config:
-//config:config FEATURE_INETD_SUPPORT_BUILTIN_CHARGEN
-//config:	bool "Support chargen service on port 19"
-//config:	default y
-//config:	depends on INETD
-//config:	help
-//config:	Internal service which generates endless stream
-//config:	of all ASCII chars beetween space and char 126.
-//config:	Activated by configuration lines like these:
-//config:		chargen stream tcp nowait root internal
-//config:		chargen dgram  udp wait   root internal
-//config:
-//config:config FEATURE_INETD_RPC
-//config:	bool "Support RPC services"
-//config:	default n  # very rarely used, and needs Sun RPC support in libc
-//config:	depends on INETD
-//config:	help
-//config:	Support Sun-RPC based services
-
-//applet:IF_INETD(APPLET(inetd, BB_DIR_USR_SBIN, BB_SUID_DROP))
-
-//kbuild:lib-$(CONFIG_INETD) += inetd.o
 
 //usage:#define inetd_trivial_usage
 //usage:       "[-fe] [-q N] [-R N] [CONFFILE]"
@@ -230,10 +160,9 @@
 //usage:       "Listen for network connections and launch programs\n"
 //usage:     "\n	-f	Run in foreground"
 //usage:     "\n	-e	Log to stderr"
-//usage:     "\n	-q N	Socket listen queue (default 128)"
+//usage:     "\n	-q N	Socket listen queue (default: 128)"
 //usage:     "\n	-R N	Pause services after N connects/min"
-//usage:     "\n		(default 0 - disabled)"
-//usage:     "\n	Default CONFFILE is /etc/inetd.conf"
+//usage:     "\n		(default: 0 - disabled)"
 
 #include <syslog.h>
 #include <sys/resource.h> /* setrlimit */
@@ -241,16 +170,10 @@
 #include <sys/un.h>
 
 #include "libbb.h"
-#include "common_bufsiz.h"
 
 #if ENABLE_FEATURE_INETD_RPC
 # if defined(__UCLIBC__) && ! defined(__UCLIBC_HAS_RPC__)
-#  warning "You probably need to build uClibc with UCLIBC_HAS_RPC for NFS support"
-   /* not #error, since user may be using e.g. libtirpc instead.
-    * This might work:
-    * CONFIG_EXTRA_CFLAGS="-I/usr/include/tirpc"
-    * CONFIG_EXTRA_LDLIBS="tirpc"
-    */
+#  error "You need to build uClibc with UCLIBC_HAS_RPC for NFS support"
 # endif
 # include <rpc/rpc.h>
 # include <rpc/pmap_clnt.h>
@@ -361,7 +284,7 @@ struct builtin {
 	void (*bi_dgram_fn)(int, servtab_t *) FAST_FUNC;
 };
 
-static const struct builtin builtins[] ALIGN_PTR = {
+static const struct builtin builtins[] = {
 #if ENABLE_FEATURE_INETD_SUPPORT_BUILTIN_ECHO
 	{ "echo", 1, echo_stream, echo_dg },
 #endif
@@ -404,8 +327,11 @@ struct globals {
 	/* Used in next_line(), and as scratch read buffer */
 	char line[256];          /* _at least_ 256, see LINE_SIZE */
 } FIX_ALIASING;
-#define G (*(struct globals*)bb_common_bufsiz1)
+#define G (*(struct globals*)&bb_common_bufsiz1)
 enum { LINE_SIZE = COMMON_BUFSIZE - offsetof(struct globals, line) };
+struct BUG_G_too_big {
+	char BUG_G_too_big[sizeof(G) <= COMMON_BUFSIZE ? 1 : -1];
+};
 #define rlim_ofile_cur  (G.rlim_ofile_cur )
 #define rlim_ofile      (G.rlim_ofile     )
 #define serv_list       (G.serv_list      )
@@ -426,8 +352,6 @@ enum { LINE_SIZE = COMMON_BUFSIZE - offsetof(struct globals, line) };
 #define allsock         (G.allsock        )
 #define line            (G.line           )
 #define INIT_G() do { \
-	setup_common_bufsiz(); \
-	BUILD_BUG_ON(sizeof(G) > COMMON_BUFSIZE); \
 	rlim_ofile_cur = OPEN_MAX; \
 	global_queuelen = 128; \
 	config_filename = "/etc/inetd.conf"; \
@@ -488,7 +412,7 @@ static void block_CHLD_HUP_ALRM(sigset_t *m)
 	sigaddset(m, SIGCHLD);
 	sigaddset(m, SIGHUP);
 	sigaddset(m, SIGALRM);
-	sigprocmask2(SIG_BLOCK, m); /* old sigmask is stored in m */
+	sigprocmask(SIG_BLOCK, m, m); /* old sigmask is stored in m */
 }
 
 static void restore_sigmask(sigset_t *m)
@@ -501,10 +425,11 @@ static void register_rpc(servtab_t *sep)
 {
 	int n;
 	struct sockaddr_in ir_sin;
+	socklen_t size;
 
-	if (bb_getsockname(sep->se_fd, (struct sockaddr *) &ir_sin, sizeof(ir_sin)) < 0) {
-//TODO: verify that such failure is even possible in Linux kernel
-		bb_simple_perror_msg("getsockname");
+	size = sizeof(ir_sin);
+	if (getsockname(sep->se_fd, (struct sockaddr *) &ir_sin, &size) < 0) {
+		bb_perror_msg("getsockname");
 		return;
 	}
 
@@ -544,7 +469,7 @@ static void bump_nofile(void)
 	}
 
 	if (setrlimit(RLIMIT_NOFILE, &rl) < 0) {
-		bb_simple_perror_msg("setrlimit");
+		bb_perror_msg("setrlimit");
 		return;
 	}
 
@@ -599,7 +524,7 @@ static void prepare_socket_fd(servtab_t *sep)
 
 	fd = socket(sep->se_family, sep->se_socktype, 0);
 	if (fd < 0) {
-		bb_simple_perror_msg("socket");
+		bb_perror_msg("socket");
 		return;
 	}
 	setsockopt_reuseaddr(fd);
@@ -720,7 +645,7 @@ static servtab_t *dup_servtab(servtab_t *sep)
 }
 
 /* gcc generates much more code if this is inlined */
-static NOINLINE servtab_t *parse_one_line(void)
+static servtab_t *parse_one_line(void)
 {
 	int argc;
 	char *token[6+MAXARGV];
@@ -750,8 +675,6 @@ static NOINLINE servtab_t *parse_one_line(void)
 			 * default host for the following lines. */
 			free(default_local_hostname);
 			default_local_hostname = sep->se_local_hostname;
-			/*sep->se_local_hostname = NULL; - redundant */
-			/* (we'll overwrite this field anyway) */
 			goto more;
 		}
 	} else
@@ -765,10 +688,10 @@ static NOINLINE servtab_t *parse_one_line(void)
  parse_err:
 		bb_error_msg("parse error on line %u, line is ignored",
 				parser->lineno);
+		free_servtab_strings(sep);
 		/* Just "goto more" can make sep to carry over e.g.
 		 * "rpc"-ness (by having se_rpcver_lo != 0).
 		 * We will be more paranoid: */
-		free_servtab_strings(sep);
 		free(sep);
 		goto new;
 	}
@@ -802,7 +725,7 @@ static NOINLINE servtab_t *parse_one_line(void)
 			goto parse_err;
 #endif
 		}
-		if (is_prefixed_with(arg, "rpc/")) {
+		if (strncmp(arg, "rpc/", 4) == 0) {
 #if ENABLE_FEATURE_INETD_RPC
 			unsigned n;
 			arg += 4;
@@ -815,7 +738,7 @@ static NOINLINE servtab_t *parse_one_line(void)
 			n = bb_strtou(p, &p, 10);
 			if (n > INT_MAX) {
  bad_ver_spec:
-				bb_simple_error_msg("bad rpc version");
+				bb_error_msg("bad rpc version");
 				goto parse_err;
 			}
 			sep->se_rpcver_lo = sep->se_rpcver_hi = n;
@@ -829,7 +752,7 @@ static NOINLINE servtab_t *parse_one_line(void)
 			if (*p != '\0')
 				goto bad_ver_spec;
 #else
-			bb_simple_error_msg("no support for rpc services");
+			bb_error_msg("no support for rpc services");
 			goto parse_err;
 #endif
 		}
@@ -892,7 +815,7 @@ static NOINLINE servtab_t *parse_one_line(void)
 	}
 #endif
 	argc = 0;
-	while (argc < MAXARGV && (arg = token[6+argc]) != NULL)
+	while ((arg = token[6+argc]) != NULL && argc < MAXARGV)
 		sep->se_argv[argc++] = xstrdup(arg);
 	/* Some inetd.conf files have no argv's, not even argv[0].
 	 * Fix them up.
@@ -911,10 +834,10 @@ static NOINLINE servtab_t *parse_one_line(void)
 			goto parse_err;
 	}
 
-	//bb_error_msg(
-	//	"ENTRY[%s][%s][%s][%d][%d][%d][%d][%d][%s][%s][%s]",
-	//	sep->se_local_hostname, sep->se_service, sep->se_proto, sep->se_wait, sep->se_proto_no,
-	//	sep->se_max, sep->se_count, sep->se_time, sep->se_user, sep->se_group, sep->se_program);
+//	bb_info_msg(
+//		"ENTRY[%s][%s][%s][%d][%d][%d][%d][%d][%s][%s][%s]",
+//		sep->se_local_hostname, sep->se_service, sep->se_proto, sep->se_wait, sep->se_proto_no,
+//		sep->se_max, sep->se_count, sep->se_time, sep->se_user, sep->se_group, sep->se_program);
 
 	/* check if the hostname specifier is a comma separated list
 	 * of hostnames. we'll make new entries for each address. */
@@ -1207,8 +1130,8 @@ static void clean_up_and_exit(int sig UNUSED_PARAM)
 		if (ENABLE_FEATURE_CLEAN_UP)
 			close(sep->se_fd);
 	}
-	remove_pidfile_std_path_and_ext("inetd");
-	exit_SUCCESS();
+	remove_pidfile(CONFIG_PID_FILE_PATH "/inetd.pid");
+	exit(EXIT_SUCCESS);
 }
 
 int inetd_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
@@ -1228,14 +1151,14 @@ int inetd_main(int argc UNUSED_PARAM, char **argv)
 	if (real_uid != 0) /* run by non-root user */
 		config_filename = NULL;
 
-	/* -q N, -R N */
-	opt = getopt32(argv, "R:+feq:+", &max_concurrency, &global_queuelen);
+	opt_complementary = "R+:q+"; /* -q N, -R N */
+	opt = getopt32(argv, "R:feq:", &max_concurrency, &global_queuelen);
 	argv += optind;
 	//argc -= optind;
 	if (argv[0])
 		config_filename = argv[0];
 	if (config_filename == NULL)
-		bb_simple_error_msg_and_die("non-root must specify config file");
+		bb_error_msg_and_die("non-root must specify config file");
 	if (!(opt & 2))
 		bb_daemonize_or_rexec(0, argv - optind);
 	else
@@ -1256,7 +1179,7 @@ int inetd_main(int argc UNUSED_PARAM, char **argv)
 		setgroups(1, &gid);
 	}
 
-	write_pidfile_std_path_and_ext("inetd");
+	write_pidfile(CONFIG_PID_FILE_PATH "/inetd.pid");
 
 	/* never fails under Linux (except if you pass it bad arguments) */
 	getrlimit(RLIMIT_NOFILE, &rlim_ofile);
@@ -1304,8 +1227,8 @@ int inetd_main(int argc UNUSED_PARAM, char **argv)
 		ready_fd_cnt = select(maxsock + 1, &readable, NULL, NULL, NULL);
 		if (ready_fd_cnt < 0) {
 			if (errno != EINTR) {
-				bb_simple_perror_msg("select");
-				sleep1();
+				bb_perror_msg("select");
+				sleep(1);
 			}
 			continue;
 		}
@@ -1405,8 +1328,8 @@ int inetd_main(int argc UNUSED_PARAM, char **argv)
 					pid = vfork();
 
 				if (pid < 0) { /* fork error */
-					bb_simple_perror_msg("vfork"+1);
-					sleep1();
+					bb_perror_msg("vfork"+1);
+					sleep(1);
 					restore_sigmask(&omask);
 					maybe_close(new_udp_fd);
 					maybe_close(accepted_fd);
@@ -1488,10 +1411,10 @@ int inetd_main(int argc UNUSED_PARAM, char **argv)
 			}
 			if (real_uid != 0 && real_uid != pwd->pw_uid) {
 				/* a user running private inetd */
-				bb_simple_error_msg("non-root must run services as himself");
+				bb_error_msg("non-root must run services as himself");
 				goto do_exit1;
 			}
-			if (pwd->pw_uid != real_uid) {
+			if (pwd->pw_uid != 0) {
 				if (sep->se_group)
 					pwd->pw_gid = grp->gr_gid;
 				/* initgroups, setgid, setuid: */
@@ -1502,7 +1425,7 @@ int inetd_main(int argc UNUSED_PARAM, char **argv)
 			}
 			if (rlim_ofile.rlim_cur != rlim_ofile_cur)
 				if (setrlimit(RLIMIT_NOFILE, &rlim_ofile) < 0)
-					bb_simple_perror_msg("setrlimit");
+					bb_perror_msg("setrlimit");
 
 			/* closelog(); - WRONG. we are after vfork,
 			 * this may confuse syslog() internal state.
@@ -1535,11 +1458,8 @@ int inetd_main(int argc UNUSED_PARAM, char **argv)
 	} /* for (;;) */
 }
 
-#if ENABLE_FEATURE_INETD_SUPPORT_BUILTIN_ECHO \
- || ENABLE_FEATURE_INETD_SUPPORT_BUILTIN_DISCARD
-# if !BB_MMU
-static const char *const cat_args[] ALIGN_PTR = { "cat", NULL };
-# endif
+#if !BB_MMU
+static const char *const cat_args[] = { "cat", NULL };
 #endif
 
 /*
@@ -1550,14 +1470,14 @@ static const char *const cat_args[] ALIGN_PTR = { "cat", NULL };
 /* ARGSUSED */
 static void FAST_FUNC echo_stream(int s, servtab_t *sep UNUSED_PARAM)
 {
-# if BB_MMU
+#if BB_MMU
 	while (1) {
 		ssize_t sz = safe_read(s, line, LINE_SIZE);
 		if (sz <= 0)
 			break;
 		xwrite(s, line, sz);
 	}
-# else
+#else
 	/* We are after vfork here! */
 	/* move network socket to stdin/stdout */
 	xmove_fd(s, STDIN_FILENO);
@@ -1567,7 +1487,7 @@ static void FAST_FUNC echo_stream(int s, servtab_t *sep UNUSED_PARAM)
 	xopen(bb_dev_null, O_WRONLY);
 	BB_EXECVP("cat", (char**)cat_args);
 	/* on failure we return to main, which does exit(EXIT_FAILURE) */
-# endif
+#endif
 }
 static void FAST_FUNC echo_dg(int s, servtab_t *sep)
 {
@@ -1591,10 +1511,10 @@ static void FAST_FUNC echo_dg(int s, servtab_t *sep)
 /* ARGSUSED */
 static void FAST_FUNC discard_stream(int s, servtab_t *sep UNUSED_PARAM)
 {
-# if BB_MMU
+#if BB_MMU
 	while (safe_read(s, line, LINE_SIZE) > 0)
 		continue;
-# else
+#else
 	/* We are after vfork here! */
 	/* move network socket to stdin */
 	xmove_fd(s, STDIN_FILENO);
@@ -1605,7 +1525,7 @@ static void FAST_FUNC discard_stream(int s, servtab_t *sep UNUSED_PARAM)
 	xdup2(STDOUT_FILENO, STDERR_FILENO);
 	BB_EXECVP("cat", (char**)cat_args);
 	/* on failure we return to main, which does exit(EXIT_FAILURE) */
-# endif
+#endif
 }
 /* ARGSUSED */
 static void FAST_FUNC discard_dg(int s, servtab_t *sep UNUSED_PARAM)
@@ -1697,12 +1617,12 @@ static void FAST_FUNC chargen_dg(int s, servtab_t *sep)
  * we must add 2208988800 seconds to this figure to make up for
  * some seventy years Bell Labs was asleep.
  */
-static NOINLINE uint32_t machtime(void)
+static uint32_t machtime(void)
 {
 	struct timeval tv;
 
-	xgettimeofday(&tv);
-	return htonl((uint32_t)(tv.tv_sec + 2208988800U));
+	gettimeofday(&tv, NULL);
+	return htonl((uint32_t)(tv.tv_sec + 2208988800));
 }
 /* ARGSUSED */
 static void FAST_FUNC machtime_stream(int s, servtab_t *sep UNUSED_PARAM)
@@ -1734,7 +1654,7 @@ static void FAST_FUNC daytime_stream(int s, servtab_t *sep UNUSED_PARAM)
 {
 	time_t t;
 
-	time(&t);
+	t = time(NULL);
 	fdprintf(s, "%.24s\r\n", ctime(&t));
 }
 static void FAST_FUNC daytime_dg(int s, servtab_t *sep)

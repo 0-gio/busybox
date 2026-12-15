@@ -7,16 +7,6 @@
  *
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
-//config:config OPENVT
-//config:	bool "openvt (7.2 kb)"
-//config:	default y
-//config:	help
-//config:	This program is used to start a command on an unused
-//config:	virtual terminal.
-
-//applet:IF_OPENVT(APPLET(openvt, BB_DIR_USR_BIN, BB_SUID_DROP))
-
-//kbuild:lib-$(CONFIG_OPENVT) += openvt.o
 
 //usage:#define openvt_trivial_usage
 //usage:       "[-c N] [-sw] [PROG ARGS]"
@@ -86,7 +76,7 @@ static int get_vt_fd(void)
 	fd = open(DEV_CONSOLE, O_RDONLY | O_NONBLOCK);
 	if (fd >= 0 && !not_vt_fd(fd))
 		return fd;
-	bb_simple_error_msg_and_die("can't find open VT");
+	bb_error_msg_and_die("can't find open VT");
 }
 
 static int find_free_vtno(void)
@@ -97,8 +87,8 @@ static int find_free_vtno(void)
 	errno = 0;
 	/*xfunc_error_retval = 3; - do we need compat? */
 	if (ioctl(fd, VT_OPENQRY, &vtno) != 0 || vtno <= 0)
-		bb_simple_perror_msg_and_die("can't find open VT");
-// Not really needed, grep for DAEMON_CLOSE_EXTRA_FDS
+		bb_perror_msg_and_die("can't find open VT");
+// Not really needed, grep for DAEMON_ONLY_SANITIZE
 //	if (fd > 2)
 //		close(fd);
 	return vtno;
@@ -154,7 +144,7 @@ int openvt_main(int argc UNUSED_PARAM, char **argv)
 	/* Grab new VT */
 	sprintf(vtname, VC_FORMAT, vtno);
 	/* (Try to) clean up stray open fds above fd 2 */
-	bb_daemon_helper(DAEMON_CLOSE_EXTRA_FDS);
+	bb_daemonize_or_rexec(DAEMON_CLOSE_EXTRA_FDS | DAEMON_ONLY_SANITIZE, NULL);
 	close(STDIN_FILENO);
 	/*setsid(); - BAD IDEA: after we exit, child is SIGHUPed... */
 	xopen(vtname, O_RDWR);

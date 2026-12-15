@@ -44,7 +44,7 @@ static void strip(char *str)
 	char *p = str;
 	int l;
 
-	while ((isspace((unsigned char)*p)))
+	while ((isspace(*p)))
 		p++;
 	l = strlen(p);
 	if (p != str)
@@ -52,7 +52,7 @@ static void strip(char *str)
 	if (!l)
 		return;
 	p = str + l - 1;
-	while ((isspace((unsigned char)*p)))
+	while ((isspace(*p)))
 		*p-- = 0;
 }
 
@@ -76,51 +76,12 @@ static void conf_askvalue(struct symbol *sym, const char *def)
 
 	line[0] = '\n';
 	line[1] = 0;
-	line[2] = 0;
 
 	if (!sym_is_changable(sym)) {
 		printf("%s\n", def);
+		line[0] = '\n';
+		line[1] = 0;
 		return;
-	}
-
-	// If autoconf run (allnoconfig and such), reset bool and tristates:
-	// "select ITEM" sets ITEM=y and then parent item might have been
-	// reset to "n" later. Try to set ITEM to "n" on the second run.
-	if (type == S_BOOLEAN || type == S_TRISTATE) {
-		switch (input_mode) {
-		case set_yes:
-			if (sym_tristate_within_range(sym, yes)) {
-				line[0] = 'y';
-				line[1] = '\n';
-				printf("%s", line);
-				return;
-			}
-		case set_mod:
-			if (type == S_TRISTATE) {
-				if (sym_tristate_within_range(sym, mod)) {
-					line[0] = 'm';
-					line[1] = '\n';
-					printf("%s", line);
-					return;
-				}
-			} else {
-				if (sym_tristate_within_range(sym, yes)) {
-					line[0] = 'y';
-					line[1] = '\n';
-					printf("%s", line);
-					return;
-				}
-			}
-		case set_no:
-			if (sym_tristate_within_range(sym, no)) {
-				line[0] = 'n';
-				line[1] = '\n';
-				printf("%s", line);
-				return;
-			}
-		default: // placate compiler
-			break;
-		}
 	}
 
 	switch (input_mode) {
@@ -142,8 +103,7 @@ static void conf_askvalue(struct symbol *sym, const char *def)
 		check_stdin();
 	case ask_all:
 		fflush(stdout);
-		if (!fgets(line, 128, stdin))
-			exit(1);
+		fgets(line, 128, stdin);
 		return;
 	case set_default:
 		printf("%s\n", def);
@@ -391,8 +351,7 @@ static int conf_choice(struct menu *menu)
 			check_stdin();
 		case ask_all:
 			fflush(stdout);
-			if (!fgets(line, 128, stdin))
-				exit(1);
+			fgets(line, 128, stdin);
 			strip(line);
 			if (line[0] == '?') {
 				printf("\n%s\n", menu->sym->help ?
@@ -401,7 +360,7 @@ static int conf_choice(struct menu *menu)
 			}
 			if (!line[0])
 				cnt = def;
-			else if (isdigit((unsigned char)line[0]))
+			else if (isdigit(line[0]))
 				cnt = atoi(line);
 			else
 				continue;
@@ -631,19 +590,6 @@ int main(int ac, char **av)
 	if (input_mode != ask_silent) {
 		rootEntry = &rootmenu;
 		conf(&rootmenu);
-		// If autoconf run (allnoconfig and such), run it twice:
-		// "select ITEM" sets ITEM=y and then parent item
-		// is reset to "n" later. Second run sets ITEM to "n".
-		// Example: ADDUSER selects LONG_OPTS.
-		// allnoconfig must set _both_ to "n".
-		// Before, LONG_OPTS remained "y".
-		if (input_mode == set_no
-		 || input_mode == set_mod
-		 || input_mode == set_yes
-		) {
-			rootEntry = &rootmenu;
-			conf(&rootmenu);
-		}
 		if (input_mode == ask_all) {
 			input_mode = ask_silent;
 			valid_stdin = 1;
