@@ -7,9 +7,6 @@
  * The "ed" built-in command (much simplified)
  */
 
-//usage:#define ed_trivial_usage ""
-//usage:#define ed_full_usage ""
-
 #include "libbb.h"
 
 typedef struct LINE {
@@ -54,7 +51,7 @@ struct globals {
 #define lines              (G.lines             )
 #define marks              (G.marks             )
 #define INIT_G() do { \
-	SET_PTR_TO_GLOBALS(xzalloc(sizeof(G))); \
+	PTR_TO_GLOBALS = xzalloc(sizeof(G)); \
 } while (0)
 
 
@@ -92,7 +89,7 @@ static char *skip_blank(const char *cp)
 
 
 int ed_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int ed_main(int argc UNUSED_PARAM, char **argv)
+int ed_main(int argc, char **argv)
 {
 	INIT_G();
 
@@ -102,7 +99,7 @@ int ed_main(int argc UNUSED_PARAM, char **argv)
 	lines.next = &lines;
 	lines.prev = &lines;
 
-	if (argv[1]) {
+	if (argc > 1) {
 		fileName = xstrdup(argv[1]);
 		if (!readLines(fileName, 1)) {
 			return EXIT_SUCCESS;
@@ -122,7 +119,7 @@ int ed_main(int argc UNUSED_PARAM, char **argv)
 static void doCommands(void)
 {
 	const char *cp;
-	char *endbuf, buf[USERSIZE];
+	char *endbuf, *newname, buf[USERSIZE];
 	int len, num1, num2;
 	smallint have1, have2;
 
@@ -132,7 +129,7 @@ static void doCommands(void)
 		 * 0  on ctrl-C,
 		 * >0 length of input string, including terminating '\n'
 		 */
-		len = read_line_input(NULL, ": ", buf, sizeof(buf), /*timeout*/ -1);
+		len = read_line_input(": ", buf, sizeof(buf), NULL);
 		if (len <= 0)
 			return;
 		endbuf = &buf[len - 1];
@@ -171,157 +168,162 @@ static void doCommands(void)
 			num2 = num1;
 
 		switch (*cp++) {
-		case 'a':
-			addLines(num1 + 1);
-			break;
-
-		case 'c':
-			deleteLines(num1, num2);
-			addLines(num1);
-			break;
-
-		case 'd':
-			deleteLines(num1, num2);
-			break;
-
-		case 'f':
-			if (*cp && !isblank(*cp)) {
-				bb_error_msg("bad file command");
+			case 'a':
+				addLines(num1 + 1);
 				break;
-			}
-			cp = skip_blank(cp);
-			if (*cp == '\0') {
-				if (fileName)
-					printf("\"%s\"\n", fileName);
-				else
-					printf("No file name\n");
-				break;
-			}
-			free(fileName);
-			fileName = xstrdup(cp);
-			break;
 
-		case 'i':
-			addLines(num1);
-			break;
-
-		case 'k':
-			cp = skip_blank(cp);
-			if ((*cp < 'a') || (*cp > 'z') || cp[1]) {
-				bb_error_msg("bad mark name");
+			case 'c':
+				deleteLines(num1, num2);
+				addLines(num1);
 				break;
-			}
-			marks[*cp - 'a'] = num2;
-			break;
 
-		case 'l':
-			printLines(num1, num2, TRUE);
-			break;
+			case 'd':
+				deleteLines(num1, num2);
+				break;
 
-		case 'p':
-			printLines(num1, num2, FALSE);
-			break;
+			case 'f':
+				if (*cp && !isblank(*cp)) {
+					bb_error_msg("bad file command");
+					break;
+				}
+				cp = skip_blank(cp);
+				if (*cp == '\0') {
+					if (fileName)
+						printf("\"%s\"\n", fileName);
+					else
+						printf("No file name\n");
+					break;
+				}
+				newname = strdup(cp);
+				if (newname == NULL) {
+					bb_error_msg("no memory for file name");
+					break;
+				}
+				free(fileName);
+				fileName = newname;
+				break;
 
-		case 'q':
-			cp = skip_blank(cp);
-			if (have1 || *cp) {
-				bb_error_msg("bad quit command");
+			case 'i':
+				addLines(num1);
 				break;
-			}
-			if (!dirty)
-				return;
-			len = read_line_input(NULL, "Really quit? ", buf, 16, /*timeout*/ -1);
-			/* read error/EOF - no way to continue */
-			if (len < 0)
-				return;
-			cp = skip_blank(buf);
-			if ((*cp | 0x20) == 'y') /* Y or y */
-				return;
-			break;
 
-		case 'r':
-			if (*cp && !isblank(*cp)) {
-				bb_error_msg("bad read command");
+			case 'k':
+				cp = skip_blank(cp);
+				if ((*cp < 'a') || (*cp > 'z') || cp[1]) {
+					bb_error_msg("bad mark name");
+					break;
+				}
+				marks[*cp - 'a'] = num2;
 				break;
-			}
-			cp = skip_blank(cp);
-			if (*cp == '\0') {
-				bb_error_msg("no file name");
-				break;
-			}
-			if (!have1)
-				num1 = lastNum;
-			if (readLines(cp, num1 + 1))
-				break;
-			if (fileName == NULL)
-				fileName = xstrdup(cp);
-			break;
 
-		case 's':
-			subCommand(cp, num1, num2);
-			break;
+			case 'l':
+				printLines(num1, num2, TRUE);
+				break;
 
-		case 'w':
-			if (*cp && !isblank(*cp)) {
-				bb_error_msg("bad write command");
+			case 'p':
+				printLines(num1, num2, FALSE);
 				break;
-			}
-			cp = skip_blank(cp);
-			if (!have1) {
-				num1 = 1;
-				num2 = lastNum;
-			}
-			if (*cp == '\0')
-				cp = fileName;
-			if (cp == NULL) {
-				bb_error_msg("no file name specified");
-				break;
-			}
-			writeLines(cp, num1, num2);
-			break;
 
-		case 'z':
-			switch (*cp) {
-			case '-':
-				printLines(curNum - 21, curNum, FALSE);
+			case 'q':
+				cp = skip_blank(cp);
+				if (have1 || *cp) {
+					bb_error_msg("bad quit command");
+					break;
+				}
+				if (!dirty)
+					return;
+				len = read_line_input("Really quit? ", buf, 16, NULL);
+				/* read error/EOF - no way to continue */
+				if (len < 0)
+					return;
+				cp = skip_blank(buf);
+				if ((*cp | 0x20) == 'y') /* Y or y */
+					return;
 				break;
+
+			case 'r':
+				if (*cp && !isblank(*cp)) {
+					bb_error_msg("bad read command");
+					break;
+				}
+				cp = skip_blank(cp);
+				if (*cp == '\0') {
+					bb_error_msg("no file name");
+					break;
+				}
+				if (!have1)
+					num1 = lastNum;
+				if (readLines(cp, num1 + 1))
+					break;
+				if (fileName == NULL)
+					fileName = strdup(cp);
+				break;
+
+			case 's':
+				subCommand(cp, num1, num2);
+				break;
+
+			case 'w':
+				if (*cp && !isblank(*cp)) {
+					bb_error_msg("bad write command");
+					break;
+				}
+				cp = skip_blank(cp);
+				if (!have1) {
+					num1 = 1;
+					num2 = lastNum;
+				}
+				if (*cp == '\0')
+					cp = fileName;
+				if (cp == NULL) {
+					bb_error_msg("no file name specified");
+					break;
+				}
+				writeLines(cp, num1, num2);
+				break;
+
+			case 'z':
+				switch (*cp) {
+				case '-':
+					printLines(curNum - 21, curNum, FALSE);
+					break;
+				case '.':
+					printLines(curNum - 11, curNum + 10, FALSE);
+					break;
+				default:
+					printLines(curNum, curNum + 21, FALSE);
+					break;
+				}
+				break;
+
 			case '.':
-				printLines(curNum - 11, curNum + 10, FALSE);
+				if (have1) {
+					bb_error_msg("no arguments allowed");
+					break;
+				}
+				printLines(curNum, curNum, FALSE);
 				break;
+
+			case '-':
+				if (setCurNum(curNum - 1))
+					printLines(curNum, curNum, FALSE);
+				break;
+
+			case '=':
+				printf("%d\n", num1);
+				break;
+			case '\0':
+				if (have1) {
+					printLines(num2, num2, FALSE);
+					break;
+				}
+				if (setCurNum(curNum + 1))
+					printLines(curNum, curNum, FALSE);
+				break;
+
 			default:
-				printLines(curNum, curNum + 21, FALSE);
+				bb_error_msg("unimplemented command");
 				break;
-			}
-			break;
-
-		case '.':
-			if (have1) {
-				bb_error_msg("no arguments allowed");
-				break;
-			}
-			printLines(curNum, curNum, FALSE);
-			break;
-
-		case '-':
-			if (setCurNum(curNum - 1))
-				printLines(curNum, curNum, FALSE);
-			break;
-
-		case '=':
-			printf("%d\n", num1);
-			break;
-		case '\0':
-			if (have1) {
-				printLines(num2, num2, FALSE);
-				break;
-			}
-			if (setCurNum(curNum + 1))
-				printLines(curNum, curNum, FALSE);
-			break;
-
-		default:
-			bb_error_msg("unimplemented command");
-			break;
 		}
 	}
 }
@@ -454,10 +456,14 @@ static void subCommand(const char *cmd, int num1, int num2)
 
 		/*
 		 * The new string is larger, so allocate a new line
-		 * structure and use that.  Link it in place of
+		 * structure and use that.  Link it in in place of
 		 * the old line structure.
 		 */
-		nlp = xmalloc(sizeof(LINE) + lp->len + deltaLen);
+		nlp = malloc(sizeof(LINE) + lp->len + deltaLen);
+		if (nlp == NULL) {
+			bb_error_msg("cannot get memory for line");
+			return;
+		}
 
 		nlp->len = lp->len + deltaLen;
 
@@ -544,7 +550,7 @@ static void addLines(int num)
 		 * 0  on ctrl-C,
 		 * >0 length of input string, including terminating '\n'
 		 */
-		len = read_line_input(NULL, "", buf, sizeof(buf), /*timeout*/ -1);
+		len = read_line_input("", buf, sizeof(buf), NULL);
 		if (len <= 0) {
 			/* Previously, ctrl-C was exiting to shell.
 			 * Now we exit to ed prompt. Is in important? */
@@ -674,7 +680,7 @@ static int readLines(const char *file, int num)
 
 	fd = open(file, 0);
 	if (fd < 0) {
-		bb_simple_perror_msg(file);
+		perror(file);
 		return FALSE;
 	}
 
@@ -685,7 +691,7 @@ static int readLines(const char *file, int num)
 	cc = 0;
 
 	printf("\"%s\", ", file);
-	fflush_all();
+	fflush(stdout);
 
 	do {
 		cp = memchr(bufPtr, '\n', bufUsed);
@@ -711,7 +717,12 @@ static int readLines(const char *file, int num)
 
 		if (bufUsed >= bufSize) {
 			len = (bufSize * 3) / 2;
-			cp = xrealloc(bufBase, len);
+			cp = realloc(bufBase, len);
+			if (cp == NULL) {
+				bb_error_msg("no memory for buffer");
+				close(fd);
+				return FALSE;
+			}
 			bufBase = cp;
 			bufPtr = bufBase + bufUsed;
 			bufSize = len;
@@ -724,7 +735,7 @@ static int readLines(const char *file, int num)
 	} while (cc > 0);
 
 	if (cc < 0) {
-		bb_simple_perror_msg(file);
+		perror(file);
 		close(fd);
 		return FALSE;
 	}
@@ -764,12 +775,12 @@ static int writeLines(const char *file, int num1, int num2)
 
 	fd = creat(file, 0666);
 	if (fd < 0) {
-		bb_simple_perror_msg(file);
+		perror(file);
 		return FALSE;
 	}
 
 	printf("\"%s\", ", file);
-	fflush_all();
+	fflush(stdout);
 
 	lp = findLine(num1);
 	if (lp == NULL) {
@@ -779,7 +790,7 @@ static int writeLines(const char *file, int num1, int num2)
 
 	while (num1++ <= num2) {
 		if (full_write(fd, lp->data, lp->len) != lp->len) {
-			bb_simple_perror_msg(file);
+			perror(file);
 			close(fd);
 			return FALSE;
 		}
@@ -789,7 +800,7 @@ static int writeLines(const char *file, int num1, int num2)
 	}
 
 	if (close(fd) < 0) {
-		bb_simple_perror_msg(file);
+		perror(file);
 		return FALSE;
 	}
 
@@ -819,7 +830,7 @@ static int printLines(int num1, int num2, int expandFlag)
 
 	while (num1 <= num2) {
 		if (!expandFlag) {
-			write(STDOUT_FILENO, lp->data, lp->len);
+			write(1, lp->data, lp->len);
 			setCurNum(num1++);
 			lp = lp->next;
 			continue;
@@ -836,8 +847,20 @@ static int printLines(int num1, int num2, int expandFlag)
 			count--;
 
 		while (count-- > 0) {
-			ch = (unsigned char) *cp++;
-			fputc_printable(ch | PRINTABLE_META, stdout);
+			ch = *cp++;
+			if (ch & 0x80) {
+				fputs("M-", stdout);
+				ch &= 0x7f;
+			}
+			if (ch < ' ') {
+				bb_putchar('^');
+				ch += '@';
+			}
+			if (ch == 0x7f) {
+				bb_putchar('^');
+				ch = '?';
+			}
+			bb_putchar(ch);
 		}
 
 		fputs("$\n", stdout);
@@ -866,7 +889,11 @@ static int insertLine(int num, const char *data, int len)
 		return FALSE;
 	}
 
-	newLp = xmalloc(sizeof(LINE) + len - 1);
+	newLp = malloc(sizeof(LINE) + len - 1);
+	if (newLp == NULL) {
+		bb_error_msg("failed to allocate memory for line");
+		return FALSE;
+	}
 
 	memcpy(newLp->data, data, len);
 	newLp->len = len;
@@ -941,7 +968,7 @@ static void deleteLines(int num1, int num2)
  * Returns the line number which matches, or 0 if there was no match
  * with an error printed.
  */
-static NOINLINE int searchLines(const char *str, int num1, int num2)
+static int searchLines(const char *str, int num1, int num2)
 {
 	const LINE *lp;
 	int len;
@@ -973,7 +1000,7 @@ static NOINLINE int searchLines(const char *str, int num1, int num2)
 		lp = lp->next;
 	}
 
-	bb_error_msg("can't find string \"%s\"", str);
+	bb_error_msg("cannot find string \"%s\"", str);
 	return 0;
 }
 

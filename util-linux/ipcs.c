@@ -5,24 +5,8 @@
  * 01 Sept 2004 - Rodney Radford <rradford@mindspring.com>
  * Adapted for busybox from util-linux-2.12a.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
-
-//usage:#define ipcs_trivial_usage
-//usage:       "[[-smq] -i shmid] | [[-asmq] [-tcplu]]"
-//usage:#define ipcs_full_usage "\n\n"
-//usage:       "	-i	Show specific resource"
-//usage:     "\nResource specification:"
-//usage:     "\n	-m	Shared memory segments"
-//usage:     "\n	-q	Message queues"
-//usage:     "\n	-s	Semaphore arrays"
-//usage:     "\n	-a	All (default)"
-//usage:     "\nOutput format:"
-//usage:     "\n	-t	Time"
-//usage:     "\n	-c	Creator"
-//usage:     "\n	-p	Pid"
-//usage:     "\n	-l	Limits"
-//usage:     "\n	-u	Summary"
 
 /* X/OPEN tells us to use <sys/{types,ipc,sem}.h> for semctl() */
 /* X/OPEN tells us to use <sys/{types,ipc,msg}.h> for msgctl() */
@@ -55,11 +39,11 @@
 #define SHM_INFO        14
 struct shm_info {
 	int used_ids;
-	unsigned long shm_tot;		/* total allocated shm */
-	unsigned long shm_rss;		/* total resident shm */
-	unsigned long shm_swp;		/* total swapped shm */
-	unsigned long swap_attempts;
-	unsigned long swap_successes;
+	ulong shm_tot;		/* total allocated shm */
+	ulong shm_rss;		/* total resident shm */
+	ulong shm_swp;		/* total swapped shm */
+	ulong swap_attempts;
+	ulong swap_successes;
 };
 #endif
 
@@ -84,7 +68,7 @@ struct shm_info {
 union semun {
 	int val;
 	struct semid_ds *buf;
-	unsigned short *array;
+	unsigned short int *array;
 	struct seminfo *__buf;
 };
 #endif
@@ -131,7 +115,7 @@ static void print_perms(int id, struct ipc_perm *ipcp)
 }
 
 
-static NOINLINE void do_shm(void)
+static void do_shm(void)
 {
 	int maxid, shmid, id;
 	struct shmid_ds shmseg;
@@ -258,7 +242,7 @@ static NOINLINE void do_shm(void)
 }
 
 
-static NOINLINE void do_sem(void)
+static void do_sem(void)
 {
 	int maxid, semid, id;
 	struct semid_ds semary;
@@ -267,7 +251,7 @@ static NOINLINE void do_sem(void)
 	struct passwd *pw;
 	union semun arg;
 
-	arg.array = (unsigned short *) (void *) &seminfo;
+	arg.array = (ushort *) (void *) &seminfo;
 	maxid = semctl(0, 0, SEM_INFO, arg);
 	if (maxid < 0) {
 		printf("kernel not configured for %s\n", "semaphores");
@@ -277,7 +261,7 @@ static NOINLINE void do_sem(void)
 	switch (format) {
 	case LIMITS:
 		printf("------ Semaphore %s --------\n", "Limits");
-		arg.array = (unsigned short *) (void *) &seminfo;	/* damn union */
+		arg.array = (ushort *) (void *) &seminfo;	/* damn union */
 		if ((semctl(0, 0, IPC_INFO, arg)) < 0)
 			return;
 		printf("max number of arrays = %d\n"
@@ -364,7 +348,7 @@ static NOINLINE void do_sem(void)
 }
 
 
-static NOINLINE void do_msg(void)
+static void do_msg(void)
 {
 	int maxid, msqid, id;
 	struct msqid_ds msgque;
@@ -575,7 +559,7 @@ static void print_sem(int semid)
 }
 
 int ipcs_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int ipcs_main(int argc UNUSED_PARAM, char **argv)
+int ipcs_main(int argc, char **argv)
 {
 	int id = 0;
 	unsigned flags = 0;
@@ -604,15 +588,15 @@ int ipcs_main(int argc UNUSED_PARAM, char **argv)
 	if (flags & flag_print) {
 		if (flags & flag_shm) {
 			print_shm(id);
-			fflush_stdout_and_exit(EXIT_SUCCESS);
+			fflush_stdout_and_exit(0);
 		}
 		if (flags & flag_sem) {
 			print_sem(id);
-			fflush_stdout_and_exit(EXIT_SUCCESS);
+			fflush_stdout_and_exit(0);
 		}
 		if (flags & flag_msg) {
 			print_msg(id);
-			fflush_stdout_and_exit(EXIT_SUCCESS);
+			fflush_stdout_and_exit(0);
 		}
 		bb_show_usage();
 	}
@@ -633,5 +617,5 @@ int ipcs_main(int argc UNUSED_PARAM, char **argv)
 		do_msg();
 		bb_putchar('\n');
 	}
-	fflush_stdout_and_exit(EXIT_SUCCESS);
+	fflush_stdout_and_exit(0);
 }

@@ -15,88 +15,83 @@
  *  Copyright (c) 1999 by David I. Bell
  *  Permission is granted to use, distribute, or modify this source,
  *  provided that this copyright notice remains intact.
- *  Permission to distribute sash derived code under GPL has been granted.
+ *  Permission to distribute sash derived code under the GPL has been granted.
  *
  * Based in part on the tar implementation from busybox-0.28
  *  Copyright (C) 1995 Bruce Perens
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
- */
-
-/* TODO: security with -C DESTDIR option can be enhanced.
- * Consider tar file created via:
- * $ tar cvf bug.tar anything.txt
- * $ ln -s /tmp symlink
- * $ tar --append -f bug.tar symlink
- * $ rm symlink
- * $ mkdir symlink
- * $ tar --append -f bug.tar symlink/evil.py
- *
- * This will result in an archive which contains:
- * $ tar --list -f bug.tar
- * anything.txt
- * symlink
- * symlink/evil.py
- *
- * Untarring it puts evil.py in '/tmp' even if the -C DESTDIR is given.
- * This doesn't feel right, and IIRC GNU tar doesn't do that.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 #include <fnmatch.h>
+#include <getopt.h>
 #include "libbb.h"
-#include "bb_archive.h"
-/* FIXME: Stop using this non-standard feature */
-#ifndef FNM_LEADING_DIR
-# define FNM_LEADING_DIR 0
-#endif
-
-
-//#define DBG(fmt, ...) bb_error_msg("%s: " fmt, __func__, ## __VA_ARGS__)
-#define DBG(...) ((void)0)
-
+#include "unarchive.h"
 
 #define block_buf bb_common_bufsiz1
 
-
-#if !ENABLE_FEATURE_SEAMLESS_GZ && !ENABLE_FEATURE_SEAMLESS_BZ2
-/* Do not pass gzip flag to writeTarFile() */
-#define writeTarFile(tar_fd, verboseFlag, dereferenceFlag, include, exclude, gzip) \
-	writeTarFile(tar_fd, verboseFlag, dereferenceFlag, include, exclude)
-#endif
-
-
 #if ENABLE_FEATURE_TAR_CREATE
+
+/* Tar file constants  */
+
+#define TAR_BLOCK_SIZE		512
+
+/* POSIX tar Header Block, from POSIX 1003.1-1990  */
+#define NAME_SIZE      100
+#define NAME_SIZE_STR "100"
+typedef struct TarHeader TarHeader;
+struct TarHeader {		  /* byte offset */
+	char name[NAME_SIZE];     /*   0-99 */
+	char mode[8];             /* 100-107 */
+	char uid[8];              /* 108-115 */
+	char gid[8];              /* 116-123 */
+	char size[12];            /* 124-135 */
+	char mtime[12];           /* 136-147 */
+	char chksum[8];           /* 148-155 */
+	char typeflag;            /* 156-156 */
+	char linkname[NAME_SIZE]; /* 157-256 */
+	/* POSIX:   "ustar" NUL "00" */
+	/* GNU tar: "ustar  " NUL */
+	char magic[8];            /* 257-264 */
+	char uname[32];           /* 265-296 */
+	char gname[32];           /* 297-328 */
+	char devmajor[8];         /* 329-336 */
+	char devminor[8];         /* 337-344 */
+	char prefix[155];         /* 345-499 */
+	char padding[12];         /* 500-512 (pad to exactly the TAR_BLOCK_SIZE) */
+};
 
 /*
 ** writeTarFile(), writeFileToTarball(), and writeTarHeader() are
 ** the only functions that deal with the HardLinkInfo structure.
 ** Even these functions use the xxxHardLinkInfo() functions.
 */
-typedef struct HardLinkInfo {
-	struct HardLinkInfo *next; /* Next entry in list */
-	dev_t dev;                 /* Device number */
-	ino_t ino;                 /* Inode number */
-//	short linkCount;           /* (Hard) Link Count */
-	char name[1];              /* Start of filename (must be last) */
-} HardLinkInfo;
+typedef struct HardLinkInfo HardLinkInfo;
+struct HardLinkInfo {
+	HardLinkInfo *next;	/* Next entry in list */
+	dev_t dev;			/* Device number */
+	ino_t ino;			/* Inode number */
+	short linkCount;	/* (Hard) Link Count */
+	char name[1];		/* Start of filename (must be last) */
+};
 
 /* Some info to be carried along when creating a new tarball */
-typedef struct TarBallInfo {
-	int tarFd;                      /* Open-for-write file descriptor
-	                                 * for the tarball */
-	int verboseFlag;                /* Whether to print extra stuff or not */
-	const llist_t *excludeList;     /* List of files to not include */
-	HardLinkInfo *hlInfoHead;       /* Hard Link Tracking Information */
-	HardLinkInfo *hlInfo;           /* Hard Link Info for the current file */
-//TODO: save only st_dev + st_ino
-	struct stat tarFileStatBuf;     /* Stat info for the tarball, letting
-	                                 * us know the inode and device that the
-	                                 * tarball lives, so we can avoid trying
-	                                 * to include the tarball into itself */
-} TarBallInfo;
+typedef struct TarBallInfo TarBallInfo;
+struct TarBallInfo {
+	int tarFd;				/* Open-for-write file descriptor
+							   for the tarball */
+	struct stat statBuf;	/* Stat info for the tarball, letting
+							   us know the inode and device that the
+							   tarball lives, so we can avoid trying
+							   to include the tarball into itself */
+	int verboseFlag;		/* Whether to print extra stuff or not */
+	const llist_t *excludeList;	/* List of files to not include */
+	HardLinkInfo *hlInfoHead;	/* Hard Link Tracking Information */
+	HardLinkInfo *hlInfo;	/* Hard Link Info for the current file */
+};
 
 /* A nice enum with all the possible tar file content types */
-enum {
+enum TarFileType {
 	REGTYPE = '0',		/* regular file */
 	REGTYPE0 = '\0',	/* regular file (ancient bug compat) */
 	LNKTYPE = '1',		/* hard link */
@@ -109,6 +104,7 @@ enum {
 	GNULONGLINK = 'K',	/* GNU long (>100 chars) link name */
 	GNULONGNAME = 'L',	/* GNU long (>100 chars) file name */
 };
+typedef enum TarFileType TarFileType;
 
 /* Might be faster (and bigger) if the dev/ino were stored in numeric order;) */
 static void addHardLinkInfo(HardLinkInfo **hlInfoHeadPtr,
@@ -123,7 +119,7 @@ static void addHardLinkInfo(HardLinkInfo **hlInfoHeadPtr,
 	*hlInfoHeadPtr = hlInfo;
 	hlInfo->dev = statbuf->st_dev;
 	hlInfo->ino = statbuf->st_ino;
-//	hlInfo->linkCount = statbuf->st_nlink;
+	hlInfo->linkCount = statbuf->st_nlink;
 	strcpy(hlInfo->name, fileName);
 }
 
@@ -143,16 +139,12 @@ static void freeHardLinkInfo(HardLinkInfo **hlInfoHeadPtr)
 	}
 }
 
-/* Might be faster (and bigger) if the dev/ino were stored in numeric order ;) */
+/* Might be faster (and bigger) if the dev/ino were stored in numeric order;) */
 static HardLinkInfo *findHardLinkInfo(HardLinkInfo *hlInfo, struct stat *statbuf)
 {
 	while (hlInfo) {
-		if (statbuf->st_ino == hlInfo->ino
-		 && statbuf->st_dev == hlInfo->dev
-		) {
-			DBG("found hardlink:'%s'", hlInfo->name);
+		if ((statbuf->st_ino == hlInfo->ino) && (statbuf->st_dev == hlInfo->dev))
 			break;
-		}
 		hlInfo = hlInfo->next;
 	}
 	return hlInfo;
@@ -163,7 +155,7 @@ static HardLinkInfo *findHardLinkInfo(HardLinkInfo *hlInfo, struct stat *statbuf
  * Stores low-order bits only if whole value does not fit. */
 static void putOctal(char *cp, int len, off_t value)
 {
-	char tempBuffer[sizeof(off_t)*3 + 1];
+	char tempBuffer[sizeof(off_t)*3+1];
 	char *tempString = tempBuffer;
 	int width;
 
@@ -181,7 +173,7 @@ static void putOctal(char *cp, int len, off_t value)
 }
 #define PUT_OCTAL(a, b) putOctal((a), sizeof(a), (b))
 
-static void chksum_and_xwrite(int fd, struct tar_header_t* hp)
+static void chksum_and_xwrite(int fd, struct TarHeader* hp)
 {
 	/* POSIX says that checksum is done on unsigned bytes
 	 * (Sun and HP-UX gets it wrong... more details in
@@ -223,7 +215,7 @@ static void writeLongname(int fd, int type, const char *name, int dir)
 		"00000000000",
 		"00000000000",
 	};
-	struct tar_header_t header;
+	struct TarHeader header;
 	int size;
 
 	dir = !!dir; /* normalize: 0/1 */
@@ -250,12 +242,16 @@ static void writeLongname(int fd, int type, const char *name, int dir)
 #endif
 
 /* Write out a tar header for the specified file/directory/whatever */
+void BUG_tar_header_size(void);
 static int writeTarHeader(struct TarBallInfo *tbInfo,
 		const char *header_name, const char *fileName, struct stat *statbuf)
 {
-	struct tar_header_t header;
+	struct TarHeader header;
 
-	memset(&header, 0, sizeof(header));
+	if (sizeof(header) != 512)
+		BUG_tar_header_size();
+
+	memset(&header, 0, sizeof(struct TarHeader));
 
 	strncpy(header.name, header_name, sizeof(header.name));
 
@@ -264,8 +260,7 @@ static int writeTarHeader(struct TarBallInfo *tbInfo,
 	PUT_OCTAL(header.uid, statbuf->st_uid);
 	PUT_OCTAL(header.gid, statbuf->st_gid);
 	memset(header.size, '0', sizeof(header.size)-1); /* Regular file size is handled later */
-	/* users report that files with negative st_mtime cause trouble, so: */
-	PUT_OCTAL(header.mtime, statbuf->st_mtime >= 0 ? statbuf->st_mtime : 0);
+	PUT_OCTAL(header.mtime, statbuf->st_mtime);
 
 	/* Enter the user and group names */
 	safe_strncpy(header.uname, get_cached_username(statbuf->st_uid), sizeof(header.uname));
@@ -317,42 +312,15 @@ static int writeTarHeader(struct TarBallInfo *tbInfo,
 	} else if (S_ISFIFO(statbuf->st_mode)) {
 		header.typeflag = FIFOTYPE;
 	} else if (S_ISREG(statbuf->st_mode)) {
-		/* header.size field is 12 bytes long */
-		/* Does octal-encoded size fit? */
-		uoff_t filesize = statbuf->st_size;
-		if (sizeof(filesize) <= 4
-		 || filesize <= (uoff_t)0777777777777LL
+		if (sizeof(statbuf->st_size) > 4
+		 && statbuf->st_size > (off_t)0777777777777LL
 		) {
-			PUT_OCTAL(header.size, filesize);
-		}
-		/* Does base256-encoded size fit?
-		 * It always does unless off_t is wider than 64 bits.
-		 */
-		else if (ENABLE_FEATURE_TAR_GNU_EXTENSIONS
-#if ULLONG_MAX > 0xffffffffffffffffLL /* 2^64-1 */
-		 && (filesize <= 0x3fffffffffffffffffffffffLL)
-#endif
-		) {
-	                /* GNU tar uses "base-256 encoding" for very large numbers.
-	                 * Encoding is binary, with highest bit always set as a marker
-	                 * and sign in next-highest bit:
-	                 * 80 00 .. 00 - zero
-	                 * bf ff .. ff - largest positive number
-	                 * ff ff .. ff - minus 1
-	                 * c0 00 .. 00 - smallest negative number
-			 */
-			char *p8 = header.size + sizeof(header.size);
-			do {
-				*--p8 = (uint8_t)filesize;
-				filesize >>= 8;
-			} while (p8 != header.size);
-			*p8 |= 0x80;
-		} else {
-			bb_error_msg_and_die("can't store file '%s' "
-				"of size %"OFF_FMT"u, aborting",
+			bb_error_msg_and_die("cannot store file '%s' "
+				"of size %"OFF_FMT"d, aborting",
 				fileName, statbuf->st_size);
 		}
 		header.typeflag = REGTYPE;
+		PUT_OCTAL(header.size, statbuf->st_size);
 	} else {
 		bb_error_msg("%s: unknown file type", fileName);
 		return FALSE;
@@ -373,8 +341,7 @@ static int writeTarHeader(struct TarBallInfo *tbInfo,
 	if (tbInfo->verboseFlag) {
 		FILE *vbFd = stdout;
 
-		/* If archive goes to stdout, verbose goes to stderr */
-		if (tbInfo->tarFd == STDOUT_FILENO)
+		if (tbInfo->tarFd == STDOUT_FILENO)	/* If the archive goes to stdout, verbose to stderr */
 			vbFd = stderr;
 		/* GNU "tar cvvf" prints "extended" listing a-la "ls -l" */
 		/* We don't have such excesses here: for us "v" == "vv" */
@@ -392,19 +359,16 @@ static int exclude_file(const llist_t *excluded_files, const char *file)
 	while (excluded_files) {
 		if (excluded_files->data[0] == '/') {
 			if (fnmatch(excluded_files->data, file,
-					FNM_PATHNAME | FNM_LEADING_DIR) == 0)
+						FNM_PATHNAME | FNM_LEADING_DIR) == 0)
 				return 1;
 		} else {
 			const char *p;
 
 			for (p = file; p[0] != '\0'; p++) {
-				if ((p == file || p[-1] == '/')
-				 && p[0] != '/'
-				 && fnmatch(excluded_files->data, p,
-						FNM_PATHNAME | FNM_LEADING_DIR) == 0
-				) {
+				if ((p == file || p[-1] == '/') && p[0] != '/' &&
+					fnmatch(excluded_files->data, p,
+							FNM_PATHNAME | FNM_LEADING_DIR) == 0)
 					return 1;
-				}
 			}
 		}
 		excluded_files = excluded_files->link;
@@ -413,20 +377,27 @@ static int exclude_file(const llist_t *excluded_files, const char *file)
 	return 0;
 }
 #else
-# define exclude_file(excluded_files, file) 0
+#define exclude_file(excluded_files, file) 0
 #endif
 
-static int FAST_FUNC writeFileToTarball(const char *fileName, struct stat *statbuf,
-			void *userData, int depth UNUSED_PARAM)
+static int writeFileToTarball(const char *fileName, struct stat *statbuf,
+			void *userData, int depth ATTRIBUTE_UNUSED)
 {
 	struct TarBallInfo *tbInfo = (struct TarBallInfo *) userData;
 	const char *header_name;
 	int inputFileFd = -1;
 
-	DBG("writeFileToTarball('%s')", fileName);
+	/* Strip leading '/' (must be before memorizing hardlink's name) */
+	header_name = fileName;
+	while (header_name[0] == '/') {
+		static smallint warned;
 
-	/* Strip leading '/' and such (must be before memorizing hardlink's name) */
-	header_name = strip_unsafe_prefix(fileName);
+		if (!warned) {
+			bb_error_msg("removing leading '/' from member names");
+			warned = 1;
+		}
+		header_name++;
+	}
 
 	if (header_name[0] == '\0')
 		return TRUE;
@@ -445,20 +416,17 @@ static int FAST_FUNC writeFileToTarball(const char *fileName, struct stat *statb
 	 * by adding the file information to the HardLinkInfo linked list.
 	 */
 	tbInfo->hlInfo = NULL;
-	if (!S_ISDIR(statbuf->st_mode) && statbuf->st_nlink > 1) {
-		DBG("'%s': st_nlink > 1", header_name);
+	if (statbuf->st_nlink > 1) {
 		tbInfo->hlInfo = findHardLinkInfo(tbInfo->hlInfoHead, statbuf);
-		if (tbInfo->hlInfo == NULL) {
-			DBG("'%s': addHardLinkInfo", header_name);
+		if (tbInfo->hlInfo == NULL)
 			addHardLinkInfo(&tbInfo->hlInfoHead, statbuf, header_name);
-		}
 	}
 
 	/* It is a bad idea to store the archive we are in the process of creating,
 	 * so check the device and inode to be sure that this particular file isn't
 	 * the new tarball */
-	if (tbInfo->tarFileStatBuf.st_dev == statbuf->st_dev
-	 && tbInfo->tarFileStatBuf.st_ino == statbuf->st_ino
+	if (tbInfo->statBuf.st_dev == statbuf->st_dev
+	 && tbInfo->statBuf.st_ino == statbuf->st_ino
 	) {
 		bb_error_msg("%s: file is the archive; skipping", fileName);
 		return TRUE;
@@ -519,103 +487,92 @@ static int FAST_FUNC writeFileToTarball(const char *fileName, struct stat *statb
 	return TRUE;
 }
 
-#if ENABLE_FEATURE_SEAMLESS_GZ || ENABLE_FEATURE_SEAMLESS_BZ2
-# if !(ENABLE_FEATURE_SEAMLESS_GZ && ENABLE_FEATURE_SEAMLESS_BZ2)
-#  define vfork_compressor(tar_fd, gzip) vfork_compressor(tar_fd)
-# endif
-/* Don't inline: vfork scares gcc and pessimizes code */
-static void NOINLINE vfork_compressor(int tar_fd, int gzip)
+static int writeTarFile(const int tar_fd, const int verboseFlag,
+	const unsigned long dereferenceFlag, const llist_t *include,
+	const llist_t *exclude, const int gzip)
 {
-	pid_t gzipPid;
-# if ENABLE_FEATURE_SEAMLESS_GZ && ENABLE_FEATURE_SEAMLESS_BZ2
-	const char *zip_exec = (gzip == 1) ? "gzip" : "bzip2";
-# elif ENABLE_FEATURE_SEAMLESS_GZ
-	const char *zip_exec = "gzip";
-# else /* only ENABLE_FEATURE_SEAMLESS_BZ2 */
-	const char *zip_exec = "bzip2";
-# endif
-	// On Linux, vfork never unpauses parent early, although standard
-	// allows for that. Do we want to waste bytes checking for it?
-# define WAIT_FOR_CHILD 0
-	volatile int vfork_exec_errno = 0;
-	struct fd_pair gzipDataPipe;
-# if WAIT_FOR_CHILD
-	struct fd_pair gzipStatusPipe;
-	xpiped_pair(gzipStatusPipe);
-# endif
-	xpiped_pair(gzipDataPipe);
-
-	signal(SIGPIPE, SIG_IGN); /* we only want EPIPE on errors */
-
-# if defined(__GNUC__) && __GNUC__
-	/* Avoid vfork clobbering */
-	(void) &zip_exec;
-# endif
-
-	gzipPid = xvfork();
-
-	if (gzipPid == 0) {
-		/* child */
-		/* NB: close _first_, then move fds! */
-		close(gzipDataPipe.wr);
-# if WAIT_FOR_CHILD
-		close(gzipStatusPipe.rd);
-		/* gzipStatusPipe.wr will close only on exec -
-		 * parent waits for this close to happen */
-		fcntl(gzipStatusPipe.wr, F_SETFD, FD_CLOEXEC);
-# endif
-		xmove_fd(gzipDataPipe.rd, 0);
-		xmove_fd(tar_fd, 1);
-		/* exec gzip/bzip2 program/applet */
-		BB_EXECLP(zip_exec, zip_exec, "-f", NULL);
-		vfork_exec_errno = errno;
-		_exit(EXIT_FAILURE);
-	}
-
-	/* parent */
-	xmove_fd(gzipDataPipe.wr, tar_fd);
-	close(gzipDataPipe.rd);
-# if WAIT_FOR_CHILD
-	close(gzipStatusPipe.wr);
-	while (1) {
-		char buf;
-		int n;
-
-		/* Wait until child execs (or fails to) */
-		n = full_read(gzipStatusPipe.rd, &buf, 1);
-		if (n < 0 /* && errno == EAGAIN */)
-			continue;	/* try it again */
-	}
-	close(gzipStatusPipe.rd);
-# endif
-	if (vfork_exec_errno) {
-		errno = vfork_exec_errno;
-		bb_perror_msg_and_die("can't execute '%s'", zip_exec);
-	}
-}
-#endif /* ENABLE_FEATURE_SEAMLESS_GZ || ENABLE_FEATURE_SEAMLESS_BZ2 */
-
-
-/* gcc 4.2.1 inlines it, making code bigger */
-static NOINLINE int writeTarFile(int tar_fd, int verboseFlag,
-	int dereferenceFlag, const llist_t *include,
-	const llist_t *exclude, int gzip)
-{
+	pid_t gzipPid = 0;
 	int errorFlag = FALSE;
 	struct TarBallInfo tbInfo;
 
 	tbInfo.hlInfoHead = NULL;
+
+	fchmod(tar_fd, 0644);
 	tbInfo.tarFd = tar_fd;
 	tbInfo.verboseFlag = verboseFlag;
 
 	/* Store the stat info for the tarball's file, so
 	 * can avoid including the tarball into itself....  */
-	xfstat(tbInfo.tarFd, &tbInfo.tarFileStatBuf, "can't stat tar file");
+	if (fstat(tbInfo.tarFd, &tbInfo.statBuf) < 0)
+		bb_perror_msg_and_die("cannot stat tar file");
 
-#if ENABLE_FEATURE_SEAMLESS_GZ || ENABLE_FEATURE_SEAMLESS_BZ2
-	if (gzip)
-		vfork_compressor(tbInfo.tarFd, gzip);
+	if ((ENABLE_FEATURE_TAR_GZIP || ENABLE_FEATURE_TAR_BZIP2) && gzip) {
+// On Linux, vfork never unpauses parent early, although standard
+// allows for that. Do we want to waste bytes checking for it?
+#define WAIT_FOR_CHILD 0
+
+		volatile int vfork_exec_errno = 0;
+#if WAIT_FOR_CHILD
+		struct { int rd; int wr; } gzipStatusPipe;
 #endif
+		struct { int rd; int wr; } gzipDataPipe;
+		const char *zip_exec = (gzip == 1) ? "gzip" : "bzip2";
+
+		xpipe(&gzipDataPipe.rd);
+#if WAIT_FOR_CHILD
+		xpipe(&gzipStatusPipe.rd);
+#endif
+
+		signal(SIGPIPE, SIG_IGN); /* we only want EPIPE on errors */
+
+#if defined(__GNUC__) && __GNUC__
+		/* Avoid vfork clobbering */
+		(void) &include;
+		(void) &errorFlag;
+		(void) &zip_exec;
+#endif
+
+		gzipPid = vfork();
+		if (gzipPid < 0)
+			bb_perror_msg_and_die("vfork gzip");
+
+		if (gzipPid == 0) {
+			/* child */
+			xmove_fd(tbInfo.tarFd, 1);
+			xmove_fd(gzipDataPipe.rd, 0);
+			close(gzipDataPipe.wr);
+#if WAIT_FOR_CHILD
+			close(gzipStatusPipe.rd);
+			fcntl(gzipStatusPipe.wr, F_SETFD, FD_CLOEXEC);
+#endif
+			/* exec gzip/bzip2 program/applet */
+			BB_EXECLP(zip_exec, zip_exec, "-f", NULL);
+			vfork_exec_errno = errno;
+			_exit(1);
+		}
+
+		/* parent */
+		xmove_fd(gzipDataPipe.wr, tbInfo.tarFd);
+		close(gzipDataPipe.rd);
+#if WAIT_FOR_CHILD
+		close(gzipStatusPipe.wr);
+		while (1) {
+			char buf;
+			int n;
+
+			/* Wait until child execs (or fails to) */
+			n = full_read(gzipStatusPipe.rd, &buf, 1);
+			if ((n < 0) && (/*errno == EAGAIN ||*/ errno == EINTR))
+				continue;	/* try it again */
+
+		}
+		close(gzipStatusPipe.rd);
+#endif
+		if (vfork_exec_errno) {
+			errno = vfork_exec_errno;
+			bb_perror_msg_and_die("cannot exec %s", zip_exec);
+		}
+	}
 
 	tbInfo.excludeList = exclude;
 
@@ -623,8 +580,8 @@ static NOINLINE int writeTarFile(int tar_fd, int verboseFlag,
 	while (include) {
 		if (!recursive_action(include->data, ACTION_RECURSE |
 				(dereferenceFlag ? ACTION_FOLLOWLINKS : 0),
-				writeFileToTarball, writeFileToTarball, &tbInfo, 0)
-		) {
+				writeFileToTarball, writeFileToTarball, &tbInfo, 0))
+		{
 			errorFlag = TRUE;
 		}
 		include = include->link;
@@ -648,34 +605,37 @@ static NOINLINE int writeTarFile(int tar_fd, int verboseFlag,
 	if (errorFlag)
 		bb_error_msg("error exit delayed from previous errors");
 
-#if ENABLE_FEATURE_SEAMLESS_GZ || ENABLE_FEATURE_SEAMLESS_BZ2
-	if (gzip) {
+	if (gzipPid) {
 		int status;
-		if (safe_waitpid(-1, &status, 0) == -1)
+		if (waitpid(gzipPid, &status, 0) == -1)
 			bb_perror_msg("waitpid");
 		else if (!WIFEXITED(status) || WEXITSTATUS(status))
 			/* gzip was killed or has exited with nonzero! */
 			errorFlag = TRUE;
 	}
-#endif
 	return errorFlag;
 }
 #else
-int writeTarFile(int tar_fd, int verboseFlag,
-	int dereferenceFlag, const llist_t *include,
-	const llist_t *exclude, int gzip);
+int writeTarFile(const int tar_fd, const int verboseFlag,
+	const unsigned long dereferenceFlag, const llist_t *include,
+	const llist_t *exclude, const int gzip);
 #endif /* FEATURE_TAR_CREATE */
 
 #if ENABLE_FEATURE_TAR_FROM
 static llist_t *append_file_list_to_list(llist_t *list)
 {
 	FILE *src_stream;
+	llist_t *cur = list;
+	llist_t *tmp;
 	char *line;
 	llist_t *newlist = NULL;
 
-	while (list) {
-		src_stream = xfopen_stdin(llist_pop(&list));
-		while ((line = xmalloc_fgetline(src_stream)) != NULL) {
+	while (cur) {
+		src_stream = xfopen(cur->data, "r");
+		tmp = cur;
+		cur = cur->link;
+		free(tmp);
+		while ((line = xmalloc_getline(src_stream)) != NULL) {
 			/* kill trailing '/' unless the string is just "/" */
 			char *cp = last_char_is(line, '/');
 			if (cp > line)
@@ -687,116 +647,87 @@ static llist_t *append_file_list_to_list(llist_t *list)
 	return newlist;
 }
 #else
-# define append_file_list_to_list(x) 0
+#define append_file_list_to_list(x) 0
 #endif
 
-//usage:#define tar_trivial_usage
-//usage:	"-[" IF_FEATURE_TAR_CREATE("c") "xt"
-//usage:	IF_FEATURE_SEAMLESS_Z("Z")
-//usage:	IF_FEATURE_SEAMLESS_GZ("z")
-//usage:	IF_FEATURE_SEAMLESS_BZ2("j")
-//usage:	IF_FEATURE_SEAMLESS_LZMA("a")
-//usage:	IF_FEATURE_TAR_CREATE("h")
-//usage:	IF_FEATURE_TAR_NOPRESERVE_TIME("m")
-//usage:	"vO] "
-//usage:	IF_FEATURE_TAR_FROM("[-X FILE] [-T FILE] ")
-//usage:	"[-f TARFILE] [-C DIR] [FILE]..."
-//usage:#define tar_full_usage "\n\n"
-//usage:	IF_FEATURE_TAR_CREATE("Create, extract, ")
-//usage:	IF_NOT_FEATURE_TAR_CREATE("Extract ")
-//usage:	"or list files from a tar file\n"
-//usage:     "\nOperation:"
-//usage:	IF_FEATURE_TAR_CREATE(
-//usage:     "\n	c	Create"
-//usage:	)
-//usage:     "\n	x	Extract"
-//usage:     "\n	t	List"
-//usage:     "\n	f	Name of TARFILE ('-' for stdin/out)"
-//usage:     "\n	C	Change to DIR before operation"
-//usage:     "\n	v	Verbose"
-//usage:	IF_FEATURE_SEAMLESS_Z(
-//usage:     "\n	Z	(De)compress using compress"
-//usage:	)
-//usage:	IF_FEATURE_SEAMLESS_GZ(
-//usage:     "\n	z	(De)compress using gzip"
-//usage:	)
-//usage:	IF_FEATURE_SEAMLESS_BZ2(
-//usage:     "\n	j	(De)compress using bzip2"
-//usage:	)
-//usage:	IF_FEATURE_SEAMLESS_LZMA(
-//usage:     "\n	a	(De)compress using lzma"
-//usage:	)
-//usage:     "\n	O	Extract to stdout"
-//usage:	IF_FEATURE_TAR_CREATE(
-//usage:     "\n	h	Follow symlinks"
-//usage:	)
-//usage:	IF_FEATURE_TAR_NOPRESERVE_TIME(
-//usage:     "\n	m	Don't restore mtime"
-//usage:	)
-//usage:	IF_FEATURE_TAR_FROM(
-//usage:	IF_FEATURE_TAR_LONG_OPTIONS(
-//usage:     "\n	exclude	File to exclude"
-//usage:	)
-//usage:     "\n	X	File with names to exclude"
-//usage:     "\n	T	File with names to include"
-//usage:	)
-//usage:
-//usage:#define tar_example_usage
-//usage:       "$ zcat /tmp/tarball.tar.gz | tar -xf -\n"
-//usage:       "$ tar -cf /tmp/tarball.tar /usr/local\n"
+#if ENABLE_FEATURE_TAR_COMPRESS
+static char get_header_tar_Z(archive_handle_t *archive_handle)
+{
+	/* Can't lseek over pipes */
+	archive_handle->seek = seek_by_read;
 
-// Supported but aren't in --help:
-//	o	no-same-owner
-//	p	same-permissions
-//	k	keep-old
-//	numeric-owner
-//	no-same-permissions
-//	overwrite
-//IF_FEATURE_TAR_TO_COMMAND(
-//	to-command
-//)
+	/* do the decompression, and cleanup */
+	if (xread_char(archive_handle->src_fd) != 0x1f
+	 || xread_char(archive_handle->src_fd) != 0x9d
+	) {
+		bb_error_msg_and_die("invalid magic");
+	}
+
+	archive_handle->src_fd = open_transformer(archive_handle->src_fd, uncompress, "uncompress", "uncompress", "-cf", "-", NULL);
+	archive_handle->offset = 0;
+	while (get_header_tar(archive_handle) == EXIT_SUCCESS)
+		continue;
+
+	/* Can only do one file at a time */
+	return EXIT_FAILURE;
+}
+#else
+#define get_header_tar_Z NULL
+#endif
+
+#ifdef CHECK_FOR_CHILD_EXITCODE
+/* Looks like it isn't needed - tar detects malformed (truncated)
+ * archive if e.g. bunzip2 fails */
+static int child_error;
+
+static void handle_SIGCHLD(int status)
+{
+	/* Actually, 'status' is a signo. We reuse it for other needs */
+
+	/* Wait for any child without blocking */
+	if (waitpid(-1, &status, WNOHANG) < 0)
+		/* wait failed?! I'm confused... */
+		return;
+
+	if (WIFEXITED(status) && WEXITSTATUS(status)==0)
+		/* child exited with 0 */
+		return;
+	/* Cannot happen?
+	if (!WIFSIGNALED(status) && !WIFEXITED(status)) return; */
+	child_error = 1;
+}
+#endif
 
 enum {
-	OPTBIT_KEEP_OLD = 8,
-	IF_FEATURE_TAR_CREATE(   OPTBIT_CREATE      ,)
-	IF_FEATURE_TAR_CREATE(   OPTBIT_DEREFERENCE ,)
-	IF_FEATURE_SEAMLESS_BZ2( OPTBIT_BZIP2       ,)
-	IF_FEATURE_SEAMLESS_LZMA(OPTBIT_LZMA        ,)
-	IF_FEATURE_TAR_FROM(     OPTBIT_INCLUDE_FROM,)
-	IF_FEATURE_TAR_FROM(     OPTBIT_EXCLUDE_FROM,)
-	IF_FEATURE_SEAMLESS_GZ(  OPTBIT_GZIP        ,)
-	IF_FEATURE_SEAMLESS_Z(   OPTBIT_COMPRESS    ,) // 16th bit
-	IF_FEATURE_TAR_NOPRESERVE_TIME(OPTBIT_NOPRESERVE_TIME,)
-#if ENABLE_FEATURE_TAR_LONG_OPTIONS
-	IF_FEATURE_TAR_TO_COMMAND(OPTBIT_2COMMAND   ,)
-	OPTBIT_NUMERIC_OWNER,
+	OPTBIT_KEEP_OLD = 7,
+	USE_FEATURE_TAR_CREATE(  OPTBIT_CREATE      ,)
+	USE_FEATURE_TAR_CREATE(  OPTBIT_DEREFERENCE ,)
+	USE_FEATURE_TAR_BZIP2(   OPTBIT_BZIP2       ,)
+	USE_FEATURE_TAR_LZMA(    OPTBIT_LZMA        ,)
+	USE_FEATURE_TAR_FROM(    OPTBIT_INCLUDE_FROM,)
+	USE_FEATURE_TAR_FROM(    OPTBIT_EXCLUDE_FROM,)
+	USE_FEATURE_TAR_GZIP(    OPTBIT_GZIP        ,)
+	USE_FEATURE_TAR_COMPRESS(OPTBIT_COMPRESS    ,)
+	OPTBIT_NOPRESERVE_OWN,
 	OPTBIT_NOPRESERVE_PERM,
-	OPTBIT_OVERWRITE,
-#endif
 	OPT_TEST         = 1 << 0, // t
 	OPT_EXTRACT      = 1 << 1, // x
 	OPT_BASEDIR      = 1 << 2, // C
 	OPT_TARNAME      = 1 << 3, // f
 	OPT_2STDOUT      = 1 << 4, // O
-	OPT_NOPRESERVE_OWNER = 1 << 5, // o == no-same-owner
-	OPT_P            = 1 << 6, // p
-	OPT_VERBOSE      = 1 << 7, // v
-	OPT_KEEP_OLD     = 1 << 8, // k
-	OPT_CREATE       = IF_FEATURE_TAR_CREATE(   (1 << OPTBIT_CREATE      )) + 0, // c
-	OPT_DEREFERENCE  = IF_FEATURE_TAR_CREATE(   (1 << OPTBIT_DEREFERENCE )) + 0, // h
-	OPT_BZIP2        = IF_FEATURE_SEAMLESS_BZ2( (1 << OPTBIT_BZIP2       )) + 0, // j
-	OPT_LZMA         = IF_FEATURE_SEAMLESS_LZMA((1 << OPTBIT_LZMA        )) + 0, // a
-	OPT_INCLUDE_FROM = IF_FEATURE_TAR_FROM(     (1 << OPTBIT_INCLUDE_FROM)) + 0, // T
-	OPT_EXCLUDE_FROM = IF_FEATURE_TAR_FROM(     (1 << OPTBIT_EXCLUDE_FROM)) + 0, // X
-	OPT_GZIP         = IF_FEATURE_SEAMLESS_GZ(  (1 << OPTBIT_GZIP        )) + 0, // z
-	OPT_COMPRESS     = IF_FEATURE_SEAMLESS_Z(   (1 << OPTBIT_COMPRESS    )) + 0, // Z
-	OPT_NOPRESERVE_TIME = IF_FEATURE_TAR_NOPRESERVE_TIME((1 << OPTBIT_NOPRESERVE_TIME)) + 0, // m
-	OPT_2COMMAND        = IF_FEATURE_TAR_TO_COMMAND(  (1 << OPTBIT_2COMMAND       )) + 0, // to-command
-	OPT_NUMERIC_OWNER   = IF_FEATURE_TAR_LONG_OPTIONS((1 << OPTBIT_NUMERIC_OWNER  )) + 0, // numeric-owner
-	OPT_NOPRESERVE_PERM = IF_FEATURE_TAR_LONG_OPTIONS((1 << OPTBIT_NOPRESERVE_PERM)) + 0, // no-same-permissions
-	OPT_OVERWRITE       = IF_FEATURE_TAR_LONG_OPTIONS((1 << OPTBIT_OVERWRITE      )) + 0, // overwrite
-
-	OPT_ANY_COMPRESS = (OPT_BZIP2 | OPT_LZMA | OPT_GZIP | OPT_COMPRESS),
+	OPT_P            = 1 << 5, // p
+	OPT_VERBOSE      = 1 << 6, // v
+	OPT_KEEP_OLD     = 1 << 7, // k
+	OPT_CREATE       = USE_FEATURE_TAR_CREATE(  (1<<OPTBIT_CREATE      )) + 0, // c
+	OPT_DEREFERENCE  = USE_FEATURE_TAR_CREATE(  (1<<OPTBIT_DEREFERENCE )) + 0, // h
+	OPT_BZIP2        = USE_FEATURE_TAR_BZIP2(   (1<<OPTBIT_BZIP2       )) + 0, // j
+	OPT_LZMA         = USE_FEATURE_TAR_LZMA(    (1<<OPTBIT_LZMA        )) + 0, // a
+	OPT_INCLUDE_FROM = USE_FEATURE_TAR_FROM(    (1<<OPTBIT_INCLUDE_FROM)) + 0, // T
+	OPT_EXCLUDE_FROM = USE_FEATURE_TAR_FROM(    (1<<OPTBIT_EXCLUDE_FROM)) + 0, // X
+	OPT_GZIP         = USE_FEATURE_TAR_GZIP(    (1<<OPTBIT_GZIP        )) + 0, // z
+	OPT_COMPRESS     = USE_FEATURE_TAR_COMPRESS((1<<OPTBIT_COMPRESS    )) + 0, // Z
+	OPT_NOPRESERVE_OWN  = 1 << OPTBIT_NOPRESERVE_OWN , // no-same-owner
+	OPT_NOPRESERVE_PERM = 1 << OPTBIT_NOPRESERVE_PERM, // no-same-permissions
 };
 #if ENABLE_FEATURE_TAR_LONG_OPTIONS
 static const char tar_longopts[] ALIGN1 =
@@ -805,10 +736,6 @@ static const char tar_longopts[] ALIGN1 =
 	"directory\0"           Required_argument "C"
 	"file\0"                Required_argument "f"
 	"to-stdout\0"           No_argument       "O"
-	/* do not restore owner */
-	/* Note: GNU tar handles 'o' as no-same-owner only on extract,
-	 * on create, 'o' is --old-archive. We do not support --old-archive. */
-	"no-same-owner\0"       No_argument       "o"
 	"same-permissions\0"    No_argument       "p"
 	"verbose\0"             No_argument       "v"
 	"keep-old\0"            No_argument       "k"
@@ -816,36 +743,27 @@ static const char tar_longopts[] ALIGN1 =
 	"create\0"              No_argument       "c"
 	"dereference\0"         No_argument       "h"
 # endif
-# if ENABLE_FEATURE_SEAMLESS_BZ2
+# if ENABLE_FEATURE_TAR_BZIP2
 	"bzip2\0"               No_argument       "j"
 # endif
-# if ENABLE_FEATURE_SEAMLESS_LZMA
+# if ENABLE_FEATURE_TAR_LZMA
 	"lzma\0"                No_argument       "a"
 # endif
 # if ENABLE_FEATURE_TAR_FROM
 	"files-from\0"          Required_argument "T"
 	"exclude-from\0"        Required_argument "X"
 # endif
-# if ENABLE_FEATURE_SEAMLESS_GZ
+# if ENABLE_FEATURE_TAR_GZIP
 	"gzip\0"                No_argument       "z"
 # endif
-# if ENABLE_FEATURE_SEAMLESS_Z
+# if ENABLE_FEATURE_TAR_COMPRESS
 	"compress\0"            No_argument       "Z"
 # endif
-# if ENABLE_FEATURE_TAR_NOPRESERVE_TIME
-	"touch\0"               No_argument       "m"
-# endif
-# if ENABLE_FEATURE_TAR_TO_COMMAND
-	"to-command\0"		Required_argument "\xfb"
-# endif
-	/* use numeric uid/gid from tar header, not textual */
-	"numeric-owner\0"       No_argument       "\xfc"
-	/* do not restore mode */
-	"no-same-permissions\0" No_argument       "\xfd"
-	/* on unpack, open with O_TRUNC and !O_EXCL */
-	"overwrite\0"           No_argument       "\xfe"
+	"no-same-owner\0"       No_argument       "\xfd"
+	"no-same-permissions\0" No_argument       "\xfe"
 	/* --exclude takes next bit position in option mask, */
-	/* therefore we have to put it _after_ --no-same-permissions */
+	/* therefore we have to either put it _after_ --no-same-perm */
+	/* or add OPT[BIT]_EXCLUDE before OPT[BIT]_NOPRESERVE_OWN */
 # if ENABLE_FEATURE_TAR_FROM
 	"exclude\0"             Required_argument "\xff"
 # endif
@@ -853,8 +771,9 @@ static const char tar_longopts[] ALIGN1 =
 #endif
 
 int tar_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int tar_main(int argc UNUSED_PARAM, char **argv)
+int tar_main(int argc, char **argv)
 {
+	char (*get_header_ptr)(archive_handle_t *) = get_header_tar;
 	archive_handle_t *tar_handle;
 	char *base_dir = NULL;
 	const char *tar_filename = "-";
@@ -866,76 +785,42 @@ int tar_main(int argc UNUSED_PARAM, char **argv)
 
 	/* Initialise default values */
 	tar_handle = init_handle();
-	tar_handle->ah_flags = ARCHIVE_CREATE_LEADING_DIRS
-	                     | ARCHIVE_RESTORE_DATE
-	                     | ARCHIVE_UNLINK_OLD;
-
-	/* Apparently only root's tar preserves perms (see bug 3844) */
-	if (getuid() != 0)
-		tar_handle->ah_flags |= ARCHIVE_DONT_RESTORE_PERM;
+	tar_handle->flags = ARCHIVE_CREATE_LEADING_DIRS
+	                  | ARCHIVE_PRESERVE_DATE
+	                  | ARCHIVE_EXTRACT_UNCONDITIONAL;
 
 	/* Prepend '-' to the first argument if required */
 	opt_complementary = "--:" // first arg is options
 		"tt:vv:" // count -t,-v
-		IF_FEATURE_TAR_FROM("X::T::") // cumulative lists
+		"?:" // bail out with usage instead of error return
+		"X::T::" // cumulative lists
 #if ENABLE_FEATURE_TAR_LONG_OPTIONS && ENABLE_FEATURE_TAR_FROM
 		"\xff::" // cumulative lists for --exclude
 #endif
-		IF_FEATURE_TAR_CREATE("c:") "t:x:" // at least one of these is reqd
-		IF_FEATURE_TAR_CREATE("c--tx:t--cx:x--ct") // mutually exclusive
-		IF_NOT_FEATURE_TAR_CREATE("t--x:x--t"); // mutually exclusive
+		USE_FEATURE_TAR_CREATE("c:") "t:x:" // at least one of these is reqd
+		USE_FEATURE_TAR_CREATE("c--tx:t--cx:x--ct") // mutually exclusive
+		SKIP_FEATURE_TAR_CREATE("t--x:x--t"); // mutually exclusive
 #if ENABLE_FEATURE_TAR_LONG_OPTIONS
 	applet_long_options = tar_longopts;
 #endif
-#if ENABLE_DESKTOP
-	if (argv[1] && argv[1][0] != '-') {
-		/* Compat:
-		 * 1st argument without dash handles options with parameters
-		 * differently from dashed one: it takes *next argv[i]*
-		 * as paramenter even if there are more chars in 1st argument:
-		 *  "tar fx TARFILE" - "x" is not taken as f's param
-		 *  but is interpreted as -x option
-		 *  "tar -xf TARFILE" - dashed equivalent of the above
-		 *  "tar -fx ..." - "x" is taken as f's param
-		 * getopt32 wouldn't handle 1st command correctly.
-		 * Unfortunately, people do use such commands.
-		 * We massage argv[1] to work around it by moving 'f'
-		 * to the end of the string.
-		 * More contrived "tar fCx TARFILE DIR" still fails,
-		 * but such commands are much less likely to be used.
-		 */
-		char *f = strchr(argv[1], 'f');
-		if (f) {
-			while (f[1] != '\0') {
-				*f = f[1];
-				f++;
-			}
-			*f = 'f';
-		}
-	}
-#endif
 	opt = getopt32(argv,
-		"txC:f:Oopvk"
-		IF_FEATURE_TAR_CREATE(   "ch"  )
-		IF_FEATURE_SEAMLESS_BZ2( "j"   )
-		IF_FEATURE_SEAMLESS_LZMA("a"   )
-		IF_FEATURE_TAR_FROM(     "T:X:")
-		IF_FEATURE_SEAMLESS_GZ(  "z"   )
-		IF_FEATURE_SEAMLESS_Z(   "Z"   )
-		IF_FEATURE_TAR_NOPRESERVE_TIME("m")
+		"txC:f:Opvk"
+		USE_FEATURE_TAR_CREATE(  "ch"  )
+		USE_FEATURE_TAR_BZIP2(   "j"   )
+		USE_FEATURE_TAR_LZMA(    "a"   )
+		USE_FEATURE_TAR_FROM(    "T:X:")
+		USE_FEATURE_TAR_GZIP(    "z"   )
+		USE_FEATURE_TAR_COMPRESS("Z"   )
 		, &base_dir // -C dir
 		, &tar_filename // -f filename
-		IF_FEATURE_TAR_FROM(, &(tar_handle->accept)) // T
-		IF_FEATURE_TAR_FROM(, &(tar_handle->reject)) // X
-		IF_FEATURE_TAR_TO_COMMAND(, &(tar_handle->tar__to_command)) // --to-command
+		USE_FEATURE_TAR_FROM(, &(tar_handle->accept)) // T
+		USE_FEATURE_TAR_FROM(, &(tar_handle->reject)) // X
 #if ENABLE_FEATURE_TAR_LONG_OPTIONS && ENABLE_FEATURE_TAR_FROM
 		, &excludes // --exclude
 #endif
 		, &verboseFlag // combined count for -t and -v
 		, &verboseFlag // combined count for -t and -v
 		);
-	//bb_error_msg("opt:%08x", opt);
-	argv += optind;
 
 	if (verboseFlag) tar_handle->action_header = header_verbose_list;
 	if (verboseFlag == 1) tar_handle->action_header = header_list;
@@ -946,36 +831,30 @@ int tar_main(int argc UNUSED_PARAM, char **argv)
 	if (opt & OPT_2STDOUT)
 		tar_handle->action_data = data_extract_to_stdout;
 
-	if (opt & OPT_2COMMAND) {
-		putenv((char*)"TAR_FILETYPE=f");
-		signal(SIGPIPE, SIG_IGN);
-		tar_handle->action_data = data_extract_to_command;
-		IF_FEATURE_TAR_TO_COMMAND(tar_handle->tar__to_command_shell = xstrdup(get_shell_name());)
-	}
-
 	if (opt & OPT_KEEP_OLD)
-		tar_handle->ah_flags &= ~ARCHIVE_UNLINK_OLD;
+		tar_handle->flags &= ~ARCHIVE_EXTRACT_UNCONDITIONAL;
 
-	if (opt & OPT_NUMERIC_OWNER)
-		tar_handle->ah_flags |= ARCHIVE_NUMERIC_OWNER;
-
-	if (opt & OPT_NOPRESERVE_OWNER)
-		tar_handle->ah_flags |= ARCHIVE_DONT_RESTORE_OWNER;
+	if (opt & OPT_NOPRESERVE_OWN)
+		tar_handle->flags |= ARCHIVE_NOPRESERVE_OWN;
 
 	if (opt & OPT_NOPRESERVE_PERM)
-		tar_handle->ah_flags |= ARCHIVE_DONT_RESTORE_PERM;
+		tar_handle->flags |= ARCHIVE_NOPRESERVE_PERM;
 
-	if (opt & OPT_OVERWRITE) {
-		tar_handle->ah_flags &= ~ARCHIVE_UNLINK_OLD;
-		tar_handle->ah_flags |= ARCHIVE_O_TRUNC;
-	}
+	if (opt & OPT_GZIP)
+		get_header_ptr = get_header_tar_gz;
 
-	if (opt & OPT_NOPRESERVE_TIME)
-		tar_handle->ah_flags &= ~ARCHIVE_RESTORE_DATE;
+	if (opt & OPT_BZIP2)
+		get_header_ptr = get_header_tar_bz2;
+
+	if (opt & OPT_LZMA)
+		get_header_ptr = get_header_tar_lzma;
+
+	if (opt & OPT_COMPRESS)
+		get_header_ptr = get_header_tar_Z;
 
 #if ENABLE_FEATURE_TAR_FROM
 	tar_handle->reject = append_file_list_to_list(tar_handle->reject);
-# if ENABLE_FEATURE_TAR_LONG_OPTIONS
+#if ENABLE_FEATURE_TAR_LONG_OPTIONS
 	/* Append excludes to reject */
 	while (excludes) {
 		llist_t *next = excludes->link;
@@ -983,19 +862,25 @@ int tar_main(int argc UNUSED_PARAM, char **argv)
 		tar_handle->reject = excludes;
 		excludes = next;
 	}
-# endif
+#endif
 	tar_handle->accept = append_file_list_to_list(tar_handle->accept);
 #endif
 
+	/* Check if we are reading from stdin */
+	if (argv[optind] && *argv[optind] == '-') {
+		/* Default is to read from stdin, so just skip to next arg */
+		optind++;
+	}
+
 	/* Setup an array of filenames to work with */
-	/* TODO: This is the same as in ar, make a separate function? */
-	while (*argv) {
+	/* TODO: This is the same as in ar, separate function ? */
+	while (optind < argc) {
 		/* kill trailing '/' unless the string is just "/" */
-		char *cp = last_char_is(*argv, '/');
-		if (cp > *argv)
+		char *cp = last_char_is(argv[optind], '/');
+		if (cp > argv[optind])
 			*cp = '\0';
-		llist_add_to_end(&tar_handle->accept, *argv);
-		argv++;
+		llist_add_to_end(&tar_handle->accept, argv[optind]);
+		optind++;
 	}
 
 	if (tar_handle->accept || tar_handle->reject)
@@ -1003,83 +888,54 @@ int tar_main(int argc UNUSED_PARAM, char **argv)
 
 	/* Open the tar file */
 	{
-		int tar_fd = STDIN_FILENO;
-		int flags = O_RDONLY;
+		FILE *tar_stream;
+		int flags;
 
 		if (opt & OPT_CREATE) {
-			/* Make sure there is at least one file to tar up */
+			/* Make sure there is at least one file to tar up.  */
 			if (tar_handle->accept == NULL)
 				bb_error_msg_and_die("empty archive");
 
-			tar_fd = STDOUT_FILENO;
+			tar_stream = stdout;
 			/* Mimicking GNU tar 1.15.1: */
-			flags = O_WRONLY | O_CREAT | O_TRUNC;
+			flags = O_WRONLY|O_CREAT|O_TRUNC;
+		/* was doing unlink; open(O_WRONLY|O_CREAT|O_EXCL); why? */
+		} else {
+			tar_stream = stdin;
+			flags = O_RDONLY;
 		}
 
 		if (LONE_DASH(tar_filename)) {
-			tar_handle->src_fd = tar_fd;
+			tar_handle->src_fd = fileno(tar_stream);
 			tar_handle->seek = seek_by_read;
 		} else {
-			if (ENABLE_FEATURE_TAR_AUTODETECT
-			 && flags == O_RDONLY
-			 && !(opt & OPT_ANY_COMPRESS)
-			) {
-				tar_handle->src_fd = open_zipped(tar_filename);
-				if (tar_handle->src_fd < 0)
-					bb_perror_msg_and_die("can't open '%s'", tar_filename);
-			} else {
-				tar_handle->src_fd = xopen(tar_filename, flags);
-			}
+			tar_handle->src_fd = xopen(tar_filename, flags);
 		}
 	}
 
 	if (base_dir)
 		xchdir(base_dir);
 
-	//if (SEAMLESS_COMPRESSION || OPT_COMPRESS)
-	//	/* We need to know whether child (gzip/bzip/etc) exits abnormally */
-	//	signal(SIGCHLD, check_errors_in_children);
-
-	/* Create an archive */
-	if (opt & OPT_CREATE) {
-#if ENABLE_FEATURE_SEAMLESS_GZ || ENABLE_FEATURE_SEAMLESS_BZ2
-		int zipMode = 0;
-		if (ENABLE_FEATURE_SEAMLESS_GZ && (opt & OPT_GZIP))
-			zipMode = 1;
-		if (ENABLE_FEATURE_SEAMLESS_BZ2 && (opt & OPT_BZIP2))
-			zipMode = 2;
+#ifdef CHECK_FOR_CHILD_EXITCODE
+	/* We need to know whether child (gzip/bzip/etc) exits abnormally */
+	signal(SIGCHLD, handle_SIGCHLD);
 #endif
+
+	/* create an archive */
+	if (opt & OPT_CREATE) {
+		int zipMode = 0;
+		if (ENABLE_FEATURE_TAR_GZIP && get_header_ptr == get_header_tar_gz)
+			zipMode = 1;
+		if (ENABLE_FEATURE_TAR_BZIP2 && get_header_ptr == get_header_tar_bz2)
+			zipMode = 2;
 		/* NB: writeTarFile() closes tar_handle->src_fd */
 		return writeTarFile(tar_handle->src_fd, verboseFlag, opt & OPT_DEREFERENCE,
 				tar_handle->accept,
 				tar_handle->reject, zipMode);
 	}
 
-	if (opt & OPT_ANY_COMPRESS) {
-		USE_FOR_MMU(IF_DESKTOP(long long) int FAST_FUNC (*xformer)(transformer_aux_data_t *aux, int src_fd, int dst_fd);)
-		USE_FOR_NOMMU(const char *xformer_prog;)
-
-		if (opt & OPT_COMPRESS)
-			USE_FOR_MMU(xformer = unpack_Z_stream;)
-			USE_FOR_NOMMU(xformer_prog = "uncompress";)
-		if (opt & OPT_GZIP)
-			USE_FOR_MMU(xformer = unpack_gz_stream;)
-			USE_FOR_NOMMU(xformer_prog = "gunzip";)
-		if (opt & OPT_BZIP2)
-			USE_FOR_MMU(xformer = unpack_bz2_stream;)
-			USE_FOR_NOMMU(xformer_prog = "bunzip2";)
-		if (opt & OPT_LZMA)
-			USE_FOR_MMU(xformer = unpack_lzma_stream;)
-			USE_FOR_NOMMU(xformer_prog = "unlzma";)
-
-		open_transformer_with_sig(tar_handle->src_fd, xformer, xformer_prog);
-		/* Can't lseek over pipes */
-		tar_handle->seek = seek_by_read;
-		/*tar_handle->offset = 0; - already is */
-	}
-
-	while (get_header_tar(tar_handle) == EXIT_SUCCESS)
-		continue;
+	while (get_header_ptr(tar_handle) == EXIT_SUCCESS)
+		/* nothing */;
 
 	/* Check that every file that should have been extracted was */
 	while (tar_handle->accept) {
@@ -1094,9 +950,5 @@ int tar_main(int argc UNUSED_PARAM, char **argv)
 	if (ENABLE_FEATURE_CLEAN_UP /* && tar_handle->src_fd != STDIN_FILENO */)
 		close(tar_handle->src_fd);
 
-	if (SEAMLESS_COMPRESSION || OPT_COMPRESS) {
-		check_errors_in_children(0);
-		return bb_got_signal;
-	}
 	return EXIT_SUCCESS;
 }

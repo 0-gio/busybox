@@ -4,18 +4,9 @@
  *
  * Copyright (C) Arne Bernin <arne@matrix.loopback.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  *
  */
-/* no options, no getopt */
-
-//usage:#define dumpkmap_trivial_usage
-//usage:       "> keymap"
-//usage:#define dumpkmap_full_usage "\n\n"
-//usage:       "Print a binary keyboard translation table to stdout"
-//usage:
-//usage:#define dumpkmap_example_usage
-//usage:       "$ dumpkmap > keymap\n"
 
 #include "libbb.h"
 
@@ -32,22 +23,18 @@ struct kbentry {
 #define MAX_NR_KEYMAPS 256
 
 int dumpkmap_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int dumpkmap_main(int argc UNUSED_PARAM, char **argv)
+int dumpkmap_main(int argc, char **argv)
 {
 	struct kbentry ke;
 	int i, j, fd;
-	RESERVE_CONFIG_BUFFER(flags, MAX_NR_KEYMAPS);
+	char flags[MAX_NR_KEYMAPS];
 
-	/* When user accidentally runs "dumpkmap FILE"
-	 * instead of "dumpkmap >FILE", we'd dump binary stuff to tty.
-	 * Let's prevent it: */
-	if (argv[1])
+	if (argc >= 2 && argv[1][0] == '-')
 		bb_show_usage();
-/*	bb_warn_ignoring_args(argv[1]);*/
 
-	fd = get_console_fd_or_die();
+	fd = xopen(CURRENT_VC, O_RDWR);
 
-	write(STDOUT_FILENO, "bkeymap", 7);
+	write(1, "bkeymap", 7);
 
 	/* Here we want to set everything to 0 except for indexes:
 	 * [0-2] [4-6] [8-10] [12] */
@@ -56,7 +43,7 @@ int dumpkmap_main(int argc UNUSED_PARAM, char **argv)
 	flags[3] = flags[7] = flags[11] = 0;
 
 	/* dump flags */
-	write(STDOUT_FILENO, flags, MAX_NR_KEYMAPS);
+	write(1, flags, MAX_NR_KEYMAPS);
 
 	for (i = 0; i < MAX_NR_KEYMAPS; i++) {
 		if (flags[i] == 1) {
@@ -69,14 +56,11 @@ int dumpkmap_main(int argc UNUSED_PARAM, char **argv)
 						(char *)&ke.kb_table,
 						&ke.kb_value)
 				) {
-					write(STDOUT_FILENO, (void*)&ke.kb_value, 2);
+					write(1, (void*)&ke.kb_value, 2);
 				}
 			}
 		}
 	}
-	if (ENABLE_FEATURE_CLEAN_UP) {
-		close(fd);
-		RELEASE_CONFIG_BUFFER(flags);
-	}
+	close(fd);
 	return EXIT_SUCCESS;
 }

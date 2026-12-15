@@ -1,22 +1,26 @@
 /* vi: set sw=4 ts=4: */
 /*
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * as published by the Free Software Foundation; either version
- * 2 of the License, or (at your option) any later version.
+ * ll_proto.c
  *
- * Authors: Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
+ *		This program is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
+ *
+ * Authors:	Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
  */
 
 #include "libbb.h"
 #include "rt_names.h"
 #include "utils.h"
 
-#include <netinet/if_ether.h>
-
-#if !ENABLE_WERROR
-#warning de-bloat
+#if defined(__GLIBC__) && __GLIBC__ >=2 && __GLIBC_MINOR__ >= 1
+#include <net/ethernet.h>
+#else
+#include <linux/if_ether.h>
 #endif
+
+#ifdef UNUSED
 /* Before re-enabling this, please (1) conditionalize exotic protocols
  * on CONFIG_something, and (2) decouple strings and numbers
  * (use llproto_ids[] = n,n,n..; and llproto_names[] = "loop\0" "pup\0" ...;)
@@ -92,11 +96,13 @@ __PF(ECONET,econet)
 #undef __PF
 
 
-const char* FAST_FUNC ll_proto_n2a(unsigned short id, char *buf, int len)
+const char *ll_proto_n2a(unsigned short id, char *buf, int len)
 {
-	unsigned i;
+	int i;
+
 	id = ntohs(id);
-	for (i = 0; i < ARRAY_SIZE(llproto_names); i++) {
+
+	for (i=0; i < ARRAY_SIZE(llproto_names); i++) {
 		 if (llproto_names[i].id == id)
 			return llproto_names[i].name;
 	}
@@ -104,19 +110,19 @@ const char* FAST_FUNC ll_proto_n2a(unsigned short id, char *buf, int len)
 	return buf;
 }
 
-int FAST_FUNC ll_proto_a2n(unsigned short *id, char *buf)
+int ll_proto_a2n(unsigned short *id, char *buf)
 {
-	unsigned i;
-	for (i = 0; i < ARRAY_SIZE(llproto_names); i++) {
+	int i;
+	for (i=0; i < ARRAY_SIZE(llproto_names); i++) {
 		 if (strcasecmp(llproto_names[i].name, buf) == 0) {
-			 i = llproto_names[i].id;
-			 goto good;
+			 *id = htons(llproto_names[i].id);
+			 return 0;
 		 }
 	}
-	i = bb_strtou(buf, NULL, 0);
-	if (errno || i > 0xffff)
+	if (get_u16(id, buf, 0))
 		return -1;
- good:
-	*id = htons(i);
+	*id = htons(*id);
 	return 0;
 }
+
+#endif /* UNUSED */

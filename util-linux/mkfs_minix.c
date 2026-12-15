@@ -2,9 +2,8 @@
 /*
  * mkfs.c - make a linux (minix) file-system.
  *
- * (C) 1991 Linus Torvalds.
- *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * (C) 1991 Linus Torvalds. This file may be redistributed as per
+ * the Linux copyright.
  */
 
 /*
@@ -63,28 +62,19 @@
  *	removed getopt based parser and added a hand rolled one.
  */
 
-//usage:#define mkfs_minix_trivial_usage
-//usage:       "[-c | -l FILE] [-nXX] [-iXX] BLOCKDEV [KBYTES]"
-//usage:#define mkfs_minix_full_usage "\n\n"
-//usage:       "Make a MINIX filesystem\n"
-//usage:     "\n	-c		Check device for bad blocks"
-//usage:     "\n	-n [14|30]	Maximum length of filenames"
-//usage:     "\n	-i INODES	Number of inodes for the filesystem"
-//usage:     "\n	-l FILE		Read bad blocks list from FILE"
-//usage:     "\n	-v		Make version 2 filesystem"
-
 #include "libbb.h"
 #include <mntent.h>
 
 #include "minix.h"
 
-/* Store the very same times/uids/gids for image consistency */
-#if 1
+#define DEBUG 0
+
+/* If debugging, store the very same times/uids/gids for image consistency */
+#if DEBUG
 # define CUR_TIME 0
 # define GETUID 0
 # define GETGID 0
 #else
-/* Was using this. Is it useful? NB: this will break testsuite */
 # define CUR_TIME time(NULL)
 # define GETUID getuid()
 # define GETGID getgid()
@@ -99,9 +89,9 @@ enum {
 enum { version2 = 0 };
 #endif
 
-enum { dev_fd = 3 };
-
 struct globals {
+	int dev_fd;
+
 #if ENABLE_FEATURE_MINIX2
 	smallint version2;
 #define version2 G.version2
@@ -119,22 +109,16 @@ struct globals {
 	unsigned long req_nr_inodes;
 	unsigned currently_testing;
 
+
 	char root_block[BLOCK_SIZE];
-	char superblock_buffer[BLOCK_SIZE];
+	char super_block_buffer[BLOCK_SIZE];
 	char boot_block_buffer[512];
 	unsigned short good_blocks_table[MAX_GOOD_BLOCKS];
 	/* check_blocks(): buffer[] was the biggest static in entire bbox */
 	char check_blocks_buffer[BLOCK_SIZE * TEST_BUFFER_BLOCKS];
-
-	unsigned short ind_block1[BLOCK_SIZE >> 1];
-	unsigned short dind_block1[BLOCK_SIZE >> 1];
-	unsigned long ind_block2[BLOCK_SIZE >> 2];
-	unsigned long dind_block2[BLOCK_SIZE >> 2];
 };
+
 #define G (*ptr_to_globals)
-#define INIT_G() do { \
-	SET_PTR_TO_GLOBALS(xzalloc(sizeof(G))); \
-} while (0)
 
 static ALWAYS_INLINE unsigned div_roundup(unsigned size, unsigned n)
 {
@@ -144,7 +128,7 @@ static ALWAYS_INLINE unsigned div_roundup(unsigned size, unsigned n)
 #define INODE_BUF1              (((struct minix1_inode*)G.inode_buffer) - 1)
 #define INODE_BUF2              (((struct minix2_inode*)G.inode_buffer) - 1)
 
-#define SB                      (*(struct minix_superblock*)G.superblock_buffer)
+#define SB                      (*(struct minix_super_block*)G.super_block_buffer)
 
 #define SB_INODES               (SB.s_ninodes)
 #define SB_IMAPS                (SB.s_imap_blocks)
@@ -160,7 +144,7 @@ static ALWAYS_INLINE unsigned div_roundup(unsigned size, unsigned n)
 #else
 # define SB_ZONES               (version2 ? SB.s_zones : SB.s_nzones)
 # define INODE_BLOCKS           div_roundup(SB_INODES, \
-                                (version2 ? MINIX2_INODES_PER_BLOCK : MINIX1_INODES_PER_BLOCK))
+                                version2 ? MINIX2_INODES_PER_BLOCK : MINIX1_INODES_PER_BLOCK)
 #endif
 
 #define INODE_BUFFER_SIZE       (INODE_BLOCKS * BLOCK_SIZE)
@@ -171,7 +155,7 @@ static ALWAYS_INLINE unsigned div_roundup(unsigned size, unsigned n)
 
 static int minix_bit(const char* a, unsigned i)
 {
-	return a[i >> 3] & (1<<(i & 7));
+	  return a[i >> 3] & (1<<(i & 7));
 }
 
 static void minix_setbit(char *a, unsigned i)
@@ -246,38 +230,38 @@ static int get_size(const char *file)
 
 static void write_tables(void)
 {
-	/* Mark the superblock valid. */
+	/* Mark the super block valid. */
 	SB.s_state |= MINIX_VALID_FS;
 	SB.s_state &= ~MINIX_ERROR_FS;
 
 	msg_eol = "seek to 0 failed";
-	xlseek(dev_fd, 0, SEEK_SET);
+	xlseek(G.dev_fd, 0, SEEK_SET);
 
-	msg_eol = "can't clear boot sector";
-	xwrite(dev_fd, G.boot_block_buffer, 512);
+	msg_eol = "cannot clear boot sector";
+	xwrite(G.dev_fd, G.boot_block_buffer, 512);
 
 	msg_eol = "seek to BLOCK_SIZE failed";
-	xlseek(dev_fd, BLOCK_SIZE, SEEK_SET);
+	xlseek(G.dev_fd, BLOCK_SIZE, SEEK_SET);
 
-	msg_eol = "can't write superblock";
-	xwrite(dev_fd, G.superblock_buffer, BLOCK_SIZE);
+	msg_eol = "cannot write superblock";
+	xwrite(G.dev_fd, G.super_block_buffer, BLOCK_SIZE);
 
-	msg_eol = "can't write inode map";
-	xwrite(dev_fd, G.inode_map, SB_IMAPS * BLOCK_SIZE);
+	msg_eol = "cannot write inode map";
+	xwrite(G.dev_fd, G.inode_map, SB_IMAPS * BLOCK_SIZE);
 
-	msg_eol = "can't write zone map";
-	xwrite(dev_fd, G.zone_map, SB_ZMAPS * BLOCK_SIZE);
+	msg_eol = "cannot write zone map";
+	xwrite(G.dev_fd, G.zone_map, SB_ZMAPS * BLOCK_SIZE);
 
-	msg_eol = "can't write inodes";
-	xwrite(dev_fd, G.inode_buffer, INODE_BUFFER_SIZE);
+	msg_eol = "cannot write inodes";
+	xwrite(G.dev_fd, G.inode_buffer, INODE_BUFFER_SIZE);
 
 	msg_eol = "\n";
 }
 
 static void write_block(int blk, char *buffer)
 {
-	xlseek(dev_fd, blk * BLOCK_SIZE, SEEK_SET);
-	xwrite(dev_fd, buffer, BLOCK_SIZE);
+	xlseek(G.dev_fd, blk * BLOCK_SIZE, SEEK_SET);
+	xwrite(G.dev_fd, buffer, BLOCK_SIZE);
 }
 
 static int get_free_block(void)
@@ -322,12 +306,8 @@ static void make_bad_inode(void)
 	struct minix1_inode *inode = &INODE_BUF1[MINIX_BAD_INO];
 	int i, j, zone;
 	int ind = 0, dind = 0;
-	/* moved to globals to reduce stack usage
 	unsigned short ind_block[BLOCK_SIZE >> 1];
 	unsigned short dind_block[BLOCK_SIZE >> 1];
-	*/
-#define ind_block (G.ind_block1)
-#define dind_block (G.dind_block1)
 
 #define NEXT_BAD (zone = next(zone))
 
@@ -371,8 +351,6 @@ static void make_bad_inode(void)
 		write_block(ind, (char *) ind_block);
 	if (dind)
 		write_block(dind, (char *) dind_block);
-#undef ind_block
-#undef dind_block
 }
 
 #if ENABLE_FEATURE_MINIX2
@@ -381,12 +359,8 @@ static void make_bad_inode2(void)
 	struct minix2_inode *inode = &INODE_BUF2[MINIX_BAD_INO];
 	int i, j, zone;
 	int ind = 0, dind = 0;
-	/* moved to globals to reduce stack usage
 	unsigned long ind_block[BLOCK_SIZE >> 2];
 	unsigned long dind_block[BLOCK_SIZE >> 2];
-	*/
-#define ind_block (G.ind_block2)
-#define dind_block (G.dind_block2)
 
 	if (!G.badblocks)
 		return;
@@ -427,8 +401,6 @@ static void make_bad_inode2(void)
 		write_block(ind, (char *) ind_block);
 	if (dind)
 		write_block(dind, (char *) dind_block);
-#undef ind_block
-#undef dind_block
 }
 #else
 void make_bad_inode2(void);
@@ -492,11 +464,11 @@ static size_t do_check(char *buffer, size_t try, unsigned current_block)
 
 	/* Seek to the correct loc. */
 	msg_eol = "seek failed during testing of blocks";
-	xlseek(dev_fd, current_block * BLOCK_SIZE, SEEK_SET);
+	xlseek(G.dev_fd, current_block * BLOCK_SIZE, SEEK_SET);
 	msg_eol = "\n";
 
 	/* Try the read */
-	got = read(dev_fd, buffer, try * BLOCK_SIZE);
+	got = read(G.dev_fd, buffer, try * BLOCK_SIZE);
 	if (got < 0)
 		got = 0;
 	try = ((size_t)got) / BLOCK_SIZE;
@@ -506,7 +478,7 @@ static size_t do_check(char *buffer, size_t try, unsigned current_block)
 	return try;
 }
 
-static void alarm_intr(int alnum UNUSED_PARAM)
+static void alarm_intr(int alnum)
 {
 	if (G.currently_testing >= SB_ZONES)
 		return;
@@ -515,7 +487,7 @@ static void alarm_intr(int alnum UNUSED_PARAM)
 	if (!G.currently_testing)
 		return;
 	printf("%d ...", G.currently_testing);
-	fflush_all();
+	fflush(stdout);
 }
 
 static void check_blocks(void)
@@ -527,7 +499,7 @@ static void check_blocks(void)
 	alarm(5);
 	while (G.currently_testing < SB_ZONES) {
 		msg_eol = "seek failed in check_blocks";
-		xlseek(dev_fd, G.currently_testing * BLOCK_SIZE, SEEK_SET);
+		xlseek(G.dev_fd, G.currently_testing * BLOCK_SIZE, SEEK_SET);
 		msg_eol = "\n";
 		try = TEST_BUFFER_BLOCKS;
 		if (G.currently_testing + try > SB_ZONES)
@@ -551,7 +523,7 @@ static void get_list_blocks(char *filename)
 	FILE *listfile;
 	unsigned long blockno;
 
-	listfile = xfopen_for_read(filename);
+	listfile = xfopen(filename, "r");
 	while (!feof(listfile)) {
 		fscanf(listfile, "%ld\n", &blockno);
 		mark_zone(blockno);
@@ -567,7 +539,7 @@ static void setup_tables(void)
 	unsigned sb_zmaps;
 	unsigned i;
 
-	/* memset(G.superblock_buffer, 0, BLOCK_SIZE); */
+	/* memset(G.super_block_buffer, 0, BLOCK_SIZE); */
 	/* memset(G.boot_block_buffer, 0, 512); */
 	SB_MAGIC = G.magic;
 	SB_ZONE_SIZE = 0;
@@ -632,15 +604,16 @@ static void setup_tables(void)
 }
 
 int mkfs_minix_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int mkfs_minix_main(int argc UNUSED_PARAM, char **argv)
+int mkfs_minix_main(int argc, char **argv)
 {
+	struct mntent *mp;
 	unsigned opt;
 	char *tmp;
 	struct stat statbuf;
-	char *str_i;
+	char *str_i, *str_n;
 	char *listfile = NULL;
 
-	INIT_G();
+	PTR_TO_GLOBALS = xzalloc(sizeof(G));
 /* default (changed to 30, per Linus's suggestion, Sun Nov 21 08:05:07 1993) */
 	G.namelen = 30;
 	G.dirsize = 32;
@@ -653,13 +626,13 @@ int mkfs_minix_main(int argc UNUSED_PARAM, char **argv)
 		bb_error_msg_and_die("bad inode size");
 #endif
 
-	opt_complementary = "n+"; /* -n N */
-	opt = getopt32(argv, "ci:l:n:v", &str_i, &listfile, &G.namelen);
+	opt = getopt32(argv, "ci:l:n:v", &str_i, &listfile, &str_n);
 	argv += optind;
 	//if (opt & 1) -c
 	if (opt & 2) G.req_nr_inodes = xatoul(str_i); // -i
 	//if (opt & 4) -l
 	if (opt & 8) { // -n
+		G.namelen = xatoi_u(str_n);
 		if (G.namelen == 14) G.magic = MINIX1_SUPER_MAGIC;
 		else if (G.namelen == 30) G.magic = MINIX1_SUPER_MAGIC2;
 		else bb_show_usage();
@@ -692,11 +665,15 @@ int mkfs_minix_main(int argc UNUSED_PARAM, char **argv)
 		G.total_blocks = 65535;
 
 	/* Check if it is mounted */
-	if (find_mount_point(G.device_name, 0))
-		bb_error_msg_and_die("can't format mounted filesystem");
+	mp = find_mount_point(G.device_name, NULL);
+	if (mp && strcmp(G.device_name, mp->mnt_fsname) == 0)
+		bb_error_msg_and_die("%s is mounted on %s; "
+				"refusing to make a filesystem",
+				G.device_name, mp->mnt_dir);
 
-	xmove_fd(xopen(G.device_name, O_RDWR), dev_fd);
-	xfstat(dev_fd, &statbuf, G.device_name);
+	G.dev_fd = xopen(G.device_name, O_RDWR);
+	if (fstat(G.dev_fd, &statbuf) < 0)
+		bb_error_msg_and_die("cannot stat %s", G.device_name);
 	if (!S_ISBLK(statbuf.st_mode))
 		opt &= ~1; // clear -c (check)
 
