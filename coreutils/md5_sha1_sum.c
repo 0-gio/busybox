@@ -101,10 +101,8 @@ int md5_sha1_sum_main(int argc UNUSED_PARAM, char **argv)
 	unsigned flags;
 	/*hash_algo_t hash_algo = applet_name[3];*/
 
-	if (ENABLE_FEATURE_MD5_SHA1_SUM_CHECK) {
-		/* -b "binary", -t "text" are ignored (shaNNNsum compat) */
-		flags = getopt32(argv, "scwbt");
-	}
+	if (ENABLE_FEATURE_MD5_SHA1_SUM_CHECK)
+		flags = getopt32(argv, "scw");
 	else optind = 1;
 	argv += optind;
 	//argc -= optind;
