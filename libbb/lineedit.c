@@ -345,7 +345,7 @@ static unsigned save_string(char *dst, unsigned maxsize)
 		return i;
 	}
 }
-/* I thought just fputwc(c, stderr) would work. But no... */
+/* I thought just fputwc(c, stdout) would work. But no... */
 static void BB_PUTCHAR(wchar_t c)
 {
 	if (unicode_status == UNICODE_ON) {
@@ -354,11 +354,11 @@ static void BB_PUTCHAR(wchar_t c)
 		ssize_t len = wcrtomb(buf, c, &mbst);
 		if (len > 0) {
 			buf[len] = '\0';
-			fputs(buf, stderr);
+			fputs_stdout(buf);
 		}
 	} else {
 		/* In this case, c is always one byte */
-		bb_putchar_stderr(c);
+		putchar(c);
 	}
 }
 # if ENABLE_UNICODE_COMBINING_WCHARS || ENABLE_UNICODE_WIDE_WCHARS
@@ -404,7 +404,7 @@ static void save_string(char *dst, unsigned maxsize)
 	safe_strncpy(dst, command_ps, maxsize);
 }
 # endif
-# define BB_PUTCHAR(c) bb_putchar_stderr(c)
+# define BB_PUTCHAR(c) bb_putchar(c)
 /* Should never be called: */
 int adjust_width_and_validate_wc(unsigned *width_adj, int wc);
 #endif
@@ -463,7 +463,7 @@ static void put_cur_glyph_and_inc_cursor(void)
 		if (c == BB_NUL)
 			c = ' ';
 		BB_PUTCHAR(c);
-		bb_putchar_stderr('\b');
+		bb_putchar('\b');
 #endif
 		cmdedit_y++;
 		if (!ENABLE_UNICODE_WIDE_WCHARS || ofs_to_right == 0) {
@@ -489,12 +489,12 @@ static void goto_new_line(void)
 	put_till_end_and_adv_cursor();
 	/* "cursor == 0" is only if prompt is "" and user input is empty */
 	if (cursor == 0 || cmdedit_x != 0)
-		bb_putchar_stderr('\n');
+		bb_putchar('\n');
 }
 
 static void beep(void)
 {
-	bb_putchar_stderr('\007');
+	bb_putchar('\007');
 }
 
 /* Full or last/sole prompt line, reset edit cursor, calculate terminal cursor.
@@ -502,10 +502,7 @@ static void beep(void)
  */
 static void put_prompt_custom(bool is_full)
 {
-	/* https://pubs.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html
-	 * says that shells must write $PSn to stderr, not stdout.
-	 */
-	fputs((is_full ? cmdedit_prompt : prompt_last_line), stderr);
+	fputs_stdout((is_full ? cmdedit_prompt : prompt_last_line));
 	cursor = 0;
 	cmdedit_y = cmdedit_prmt_len / cmdedit_termw; /* new quasireal y */
 	cmdedit_x = cmdedit_prmt_len % cmdedit_termw;
@@ -542,15 +539,15 @@ static void input_backward(unsigned num)
 			/* This is longer by 5 bytes on x86.
 			 * Also gets miscompiled for ARM users
 			 * (busybox.net/bugs/view.php?id=2274).
-			 * fprintf(("\b\b\b\b" + 4) - num, stderr);
+			 * printf(("\b\b\b\b" + 4) - num);
 			 * return;
 			 */
 			do {
-				bb_putchar_stderr('\b');
+				bb_putchar('\b');
 			} while (--num);
 			return;
 		}
-		fprintf(stderr, ESC"[%uD", num);
+		printf(ESC"[%uD", num);
 		return;
 	}
 
@@ -575,7 +572,7 @@ static void input_backward(unsigned num)
 		 */
 		unsigned sv_cursor;
 		/* go to 1st column; go up to first line */
-		fprintf(stderr, "\r" ESC"[%uA", cmdedit_y);
+		printf("\r" ESC"[%uA", cmdedit_y);
 		cmdedit_y = 0;
 		sv_cursor = cursor;
 		put_prompt_last_line(); /* sets cursor to 0 */
@@ -590,12 +587,12 @@ static void input_backward(unsigned num)
 		cmdedit_x = (cmdedit_termw * cmdedit_y - num) % cmdedit_termw;
 		cmdedit_y -= lines_up;
 		/* go to 1st column; go up */
-		fprintf(stderr, "\r" ESC"[%uA", lines_up);
+		printf("\r" ESC"[%uA", lines_up);
 		/* go to correct column.
 		 * xterm, konsole, Linux VT interpret 0 as 1 below! wow.
 		 * need to *make sure* we skip it if cmdedit_x == 0 */
 		if (cmdedit_x)
-			fprintf(stderr, ESC"[%uC", cmdedit_x);
+			printf(ESC"[%uC", cmdedit_x);
 	}
 }
 
@@ -603,11 +600,11 @@ static void input_backward(unsigned num)
 static void draw_custom(int y, int back_cursor, bool is_full)
 {
 	if (y > 0) /* up y lines */
-		fprintf(stderr, ESC"[%uA", y);
-	bb_putchar_stderr('\r');
+		printf(ESC"[%uA", y);
+	bb_putchar('\r');
 	put_prompt_custom(is_full);
 	put_till_end_and_adv_cursor();
-	fputs(SEQ_CLEAR_TILL_END_OF_SCREEN, stderr);
+	printf(SEQ_CLEAR_TILL_END_OF_SCREEN);
 	input_backward(back_cursor);
 }
 
@@ -652,7 +649,7 @@ static void input_delete(int save)
 	command_len--;
 	put_till_end_and_adv_cursor();
 	/* Last char is still visible, erase it (and more) */
-	fputs(SEQ_CLEAR_TILL_END_OF_SCREEN, stderr);
+	printf(SEQ_CLEAR_TILL_END_OF_SCREEN);
 	input_backward(cursor - j);     /* back to old pos cursor */
 }
 
@@ -987,8 +984,8 @@ static void remove_chunk(int16_t *int_buf, int beg, int end)
 	if (dbg_bmp) {
 		int i;
 		for (i = 0; int_buf[i]; i++)
-			bb_putchar_stderr((unsigned char)int_buf[i]);
-		bb_putchar_stderr('\n');
+			bb_putchar((unsigned char)int_buf[i]);
+		bb_putchar('\n');
 	}
 }
 /* Caller ensures that match_buf points to a malloced buffer
@@ -1165,7 +1162,7 @@ static void showfiles(void)
 		int nc;
 
 		for (nc = 1; nc < ncols && n+nrows < nfiles; n += nrows, nc++) {
-			fprintf(stderr, "%s%-*s", matches[n],
+			printf("%s%-*s", matches[n],
 				(int)(column_width - unicode_strwidth(matches[n])), ""
 			);
 		}
@@ -1463,7 +1460,7 @@ void FAST_FUNC show_history(const line_input_t *st)
 	if (!st)
 		return;
 	for (i = 0; i < st->cnt_history; i++)
-		fprintf(stderr, "%4d %s\n", i, st->history[i]);
+		printf("%4d %s\n", i, st->history[i]);
 }
 
 # if ENABLE_FEATURE_EDITING_SAVEHISTORY
@@ -1903,7 +1900,7 @@ static void ask_terminal(void)
 	pfd.events = POLLIN;
 	if (safe_poll(&pfd, 1, 0) == 0) {
 		S.sent_ESC_br6n = 1;
-		fputs(ESC"[6n", stderr);
+		fputs_stdout(ESC"[6n");
 		fflush_all(); /* make terminal see it ASAP! */
 	}
 }
@@ -2183,8 +2180,7 @@ static int lineedit_read_key(char *read_key_buffer, int timeout)
 		 * "\xff\n",pause,"ls\n" invalid and thus won't lose "ls".
 		 *
 		 * If LI_INTERRUPTIBLE, return -1 if got EINTR in poll()
-		 * inside read_key and bb_got_signal became != 0,
-		 * or if bb_got_signal != 0 (IOW: if signal
+		 * inside read_key, or if bb_got_signal != 0 (IOW: if signal
 		 * arrived before poll() is reached).
 		 *
 		 * Note: read_key sets errno to 0 on success.
@@ -2201,16 +2197,14 @@ static int lineedit_read_key(char *read_key_buffer, int timeout)
 			IF_FEATURE_EDITING_WINCH(S.ok_to_redraw = 0;)
 			if (errno != EINTR)
 				break;
-			/* It was EINTR. Repeat read_key() unless... */
 			if (state->flags & LI_INTERRUPTIBLE) {
-				/* LI_INTERRUPTIBLE bails out on EINTR
-				 * if bb_got_signal became nonzero.
-				 * (It may stay zero: for example, our SIGWINCH
-				 * handler does not set it. This is used for signals
-				 * which should not interrupt line editing).
+				/* LI_INTERRUPTIBLE bails out on EINTR,
+				 * but nothing really guarantees that bb_got_signal
+				 * is nonzero. Follow the least surprise principle:
 				 */
-				if (bb_got_signal != 0)
-					goto ret; /* will return -1 */
+				if (bb_got_signal == 0)
+					bb_got_signal = 255;
+				goto ret;
 			}
 		}
 
@@ -2642,13 +2636,13 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 			/* Control-k -- clear to end of line */
 			command_ps[cursor] = BB_NUL;
 			command_len = cursor;
-			fputs(SEQ_CLEAR_TILL_END_OF_SCREEN, stderr);
+			printf(SEQ_CLEAR_TILL_END_OF_SCREEN);
 			break;
 		case CTRL('L'):
 		vi_case(CTRL('L')|VI_CMDMODE_BIT:)
 			/* Control-l -- clear screen */
 			/* cursor to top,left; clear to the end of screen */
-			fputs(ESC"[H" ESC"[J", stderr);
+			printf(ESC"[H" ESC"[J");
 			draw_full(command_len - cursor);
 			break;
 #if MAX_HISTORY > 0
@@ -2835,8 +2829,8 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 				beep();
 			} else {
 				command_ps[cursor] = ic;
-				bb_putchar_stderr(ic);
-				bb_putchar_stderr('\b');
+				bb_putchar(ic);
+				bb_putchar('\b');
 			}
 			break;
 		case '\x1b': /* ESC */
@@ -3030,10 +3024,7 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 #undef read_line_input
 int FAST_FUNC read_line_input(const char* prompt, char* command, int maxsize)
 {
-	/* https://pubs.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html
-	 * says that shells must write $PSn to stderr, not stdout.
-	 */
-	fputs(prompt, stderr);
+	fputs_stdout(prompt);
 	fflush_all();
 	if (!fgets(command, maxsize, stdin))
 		return -1;
