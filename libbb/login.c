@@ -6,16 +6,17 @@
  *
  * Optimize and correcting OCRNL by Vladimir Oleynik <dzo@simtreas.ru>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
-#include "libbb.h"
-/* After libbb.h, since it needs sys/types.h on some systems */
+#include <sys/param.h>  /* MAXHOSTNAMELEN */
 #include <sys/utsname.h>
+#include "libbb.h"
 
 #define LOGIN " login: "
 
 static const char fmtstr_d[] ALIGN1 = "%A, %d %B %Y";
+static const char fmtstr_t[] ALIGN1 = "%H:%M:%S";
 
 void FAST_FUNC print_login_issue(const char *issue_file, const char *tty)
 {
@@ -29,7 +30,7 @@ void FAST_FUNC print_login_issue(const char *issue_file, const char *tty)
 	time(&t);
 	uname(&uts);
 
-	puts("\r");  /* start a new line */
+	puts("\r");	/* start a new line */
 
 	fp = fopen_for_read(issue_file);
 	if (!fp)
@@ -72,7 +73,7 @@ void FAST_FUNC print_login_issue(const char *issue_file, const char *tty)
 				strftime(buf, sizeof(buf), fmtstr_d, localtime(&t));
 				break;
 			case 't':
-				strftime_HHMMSS(buf, sizeof(buf), &t);
+				strftime(buf, sizeof(buf), fmtstr_t, localtime(&t));
 				break;
 			case 'l':
 				outbuf = tty;
@@ -84,24 +85,16 @@ void FAST_FUNC print_login_issue(const char *issue_file, const char *tty)
 		fputs(outbuf, stdout);
 	}
 	fclose(fp);
-	fflush_all();
+	fflush(stdout);
 }
 
 void FAST_FUNC print_login_prompt(void)
 {
 	char *hostname = safe_gethostname();
 
-/* temporary */
-	char *e, *s = hostname + strlen(hostname) - 5;
-	if (s > hostname && *s == '-') {
-		strtoul(s + 1, &e, 16);
-		if (e > s + 1 && *e == '\0')
-			*s = '\0';
-	}
-
 	fputs(hostname, stdout);
 	fputs(LOGIN, stdout);
-	fflush_all();
+	fflush(stdout);
 	free(hostname);
 }
 

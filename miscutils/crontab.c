@@ -7,18 +7,8 @@
  * Copyright 1994 Matthew Dillon (dillon@apollo.west.oic.com)
  * Vladimir Oleynik <dzo@simtreas.ru> (C) 2002
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
  */
-
-//usage:#define crontab_trivial_usage
-//usage:       "[-c DIR] [-u USER] [-ler]|[FILE]"
-//usage:#define crontab_full_usage "\n\n"
-//usage:       "	-c	Crontab directory"
-//usage:     "\n	-u	User"
-//usage:     "\n	-l	List crontab"
-//usage:     "\n	-e	Edit crontab"
-//usage:     "\n	-r	Delete crontab"
-//usage:     "\n	FILE	Replace crontab by FILE ('-': stdin)"
 
 #include "libbb.h"
 
@@ -27,23 +17,36 @@
 #define CRONUPDATE      "cron.update"
 #endif
 
+static void change_user(const struct passwd *pas)
+{
+	xsetenv("USER", pas->pw_name);
+	xsetenv("HOME", pas->pw_dir);
+	xsetenv("SHELL", DEFAULT_SHELL);
+
+	/* initgroups, setgid, setuid */
+	change_identity(pas);
+
+	if (chdir(pas->pw_dir) < 0) {
+		bb_perror_msg("chdir(%s) by %s failed",
+				pas->pw_dir, pas->pw_name);
+		xchdir("/tmp");
+	}
+}
+
 static void edit_file(const struct passwd *pas, const char *file)
 {
 	const char *ptr;
-	pid_t pid;
+	int pid = vfork();
 
-	pid = xvfork();
+	if (pid < 0) /* failure */
+		bb_perror_msg_and_die("vfork");
 	if (pid) { /* parent */
 		wait4pid(pid);
 		return;
 	}
 
 	/* CHILD - change user and run editor */
-	/* initgroups, setgid, setuid */
-	change_identity(pas);
-	setup_environment(pas->pw_shell,
-			SETUP_ENV_CHANGEENV | SETUP_ENV_TO_TMP,
-			pas);
+	change_user(pas);
 	ptr = getenv("VISUAL");
 	if (!ptr) {
 		ptr = getenv("EDITOR");
@@ -52,7 +55,31 @@ static void edit_file(const struct passwd *pas, const char *file)
 	}
 
 	BB_EXECLP(ptr, ptr, file, NULL);
-	bb_perror_msg_and_die("can't execute '%s'", ptr);
+	bb_perror_msg_and_die("exec %s", ptr);
+}
+
+static int open_as_user(const struct passwd *pas, const char *file)
+{
+	pid_t pid;
+	char c;
+
+	pid = vfork();
+	if (pid < 0) /* ERROR */
+		bb_perror_msg_and_die("vfork");
+	if (pid) { /* PARENT */
+		if (wait4pid(pid) == 0) {
+			/* exitcode 0: child says it can read */
+			return open(file, O_RDONLY);
+		}
+		return -1;
+	}
+
+	/* CHILD */
+	/* initgroups, setgid, setuid */
+	change_identity(pas);
+	/* We just try to read one byte. If it works, file is readable
+	 * under this user. We signal that by exiting with 0. */
+	_exit(safe_read(xopen(file, O_RDONLY), &c, 1) < 0);
 }
 
 int crontab_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
@@ -91,9 +118,9 @@ int crontab_main(int argc UNUSED_PARAM, char **argv)
 	argv += optind;
 
 	if (sanitize_env_if_suid()) { /* Clears dangerous stuff, sets PATH */
-		/* Run by non-root */
+		/* run by non-root? */
 		if (opt_ler & (OPT_u|OPT_c))
-			bb_error_msg_and_die(bb_msg_you_must_be_root);
+			bb_error_msg_and_die("only root can use -c or -u");
 	}
 
 	if (opt_ler & OPT_u) {
@@ -115,7 +142,10 @@ int crontab_main(int argc UNUSED_PARAM, char **argv)
 		if (!argv[0])
 			bb_show_usage();
 		if (NOT_LONE_DASH(argv[0])) {
-			src_fd = xopen_as_uid_gid(argv[0], O_RDONLY, pas->pw_uid, pas->pw_gid);
+			src_fd = open_as_user(pas, argv[0]);
+			if (src_fd < 0)
+				bb_error_msg_and_die("user %s cannot read %s",
+						pas->pw_name, argv[0]);
 		}
 	}
 
@@ -163,13 +193,14 @@ int crontab_main(int argc UNUSED_PARAM, char **argv)
 			close(fd);
 			xrename(new_fname, pas->pw_name);
 		} else {
-			bb_error_msg("can't create %s/%s",
+			bb_error_msg("cannot create %s/%s",
 					crontab_dir, new_fname);
 		}
 		if (tmp_fname)
 			unlink(tmp_fname);
 		/*free(tmp_fname);*/
 		/*free(new_fname);*/
+
 	} /* switch */
 
 	/* Bump notification file.  Handle window where crond picks file up
@@ -189,7 +220,7 @@ int crontab_main(int argc UNUSED_PARAM, char **argv)
 		/* loop */
 	}
 	if (fd < 0) {
-		bb_error_msg("can't append to %s/%s",
+		bb_error_msg("cannot append to %s/%s",
 				crontab_dir, CRONUPDATE);
 	}
 	return 0;

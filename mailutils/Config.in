@@ -1,10 +1,8 @@
-# DO NOT EDIT. This file is generated from Config.src
 menu "Mail Utilities"
-
 
 config MAKEMIME
 	bool "makemime"
-	default y
+	default n
 	help
 	  Create MIME-formatted messages.
 
@@ -17,14 +15,14 @@ config FEATURE_MIME_CHARSET
 
 config POPMAILDIR
 	bool "popmaildir"
-	default y
+	default n
 	help
 	  Simple yet powerful POP3 mail popper. Delivers content
 	  of remote mailboxes to local Maildir.
 
 config FEATURE_POPMAILDIR_DELIVERY
 	bool "Allow message filters and custom delivery program"
-	default y
+	default n
 	depends on POPMAILDIR
 	help
 	  Allow to use a custom program to filter the content
@@ -34,7 +32,7 @@ config FEATURE_POPMAILDIR_DELIVERY
 
 config REFORMIME
 	bool "reformime"
-	default y
+	default n
 	help
 	  Parse MIME-formatted messages.
 
@@ -48,7 +46,7 @@ config FEATURE_REFORMIME_COMPAT
 
 config SENDMAIL
 	bool "sendmail"
-	default y
+	default n
 	help
 	  Barebones sendmail.
 
