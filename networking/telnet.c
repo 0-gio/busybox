@@ -125,9 +125,11 @@ static void subneg(byte c);
 
 static void iac_flush(void)
 {
-	full_write(netfd, G.iacbuf, G.iaclen);
+	write(netfd, G.iacbuf, G.iaclen);
 	G.iaclen = 0;
 }
+
+#define write_str(fd, str) write(fd, str, sizeof(str) - 1)
 
 static void doexit(int ev) NORETURN;
 static void doexit(int ev)
@@ -143,7 +145,7 @@ static void con_escape(void)
 	if (bb_got_signal) /* came from line mode... go raw */
 		rawmode();
 
-	full_write1_str("\r\nConsole escape. Commands are:\r\n\n"
+	write_str(1, "\r\nConsole escape. Commands are:\r\n\n"
 			" l	go to line mode\r\n"
 			" c	go to character mode\r\n"
 			" z	suspend telnet\r\n"
@@ -174,7 +176,7 @@ static void con_escape(void)
 		doexit(EXIT_SUCCESS);
 	}
 
-	full_write1_str("continuing...\r\n");
+	write_str(1, "continuing...\r\n");
 
 	if (bb_got_signal)
 		cookmode();
@@ -184,35 +186,40 @@ static void con_escape(void)
 
 static void handle_net_output(int len)
 {
+	/* here we could do smart tricks how to handle 0xFF:s in output
+	 * stream like writing twice every sequence of FF:s (thus doing
+	 * many write()s. But I think interactive telnet application does
+	 * not need to be 100% 8-bit clean, so changing every 0xff:s to
+	 * 0x7f:s
+	 *
+	 * 2002-mar-21, Przemyslaw Czerpak (druzus@polbox.com)
+	 * I don't agree.
+	 * first - I cannot use programs like sz/rz
+	 * second - the 0x0D is sent as one character and if the next
+	 *	char is 0x0A then it's eaten by a server side.
+	 * third - why do you have to make 'many write()s'?
+	 *	I don't understand.
+	 * So I implemented it. It's really useful for me. I hope that
+	 * other people will find it interesting too.
+	 */
 	byte outbuf[2 * DATABUFSIZE];
-	byte *dst = outbuf;
-	byte *src = (byte*)G.buf;
-	byte *end = src + len;
+	byte *p = (byte*)G.buf;
+	int j = 0;
 
-	while (src < end) {
-		byte c = *src++;
+	for (; len > 0; len--, p++) {
+		byte c = *p;
 		if (c == 0x1d) {
 			con_escape();
 			return;
 		}
-		*dst = c;
+		outbuf[j++] = c;
 		if (c == IAC)
-			*++dst = c; /* IAC -> IAC IAC */
-		else
-		if (c == '\r' || c == '\n') {
-			/* Enter key sends '\r' in raw mode and '\n' in cooked one.
-			 *
-			 * See RFC 1123 3.3.1 Telnet End-of-Line Convention.
-			 * Using CR LF instead of other allowed possibilities
-			 * like CR NUL - easier to talk to HTTP/SMTP servers.
-			 */
-			*dst = '\r'; /* Enter -> CR LF */
-			*++dst = '\n';
-		}
-		dst++;
+			outbuf[j++] = c; /* IAC -> IAC IAC */
+		else if (c == '\r')
+			outbuf[j++] = '\0'; /* CR -> CR NUL */
 	}
-	if (dst - outbuf != 0)
-		full_write(netfd, outbuf, dst - outbuf);
+	if (j > 0)
+		full_write(netfd, outbuf, j);
 }
 
 static void handle_net_input(int len)
@@ -381,31 +388,30 @@ static void put_iac_naws(byte c, int x, int y)
 	put_iac(SB);
 	put_iac(c);
 
-	/* "... & 0xff" implicitly done below */
-	put_iac(x >> 8);
-	put_iac(x);
-	put_iac(y >> 8);
-	put_iac(y);
+	put_iac((x >> 8) & 0xff);
+	put_iac(x & 0xff);
+	put_iac((y >> 8) & 0xff);
+	put_iac(y & 0xff);
 
 	put_iac(IAC);
 	put_iac(SE);
 }
 #endif
 
+static char const escapecharis[] ALIGN1 = "\r\nEscape character is ";
+
 static void setConMode(void)
 {
 	if (G.telflags & UF_ECHO) {
 		if (G.charmode == CHM_TRY) {
 			G.charmode = CHM_ON;
-			printf("\r\nEntering %s mode"
-				"\r\nEscape character is '^%c'.\r\n", "character", ']');
+			printf("\r\nEntering character mode%s'^]'.\r\n", escapecharis);
 			rawmode();
 		}
 	} else {
 		if (G.charmode != CHM_OFF) {
 			G.charmode = CHM_OFF;
-			printf("\r\nEntering %s mode"
-				"\r\nEscape character is '^%c'.\r\n", "line", 'C');
+			printf("\r\nEntering line mode%s'^C'.\r\n", escapecharis);
 			cookmode();
 		}
 	}
@@ -623,7 +629,7 @@ int telnet_main(int argc UNUSED_PARAM, char **argv)
 
 	xmove_fd(create_and_connect_stream_or_die(host, port), netfd);
 
-	setsockopt_keepalive(netfd);
+	setsockopt(netfd, SOL_SOCKET, SO_KEEPALIVE, &const_int_1, sizeof(const_int_1));
 
 	signal(SIGINT, record_signo);
 

@@ -37,8 +37,7 @@ static const struct pam_conv conv = {
 enum {
 	TIMEOUT = 60,
 	EMPTY_USERNAME_COUNT = 10,
-	/* Some users found 32 chars limit to be too low: */
-	USERNAME_SIZE = 64,
+	USERNAME_SIZE = 32,
 	TTYNAME_SIZE = 32,
 };
 
@@ -420,7 +419,7 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 		 * Note that reads (in no-echo mode) trash tty attributes.
 		 * If we get interrupted by SIGALRM, we need to restore attrs.
 		 */
-		if (ask_and_check_password(pw) > 0)
+		if (correct_password(pw))
 			break;
 #endif /* ENABLE_PAM */
  auth_failed:
@@ -454,7 +453,7 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 		else {
 			if (safe_waitpid(child_pid, NULL, 0) == -1)
 				bb_perror_msg("waitpid");
-			update_utmp_DEAD_PROCESS(child_pid);
+			update_utmp(child_pid, DEAD_PROCESS, NULL, NULL, NULL);
 		}
 		IF_PAM(login_pam_end(pamh);)
 		return 0;
@@ -489,8 +488,7 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 	}
 #endif
 
-	if (access(".hushlogin", F_OK) != 0)
-		motd();
+	motd();
 
 	if (pw->pw_uid == 0)
 		syslog(LOG_INFO, "root login%s", fromhost);

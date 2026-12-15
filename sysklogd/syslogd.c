@@ -21,26 +21,23 @@
 //usage:       "(this version of syslogd ignores /etc/syslog.conf)\n"
 //usage:	)
 //usage:     "\n	-n		Run in foreground"
-//usage:	IF_FEATURE_REMOTE_LOG(
-//usage:     "\n	-R HOST[:PORT]	Log to HOST:PORT (default PORT:514)"
-//usage:     "\n	-L		Log locally and via network (default is network only if -R)"
-//usage:	)
-//usage:	IF_FEATURE_IPC_SYSLOG(
-/* NB: -Csize shouldn't have space (because size is optional) */
-//usage:     "\n	-C[size_kb]	Log to shared mem buffer (use logread to read it)"
-//usage:	)
-//usage:	IF_FEATURE_KMSG_SYSLOG(
-//usage:     "\n	-K		Log to kernel printk buffer (use dmesg to read it)"
-//usage:	)
-//usage:     "\n	-O FILE		Log to FILE (default:/var/log/messages, stdout if -)"
+//usage:     "\n	-O FILE		Log to FILE (default:/var/log/messages)"
+//usage:     "\n	-l N		Log only messages more urgent than prio N (1-8)"
+//usage:     "\n	-S		Smaller output"
 //usage:	IF_FEATURE_ROTATE_LOGFILE(
 //usage:     "\n	-s SIZE		Max size (KB) before rotation (default:200KB, 0=off)"
 //usage:     "\n	-b N		N rotated logs to keep (default:1, max=99, 0=purge)"
 //usage:	)
-//usage:     "\n	-l N		Log only messages more urgent than prio N (1-8)"
-//usage:     "\n	-S		Smaller output"
+//usage:	IF_FEATURE_REMOTE_LOG(
+//usage:     "\n	-R HOST[:PORT]	Log to IP or hostname on PORT (default PORT=514/UDP)"
+//usage:     "\n	-L		Log locally and via network (default is network only if -R)"
+//usage:	)
 //usage:	IF_FEATURE_SYSLOGD_DUP(
 //usage:     "\n	-D		Drop duplicates"
+//usage:	)
+//usage:	IF_FEATURE_IPC_SYSLOG(
+/* NB: -Csize shouldn't have space (because size is optional) */
+//usage:     "\n	-C[size_kb]	Log to shared mem buffer (use logread to read it)"
 //usage:	)
 //usage:	IF_FEATURE_SYSLOGD_CFG(
 //usage:     "\n	-f FILE		Use FILE as config (default:/etc/syslog.conf)"
@@ -58,9 +55,6 @@
 #define SYSLOG_NAMES_CONST
 #include <syslog.h>
 */
-#ifndef _PATH_LOG
-#define _PATH_LOG	"/dev/log"
-#endif
 
 #include <sys/un.h>
 #include <sys/uio.h>
@@ -110,7 +104,6 @@ typedef struct {
 typedef struct logFile_t {
 	const char *path;
 	int fd;
-	time_t last_log_time;
 #if ENABLE_FEATURE_ROTATE_LOGFILE
 	unsigned size;
 	uint8_t isRegular;
@@ -147,10 +140,6 @@ IF_FEATURE_IPC_SYSLOG( \
 ) \
 IF_FEATURE_SYSLOGD_CFG( \
 	logRule_t *log_rules; \
-) \
-IF_FEATURE_KMSG_SYSLOG( \
-	int kmsgfd; \
-	int primask; \
 )
 
 struct init_globals {
@@ -166,6 +155,7 @@ struct globals {
 #if ENABLE_FEATURE_IPC_SYSLOG
 	struct shbuf_ds *shbuf;
 #endif
+	time_t last_log_time;
 	/* localhost's name. We print only first 64 chars */
 	char *hostname;
 
@@ -222,7 +212,6 @@ enum {
 	IF_FEATURE_IPC_SYSLOG(    OPTBIT_circularlog,)	// -C
 	IF_FEATURE_SYSLOGD_DUP(   OPTBIT_dup        ,)	// -D
 	IF_FEATURE_SYSLOGD_CFG(   OPTBIT_cfg        ,)	// -f
-	IF_FEATURE_KMSG_SYSLOG(   OPTBIT_kmsg       ,)	// -K
 
 	OPT_mark        = 1 << OPTBIT_mark    ,
 	OPT_nofork      = 1 << OPTBIT_nofork  ,
@@ -236,7 +225,6 @@ enum {
 	OPT_circularlog = IF_FEATURE_IPC_SYSLOG(    (1 << OPTBIT_circularlog)) + 0,
 	OPT_dup         = IF_FEATURE_SYSLOGD_DUP(   (1 << OPTBIT_dup        )) + 0,
 	OPT_cfg         = IF_FEATURE_SYSLOGD_CFG(   (1 << OPTBIT_cfg        )) + 0,
-	OPT_kmsg        = IF_FEATURE_KMSG_SYSLOG(   (1 << OPTBIT_kmsg       )) + 0,
 };
 #define OPTION_STR "m:nO:l:S" \
 	IF_FEATURE_ROTATE_LOGFILE("s:" ) \
@@ -245,8 +233,7 @@ enum {
 	IF_FEATURE_REMOTE_LOG(    "L"  ) \
 	IF_FEATURE_IPC_SYSLOG(    "C::") \
 	IF_FEATURE_SYSLOGD_DUP(   "D"  ) \
-	IF_FEATURE_SYSLOGD_CFG(   "f:" ) \
-	IF_FEATURE_KMSG_SYSLOG(   "K"  )
+	IF_FEATURE_SYSLOGD_CFG(   "f:"  )
 #define OPTION_DECL *opt_m, *opt_l \
 	IF_FEATURE_ROTATE_LOGFILE(,*opt_s) \
 	IF_FEATURE_ROTATE_LOGFILE(,*opt_b) \
@@ -255,7 +242,7 @@ enum {
 #define OPTION_PARAM &opt_m, &(G.logFile.path), &opt_l \
 	IF_FEATURE_ROTATE_LOGFILE(,&opt_s) \
 	IF_FEATURE_ROTATE_LOGFILE(,&opt_b) \
-	IF_FEATURE_REMOTE_LOG(    ,&remoteAddrList) \
+	IF_FEATURE_REMOTE_LOG(	  ,&remoteAddrList) \
 	IF_FEATURE_IPC_SYSLOG(    ,&opt_C) \
 	IF_FEATURE_SYSLOGD_CFG(   ,&opt_f)
 
@@ -431,9 +418,7 @@ static void parse_syslogdcfg(const char *file)
 	return;
 
  cfgerr:
-	bb_error_msg_and_die("error in '%s' at line %d",
-			file ? file : "/etc/syslog.conf",
-			parser->lineno);
+	bb_error_msg_and_die("error in '%s' at line %d", file, parser->lineno);
 }
 #endif
 
@@ -533,48 +518,10 @@ static void log_to_shmem(const char *msg)
 		printf("tail:%d\n", G.shbuf->tail);
 }
 #else
-static void ipcsyslog_cleanup(void) {}
-static void ipcsyslog_init(void) {}
+void ipcsyslog_cleanup(void);
+void ipcsyslog_init(void);
 void log_to_shmem(const char *msg);
 #endif /* FEATURE_IPC_SYSLOG */
-
-#if ENABLE_FEATURE_KMSG_SYSLOG
-static void kmsg_init(void)
-{
-	G.kmsgfd = xopen("/dev/kmsg", O_WRONLY);
-
-	/*
-	 * kernel < 3.5 expects single char printk KERN_* priority prefix,
-	 * from 3.5 onwards the full syslog facility/priority format is supported
-	 */
-	if (get_linux_version_code() < KERNEL_VERSION(3,5,0))
-		G.primask = LOG_PRIMASK;
-	else
-		G.primask = -1;
-}
-
-static void kmsg_cleanup(void)
-{
-	if (ENABLE_FEATURE_CLEAN_UP)
-		close(G.kmsgfd);
-}
-
-/* Write message to /dev/kmsg */
-static void log_to_kmsg(int pri, const char *msg)
-{
-	/*
-	 * kernel < 3.5 expects single char printk KERN_* priority prefix,
-	 * from 3.5 onwards the full syslog facility/priority format is supported
-	 */
-	pri &= G.primask;
-
-	full_write(G.kmsgfd, G.printbuf, sprintf(G.printbuf, "<%d>%s\n", pri, msg));
-}
-#else
-static void kmsg_init(void) {}
-static void kmsg_cleanup(void) {}
-static void log_to_kmsg(int pri UNUSED_PARAM, const char *msg UNUSED_PARAM) {}
-#endif /* FEATURE_KMSG_SYSLOG */
 
 /* Print a message to the log file. */
 static void log_locally(time_t now, char *msg, logFile_t *log_file)
@@ -584,54 +531,42 @@ static void log_locally(time_t now, char *msg, logFile_t *log_file)
 #endif
 	int len = strlen(msg);
 
-	/* fd can't be 0 (we connect fd 0 to /dev/log socket) */
-	/* fd is 1 if "-O -" is in use */
-	if (log_file->fd > 1) {
-		/* Reopen log files every second. This allows admin
-		 * to delete the files and not worry about restarting us.
+	if (log_file->fd >= 0) {
+		/* Reopen log file every second. This allows admin
+		 * to delete the file and not worry about restarting us.
 		 * This costs almost nothing since it happens
-		 * _at most_ once a second for each file, and happens
-		 * only when each file is actually written.
+		 * _at most_ once a second.
 		 */
 		if (!now)
 			now = time(NULL);
-		if (log_file->last_log_time != now) {
-			log_file->last_log_time = now;
+		if (G.last_log_time != now) {
+			G.last_log_time = now;
 			close(log_file->fd);
 			goto reopen;
 		}
-	}
-	else if (log_file->fd == 1) {
-		/* We are logging to stdout: do nothing */
-	}
-	else {
-		if (LONE_DASH(log_file->path)) {
-			log_file->fd = 1;
-			/* log_file->isRegular = 0; - already is */
-		} else {
+	} else {
  reopen:
-			log_file->fd = open(log_file->path, O_WRONLY | O_CREAT
+		log_file->fd = open(log_file->path, O_WRONLY | O_CREAT
 					| O_NOCTTY | O_APPEND | O_NONBLOCK,
 					0666);
-			if (log_file->fd < 0) {
-				/* cannot open logfile? - print to /dev/console then */
-				int fd = device_open(DEV_CONSOLE, O_WRONLY | O_NOCTTY | O_NONBLOCK);
-				if (fd < 0)
-					fd = 2; /* then stderr, dammit */
-				full_write(fd, msg, len);
-				if (fd != 2)
-					close(fd);
-				return;
-			}
-#if ENABLE_FEATURE_ROTATE_LOGFILE
-			{
-				struct stat statf;
-				log_file->isRegular = (fstat(log_file->fd, &statf) == 0 && S_ISREG(statf.st_mode));
-				/* bug (mostly harmless): can wrap around if file > 4gb */
-				log_file->size = statf.st_size;
-			}
-#endif
+		if (log_file->fd < 0) {
+			/* cannot open logfile? - print to /dev/console then */
+			int fd = device_open(DEV_CONSOLE, O_WRONLY | O_NOCTTY | O_NONBLOCK);
+			if (fd < 0)
+				fd = 2; /* then stderr, dammit */
+			full_write(fd, msg, len);
+			if (fd != 2)
+				close(fd);
+			return;
 		}
+#if ENABLE_FEATURE_ROTATE_LOGFILE
+		{
+			struct stat statf;
+			log_file->isRegular = (fstat(log_file->fd, &statf) == 0 && S_ISREG(statf.st_mode));
+			/* bug (mostly harmless): can wrap around if file > 4gb */
+			log_file->size = statf.st_size;
+		}
+#endif
 	}
 
 #ifdef SYSLOGD_WRLOCK
@@ -659,33 +594,26 @@ static void log_locally(time_t now, char *msg, logFile_t *log_file)
 			}
 			/* newFile == "f.0" now */
 			rename(log_file->path, newFile);
-		}
-
-		/* We may or may not have just renamed the file away;
-		 * if we didn't rename because we aren't keeping any backlog,
-		 * then it's time to clobber the file. If we did rename it...,
-		 * incredibly, if F and F.0 are hardlinks, POSIX _demands_
-		 * that rename returns 0 but does not remove F!!!
-		 * (hardlinked F/F.0 pair was observed after
-		 * power failure during rename()).
-		 * So ensure old file is gone in any case:
-		 */
-		unlink(log_file->path);
+			/* Incredibly, if F and F.0 are hardlinks, POSIX
+			 * _demands_ that rename returns 0 but does not
+			 * remove F!!!
+			 * (hardlinked F/F.0 pair was observed after
+			 * power failure during rename()).
+			 * Ensure old file is gone:
+			 */
+			unlink(log_file->path);
 #ifdef SYSLOGD_WRLOCK
-		fl.l_type = F_UNLCK;
-		fcntl(log_file->fd, F_SETLKW, &fl);
+			fl.l_type = F_UNLCK;
+			fcntl(log_file->fd, F_SETLKW, &fl);
 #endif
-		close(log_file->fd);
-		goto reopen;
+			close(log_file->fd);
+			goto reopen;
+		}
+		ftruncate(log_file->fd, 0);
 	}
-/* TODO: what to do on write errors ("disk full")? */
-	len = full_write(log_file->fd, msg, len);
-	if (len > 0)
-		log_file->size += len;
-#else
-	full_write(log_file->fd, msg, len);
+	log_file->size +=
 #endif
-
+			full_write(log_file->fd, msg, len);
 #ifdef SYSLOGD_WRLOCK
 	fl.l_type = F_UNLCK;
 	fcntl(log_file->fd, F_SETLKW, &fl);
@@ -728,11 +656,6 @@ static void timestamp_and_log(int pri, char *msg, int len)
 		msg += 16;
 	}
 	timestamp[15] = '\0';
-
-	if (option_mask32 & OPT_kmsg) {
-		log_to_kmsg(pri, msg);
-		return;
-	}
 
 	if (option_mask32 & OPT_small)
 		sprintf(G.printbuf, "%s %s\n", timestamp, msg);
@@ -845,8 +768,8 @@ static NOINLINE int create_socket(void)
 
 	/* Unlink old /dev/log or object it points to. */
 	/* (if it exists, bind will fail) */
-	strcpy(sunx.sun_path, _PATH_LOG);
-	dev_log_name = xmalloc_follow_symlinks(_PATH_LOG);
+	strcpy(sunx.sun_path, "/dev/log");
+	dev_log_name = xmalloc_follow_symlinks("/dev/log");
 	if (dev_log_name) {
 		safe_strncpy(sunx.sun_path, dev_log_name, sizeof(sunx.sun_path));
 		free(dev_log_name);
@@ -855,7 +778,7 @@ static NOINLINE int create_socket(void)
 
 	sock_fd = xsocket(AF_UNIX, SOCK_DGRAM, 0);
 	xbind(sock_fd, (struct sockaddr *) &sunx, sizeof(sunx));
-	chmod(_PATH_LOG, 0666);
+	chmod("/dev/log", 0666);
 
 	return sock_fd;
 }
@@ -881,6 +804,7 @@ static int try_to_resolve_remote(remoteHost_t *rh)
 static void do_syslogd(void) NORETURN;
 static void do_syslogd(void)
 {
+	int sock_fd;
 #if ENABLE_FEATURE_REMOTE_LOG
 	llist_t *item;
 #endif
@@ -901,13 +825,11 @@ static void do_syslogd(void)
 	signal(SIGALRM, do_mark);
 	alarm(G.markInterval);
 #endif
-	xmove_fd(create_socket(), STDIN_FILENO);
+	sock_fd = create_socket();
 
-	if (option_mask32 & OPT_circularlog)
+	if (ENABLE_FEATURE_IPC_SYSLOG && (option_mask32 & OPT_circularlog)) {
 		ipcsyslog_init();
-
-	if (option_mask32 & OPT_kmsg)
-		kmsg_init();
+	}
 
 	timestamp_and_log_internal("syslogd started: BusyBox v" BB_VER);
 
@@ -922,10 +844,10 @@ static void do_syslogd(void)
 			recvbuf = G.recvbuf;
 #endif
  read_again:
-		sz = read(STDIN_FILENO, recvbuf, MAX_READ - 1);
+		sz = read(sock_fd, recvbuf, MAX_READ - 1);
 		if (sz < 0) {
 			if (!bb_got_signal)
-				bb_perror_msg("read from %s", _PATH_LOG);
+				bb_perror_msg("read from /dev/log");
 			break;
 		}
 
@@ -993,10 +915,9 @@ static void do_syslogd(void)
 	} /* while (!bb_got_signal) */
 
 	timestamp_and_log_internal("syslogd exiting");
-	remove_pidfile(CONFIG_PID_FILE_PATH "/syslogd.pid");
-	ipcsyslog_cleanup();
-	if (option_mask32 & OPT_kmsg)
-		kmsg_cleanup();
+	puts("syslogd exiting");
+	if (ENABLE_FEATURE_IPC_SYSLOG)
+		ipcsyslog_cleanup();
 	kill_myself_with_sig(bb_got_signal);
 #undef recvbuf
 }
@@ -1058,10 +979,8 @@ int syslogd_main(int argc UNUSED_PARAM, char **argv)
 	if (!(opts & OPT_nofork)) {
 		bb_daemonize_or_rexec(DAEMON_CHDIR_ROOT, argv);
 	}
-
 	//umask(0); - why??
-	write_pidfile(CONFIG_PID_FILE_PATH "/syslogd.pid");
-
+	write_pidfile("/var/run/syslogd.pid");
 	do_syslogd();
 	/* return EXIT_SUCCESS; */
 }

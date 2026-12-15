@@ -24,9 +24,9 @@
 
 
 enum {
-	OPT_TAGS = (1 << 12) - 1, /* shortcut count */
-	OPT_F = (1 << 12), /* field name */
-	OPT_0 = (1 << 13), /* \0 as separator */
+	OPT_TAGS = (1 << 8) - 1,
+	OPT_F = (1 << 8), /* field name */
+	OPT_0 = (1 << 9),  /* \0 as separator */
 };
 
 struct modinfo_env {
@@ -34,14 +34,14 @@ struct modinfo_env {
 	int tags;
 };
 
-static void display(const char *data, const char *pattern, int flag)
+static int display(const char *data, const char *pattern, int flag)
 {
 	if (flag) {
 		int n = printf("%s:", pattern);
 		while (n++ < 16)
 			bb_putchar(' ');
 	}
-	printf("%s%c", data, (option_mask32 & OPT_0) ? '\0' : '\n');
+	return printf("%s%c", data, (option_mask32 & OPT_0) ? '\0' : '\n');
 }
 
 static void modinfo(const char *path, const char *version,
@@ -49,20 +49,16 @@ static void modinfo(const char *path, const char *version,
 {
 	static const char *const shortcuts[] = {
 		"filename",
-		"license",
-		"author",
 		"description",
-		"version",
-		"alias",
-		"srcversion",
-		"depends",
-		"uts_release",
+		"author",
+		"license",
 		"vermagic",
 		"parm",
 		"firmware",
+		"depends",
 	};
 	size_t len;
-	int j;
+	int j, length;
 	char *ptr, *the_module;
 	const char *field = env->field;
 	int tags = env->tags;
@@ -94,21 +90,15 @@ static void modinfo(const char *path, const char *version,
 		pattern = field;
 		if ((1<<j) & OPT_TAGS)
 			pattern = shortcuts[j];
+		length = strlen(pattern);
 		ptr = the_module;
 		while (1) {
-			char *after_pattern;
-
 			ptr = memchr(ptr, *pattern, len - (ptr - (char*)the_module));
 			if (ptr == NULL) /* no occurance left, done */
 				break;
-			after_pattern = is_prefixed_with(ptr, pattern);
-			if (after_pattern && *after_pattern == '=') {
-				/* field prefixes are 0x80 or 0x00 */
-				if ((ptr[-1] & 0x7F) == 0x00) {
-					ptr = after_pattern + 1;
-					display(ptr, pattern, (1<<j) != tags);
-					ptr += strlen(ptr);
-				}
+			if (strncmp(ptr, pattern, length) == 0 && ptr[length] == '=') {
+				ptr += length + 1;
+				ptr += display(ptr, pattern, (1<<j) != tags);
 			}
 			++ptr;
 		}
@@ -141,7 +131,7 @@ int modinfo_main(int argc UNUSED_PARAM, char **argv)
 
 	env.field = NULL;
 	opt_complementary = "-1"; /* minimum one param */
-	opts = getopt32(argv, "nladvAsDumpF:0", &env.field);
+	opts = getopt32(argv, "fdalvpF:0", &env.field);
 	env.tags = opts & OPT_TAGS ? opts & OPT_TAGS : OPT_TAGS;
 	argv += optind;
 
@@ -156,7 +146,7 @@ int modinfo_main(int argc UNUSED_PARAM, char **argv)
 		if (colon == NULL)
 			continue;
 		*colon = '\0';
-		filename2modname(bb_basename(tokens[0]), name);
+		filename2modname(tokens[0], name);
 		for (i = 0; argv[i]; i++) {
 			if (fnmatch(argv[i], name, 0) == 0) {
 				modinfo(tokens[0], uts.release, &env);
