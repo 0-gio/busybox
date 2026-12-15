@@ -20,7 +20,7 @@
  *     "This program is in the Public Domain."
  */
 //config:config TEST
-//config:	bool "test (4.1 kb)"
+//config:	bool "test (3.6 kb)"
 //config:	default y
 //config:	help
 //config:	test is used to check file types and compare values,
@@ -76,8 +76,6 @@
 //usage:       "1\n"
 
 #include "libbb.h"
-#include <regex.h>
-#include <fnmatch.h>
 
 /* This is a NOFORK applet. Be very careful! */
 
@@ -148,14 +146,6 @@
 
 #define TEST_DEBUG 0
 
-#if ENABLE_TEST2 \
- || (ENABLE_ASH_BASH_COMPAT && ENABLE_ASH_TEST) \
- || (ENABLE_HUSH_BASH_COMPAT && ENABLE_HUSH_TEST)
-# define BASH_TEST2 1
-#else
-# define BASH_TEST2 0
-#endif
-
 enum token {
 	EOI,
 
@@ -193,10 +183,6 @@ enum token {
 	STRNE,
 	STRLT,
 	STRGT,
-
-#if BASH_TEST2
-	REGEX,
-#endif
 
 	INTEQ, /* int ops */
 	INTNE,
@@ -242,7 +228,7 @@ int depth;
 	depth--; \
 	return __res; \
 } while (0)
-static const char *const TOKSTR[] ALIGN_PTR = {
+static const char *const TOKSTR[] = {
 	"EOI",
 	"FILRD",
 	"FILWR",
@@ -271,9 +257,6 @@ static const char *const TOKSTR[] ALIGN_PTR = {
 	"STRNE",
 	"STRLT",
 	"STRGT",
-#if BASH_TEST2
-	"REGEX",
-#endif
 	"INTEQ",
 	"INTNE",
 	"INTGE",
@@ -306,7 +289,7 @@ struct operator_t {
 	unsigned char op_num, op_type;
 };
 
-static const struct operator_t ops_table[] ALIGN2 = {
+static const struct operator_t ops_table[] = {
 	{ /* "-r" */ FILRD   , UNOP   },
 	{ /* "-w" */ FILWR   , UNOP   },
 	{ /* "-x" */ FILEX   , UNOP   },
@@ -337,9 +320,6 @@ static const struct operator_t ops_table[] ALIGN2 = {
 	{ /* "!=" */ STRNE   , BINOP  },
 	{ /* "<"  */ STRLT   , BINOP  },
 	{ /* ">"  */ STRGT   , BINOP  },
-#if BASH_TEST2
-	{ /* "=~" */ REGEX   , BINOP  },
-#endif
 	{ /* "-eq"*/ INTEQ   , BINOP  },
 	{ /* "-ne"*/ INTNE   , BINOP  },
 	{ /* "-ge"*/ INTGE   , BINOP  },
@@ -352,10 +332,6 @@ static const struct operator_t ops_table[] ALIGN2 = {
 	{ /* "!"  */ UNOT    , BUNOP  },
 	{ /* "-a" */ BAND    , BBINOP },
 	{ /* "-o" */ BOR     , BBINOP },
-#if BASH_TEST2
-	{ /* "&&" */ BAND    , BBINOP },
-	{ /* "||" */ BOR     , BBINOP },
-#endif
 	{ /* "("  */ LPAREN  , PAREN  },
 	{ /* ")"  */ RPAREN  , PAREN  },
 };
@@ -389,9 +365,6 @@ static const char ops_texts[] ALIGN1 =
 	"!="  "\0"
 	"<"   "\0"
 	">"   "\0"
-#if BASH_TEST2
-	"=~"  "\0"
-#endif
 	"-eq" "\0"
 	"-ne" "\0"
 	"-ge" "\0"
@@ -404,10 +377,6 @@ static const char ops_texts[] ALIGN1 =
 	"!"   "\0"
 	"-a"  "\0"
 	"-o"  "\0"
-#if BASH_TEST2
-	"&&"  "\0"
-	"||"  "\0"
-#endif
 	"("   "\0"
 	")"   "\0"
 ;
@@ -428,25 +397,22 @@ struct test_statics {
 	const struct operator_t *last_operator;
 	gid_t *group_array;
 	int ngroups;
-#if BASH_TEST2
-	bool bash_test2;
-#endif
 	jmp_buf leaving;
 };
 
 /* See test_ptr_hack.c */
-extern struct test_statics *BB_GLOBAL_CONST test_ptr_to_statics;
+extern struct test_statics *const test_ptr_to_statics;
 
 #define S (*test_ptr_to_statics)
 #define args            (S.args         )
 #define last_operator   (S.last_operator)
 #define group_array     (S.group_array  )
 #define ngroups         (S.ngroups      )
-#define bash_test2      (S.bash_test2   )
 #define leaving         (S.leaving      )
 
 #define INIT_S() do { \
-	XZALLOC_CONST_PTR(&test_ptr_to_statics, sizeof(S)); \
+	(*(struct test_statics**)&test_ptr_to_statics) = xzalloc(sizeof(S)); \
+	barrier(); \
 } while (0)
 #define DEINIT_S() do { \
 	free(group_array); \
@@ -535,20 +501,6 @@ static enum token check_operator(const char *s)
 	n = index_in_strings(ops_texts, s);
 	if (n < 0)
 		return OPERAND;
-
-#if BASH_TEST2
-	if (ops_table[n].op_num == REGEX && !bash_test2) {
-		/* =~ is only for [[ ]] */
-		return OPERAND;
-	}
-	if (ops_table[n].op_num == BAND || ops_table[n].op_num == BOR) {
-		/* [ ]   accepts -a and -o but not && and || */
-		/* [[ ]] accepts && and || but not -a and -o */
-		if (bash_test2 == (s[0] == '-'))
-			return OPERAND;
-	}
-#endif
-
 	last_operator = &ops_table[n];
 	return ops_table[n].op_num;
 }
@@ -584,29 +536,6 @@ static int binop(void)
 		/*if (op->op_num == INTLT)*/
 		return val1 <  val2;
 	}
-#if BASH_TEST2
-	if (bash_test2) {
-		if (op->op_num == STREQ) {
-			val1 = fnmatch(opnd2, opnd1, 0);
-			return val1 == 0;
-		}
-		if (op->op_num == STRNE) {
-			val1 = fnmatch(opnd2, opnd1, 0);
-			return val1 != 0;
-		}
-		if (op->op_num == REGEX) {
-			regex_t re_buffer;
-			memset(&re_buffer, 0, sizeof(re_buffer));
-			if (regcomp(&re_buffer, opnd2, REG_EXTENDED)) { // REG_NEWLINE?
-				/* Bad regex */
-				longjmp(leaving, 2); /* [[ a =~ * ]]; echo $? - prints 2 (silently, no error msg) */
-			}
-			val1 = regexec(&re_buffer, opnd1, 0, NULL, 0);
-			regfree(&re_buffer);
-			return val1 == 0;
-		}
-	}
-#endif
 	if (is_str_op(op->op_num)) {
 		val1 = strcmp(opnd1, opnd2);
 		if (op->op_num == STREQ)
@@ -859,7 +788,7 @@ static number_t primary(enum token n)
 	if (check_operator(args[1]) != EOI) { /* if args[1] != NULL */
 		if (args[2]) {
 			// coreutils also does this:
-			// if (args[3] && args[0] = "-l" && args[2] is BINOP)
+			// if (args[3] && args[0]="-l" && args[2] is BINOP)
 			//	return binop(1 /* prepended by -l */);
 			if (last_operator->op_type == BINOP)
 				unnest_msg_and_return(binop(), "<primary: binop:%lld\n");
@@ -895,9 +824,6 @@ int test_main(int argc, char **argv)
 {
 	int res;
 	const char *arg0;
-#if BASH_TEST2
-	bool bt2 = 0;
-#endif
 
 	arg0 = bb_basename(argv[0]);
 	if ((ENABLE_TEST1 || ENABLE_TEST2 || ENABLE_ASH_TEST || ENABLE_HUSH_TEST)
@@ -906,17 +832,14 @@ int test_main(int argc, char **argv)
 		--argc;
 		if (!arg0[1]) { /* "[" ? */
 			if (NOT_LONE_CHAR(argv[argc], ']')) {
-				bb_simple_error_msg("missing ]");
+				bb_error_msg("missing ]");
 				return 2;
 			}
 		} else { /* assuming "[[" */
 			if (strcmp(argv[argc], "]]") != 0) {
-				bb_simple_error_msg("missing ]]");
+				bb_error_msg("missing ]]");
 				return 2;
 			}
-#if BASH_TEST2
-			bt2 = 1;
-#endif
 		}
 		argv[argc] = NULL;
 	}
@@ -924,10 +847,6 @@ int test_main(int argc, char **argv)
 
 	/* We must do DEINIT_S() prior to returning */
 	INIT_S();
-
-#if BASH_TEST2
-	bash_test2 = bt2;
-#endif
 
 	res = setjmp(leaving);
 	if (res)

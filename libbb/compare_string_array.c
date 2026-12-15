@@ -63,19 +63,13 @@ int FAST_FUNC index_in_str_array(const char *const string_array[], const char *k
 
 int FAST_FUNC index_in_strings(const char *strings, const char *key)
 {
-	int j, idx = 0;
+	int idx = 0;
 
 	while (*strings) {
-		/* Do we see "key\0" at current position in strings? */
-		for (j = 0; *strings == key[j]; ++j) {
-			if (*strings++ == '\0') {
-				//bb_error_msg("found:'%s' i:%u", key, idx);
-				return idx; /* yes */
-			}
+		if (strcmp(strings, key) == 0) {
+			return idx;
 		}
-		/* No.  Move to the start of the next string. */
-		while (*strings++ != '\0')
-			continue;
+		strings += strlen(strings) + 1; /* skip NUL */
 		idx++;
 	}
 	return -1;
@@ -123,11 +117,8 @@ int FAST_FUNC index_in_substrings(const char *strings, const char *key)
 const char* FAST_FUNC nth_string(const char *strings, int n)
 {
 	while (n) {
-		if (*strings++ == '\0') {
-			if (*strings == '\0') /* reached end of strings */
-				break;
-			n--;
-		}
+		n--;
+		strings += strlen(strings) + 1;
 	}
 	return strings;
 }

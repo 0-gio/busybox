@@ -7,7 +7,7 @@
  * The "ed" built-in command (much simplified)
  */
 //config:config ED
-//config:	bool "ed (21 kb)"
+//config:	bool "ed (25 kb)"
 //config:	default y
 //config:	help
 //config:	The original 1970's Unix text editor, from the days of teletypes.
@@ -18,7 +18,7 @@
 
 //applet:IF_ED(APPLET(ed, BB_DIR_BIN, BB_SUID_DROP))
 
-//usage:#define ed_trivial_usage "[-p PROMPT] [-s] [FILE]"
+//usage:#define ed_trivial_usage "[FILE]"
 //usage:#define ed_full_usage ""
 
 #include "libbb.h"
@@ -48,7 +48,6 @@ struct globals {
 	char *bufBase;
 	char *bufPtr;
 	char *fileName;
-	const char *prompt;
 	LINE lines;
 	smallint dirty;
 	int marks[26];
@@ -58,7 +57,6 @@ struct globals {
 #define bufBase            (G.bufBase           )
 #define bufPtr             (G.bufPtr            )
 #define fileName           (G.fileName          )
-#define prompt             (G.prompt            )
 #define curNum             (G.curNum            )
 #define lastNum            (G.lastNum           )
 #define bufUsed            (G.bufUsed           )
@@ -70,11 +68,6 @@ struct globals {
 	setup_common_bufsiz(); \
 	SET_PTR_TO_GLOBALS(xzalloc(sizeof(G))); \
 } while (0)
-
-#define OPTION_STR "sp:"
-enum {
-	OPT_s = (1 << 0),
-};
 
 static int bad_nums(int num1, int num2, const char *for_what)
 {
@@ -172,7 +165,7 @@ static NOINLINE int searchLines(const char *str, int num1, int num2)
 
 	if (*str == '\0') {
 		if (searchString[0] == '\0') {
-			bb_simple_error_msg("no previous search string");
+			bb_error_msg("no previous search string");
 			return 0;
 		}
 		str = searchString;
@@ -235,7 +228,7 @@ static const char* getNum(const char *cp, smallint *retHaveNum, int *retNum)
 			case '\'':
 				cp++;
 				if ((unsigned)(*cp - 'a') >= 26) {
-					bb_simple_error_msg("bad mark name");
+					bb_error_msg("bad mark name");
 					return NULL;
 				}
 				haveNum = TRUE;
@@ -321,7 +314,7 @@ static int insertLine(int num, const char *data, int len)
 	LINE *newLp, *lp;
 
 	if ((num < 1) || (num > lastNum + 1)) {
-		bb_simple_error_msg("inserting at bad line number");
+		bb_error_msg("inserting at bad line number");
 		return FALSE;
 	}
 
@@ -387,12 +380,11 @@ static void addLines(int num)
 static int readLines(const char *file, int num)
 {
 	int fd, cc;
-	int len;
-	unsigned charCount;
+	int len, lineCount, charCount;
 	char *cp;
 
 	if ((num < 1) || (num > lastNum + 1)) {
-		bb_simple_error_msg("bad line for read");
+		bb_error_msg("bad line for read");
 		return FALSE;
 	}
 
@@ -404,8 +396,12 @@ static int readLines(const char *file, int num)
 
 	bufPtr = bufBase;
 	bufUsed = 0;
+	lineCount = 0;
 	charCount = 0;
 	cc = 0;
+
+	printf("\"%s\", ", file);
+	fflush_all();
 
 	do {
 		cp = memchr(bufPtr, '\n', bufUsed);
@@ -419,6 +415,7 @@ static int readLines(const char *file, int num)
 			bufPtr += len;
 			bufUsed -= len;
 			charCount += len;
+			lineCount++;
 			num++;
 			continue;
 		}
@@ -452,19 +449,15 @@ static int readLines(const char *file, int num)
 			close(fd);
 			return -1;
 		}
+		lineCount++;
 		charCount += bufUsed;
 	}
 
 	close(fd);
 
-	/* https://pubs.opengroup.org/onlinepubs/9699919799/utilities/ed.html
-	 * "Read Command"
-	 * "...the number of bytes read shall be written to standard output
-	 * in the following format:
-	 * "%d\n", <number of bytes read>
-	 */
-	if (!(option_mask32 & OPT_s))
-		printf("%u\n", charCount);
+	printf("%d lines%s, %d chars\n", lineCount,
+		(bufUsed ? " (incomplete)" : ""), charCount);
+
 	return TRUE;
 }
 
@@ -475,12 +468,12 @@ static int readLines(const char *file, int num)
 static int writeLines(const char *file, int num1, int num2)
 {
 	LINE *lp;
-	int fd;
-	unsigned charCount;
+	int fd, lineCount, charCount;
 
 	if (bad_nums(num1, num2, "write"))
 		return FALSE;
 
+	lineCount = 0;
 	charCount = 0;
 
 	fd = creat(file, 0666);
@@ -488,6 +481,9 @@ static int writeLines(const char *file, int num1, int num2)
 		bb_simple_perror_msg(file);
 		return FALSE;
 	}
+
+	printf("\"%s\", ", file);
+	fflush_all();
 
 	lp = findLine(num1);
 	if (lp == NULL) {
@@ -502,6 +498,7 @@ static int writeLines(const char *file, int num1, int num2)
 			return FALSE;
 		}
 		charCount += lp->len;
+		lineCount++;
 		lp = lp->next;
 	}
 
@@ -510,14 +507,7 @@ static int writeLines(const char *file, int num1, int num2)
 		return FALSE;
 	}
 
-	/* https://pubs.opengroup.org/onlinepubs/9699919799/utilities/ed.html
-	 * "Write Command"
-	 * "...the number of bytes written shall be written to standard output,
-	 * unless the -s option was specified, in the following format:
-	 * "%d\n", <number of bytes written>
-	 */
-	if (!(option_mask32 & OPT_s))
-		printf("%u\n", charCount);
+	printf("%d lines, %d chars\n", lineCount, charCount);
 	return TRUE;
 }
 
@@ -563,7 +553,7 @@ static int printLines(int num1, int num2, int expandFlag)
 			fputc_printable(ch | PRINTABLE_META, stdout);
 		}
 
-		fputs_stdout("$\n");
+		fputs("$\n", stdout);
 
 		setCurNum(num1++);
 		lp = lp->next;
@@ -639,7 +629,7 @@ static void subCommand(const char *cmd, int num1, int num2)
 	cp = buf;
 
 	if (isblank(*cp) || (*cp == '\0')) {
-		bb_simple_error_msg("bad delimiter for substitute");
+		bb_error_msg("bad delimiter for substitute");
 		return;
 	}
 
@@ -648,7 +638,7 @@ static void subCommand(const char *cmd, int num1, int num2)
 
 	cp = strchr(cp, delim);
 	if (cp == NULL) {
-		bb_simple_error_msg("missing 2nd delimiter for substitute");
+		bb_error_msg("missing 2nd delimiter for substitute");
 		return;
 	}
 
@@ -670,13 +660,13 @@ static void subCommand(const char *cmd, int num1, int num2)
 			printFlag = TRUE;
 			break;
 		default:
-			bb_simple_error_msg("unknown option for substitute");
+			bb_error_msg("unknown option for substitute");
 			return;
 	}
 
 	if (*oldStr == '\0') {
 		if (searchString[0] == '\0') {
-			bb_simple_error_msg("no previous search string");
+			bb_error_msg("no previous search string");
 			return;
 		}
 		oldStr = searchString;
@@ -720,7 +710,7 @@ static void subCommand(const char *cmd, int num1, int num2)
 		if (deltaLen <= 0) {
 			memcpy(&lp->data[offset], newStr, newLen);
 			if (deltaLen) {
-				memmove(&lp->data[offset + newLen],
+				memcpy(&lp->data[offset + newLen],
 					&lp->data[offset + oldLen],
 					lp->len - offset - oldLen);
 
@@ -799,7 +789,7 @@ static void doCommands(void)
 		 * 0  on ctrl-C,
 		 * >0 length of input string, including terminating '\n'
 		 */
-		len = read_line_input(NULL, prompt, buf, sizeof(buf));
+		len = read_line_input(NULL, ": ", buf, sizeof(buf));
 		if (len <= 0)
 			return;
 		while (len && isspace(buf[--len]))
@@ -856,7 +846,7 @@ static void doCommands(void)
 
 		case 'f':
 			if (*cp != '\0' && *cp != ' ') {
-				bb_simple_error_msg("bad file command");
+				bb_error_msg("bad file command");
 				break;
 			}
 			cp = skip_whitespace(cp);
@@ -880,7 +870,7 @@ static void doCommands(void)
 		case 'k':
 			cp = skip_whitespace(cp);
 			if ((unsigned)(*cp - 'a') >= 26 || cp[1]) {
-				bb_simple_error_msg("bad mark name");
+				bb_error_msg("bad mark name");
 				break;
 			}
 			marks[(unsigned)(*cp - 'a')] = num2;
@@ -897,7 +887,7 @@ static void doCommands(void)
 		case 'q':
 			cp = skip_whitespace(cp);
 			if (have1 || *cp) {
-				bb_simple_error_msg("bad quit command");
+				bb_error_msg("bad quit command");
 				break;
 			}
 			if (!dirty)
@@ -913,12 +903,12 @@ static void doCommands(void)
 
 		case 'r':
 			if (*cp != '\0' && *cp != ' ') {
-				bb_simple_error_msg("bad read command");
+				bb_error_msg("bad read command");
 				break;
 			}
 			cp = skip_whitespace(cp);
 			if (*cp == '\0') {
-				bb_simple_error_msg("no file name");
+				bb_error_msg("no file name");
 				break;
 			}
 			if (!have1)
@@ -935,14 +925,14 @@ static void doCommands(void)
 
 		case 'w':
 			if (*cp != '\0' && *cp != ' ') {
-				bb_simple_error_msg("bad write command");
+				bb_error_msg("bad write command");
 				break;
 			}
 			cp = skip_whitespace(cp);
 			if (*cp == '\0') {
 				cp = fileName;
 				if (!cp) {
-					bb_simple_error_msg("no file name specified");
+					bb_error_msg("no file name specified");
 					break;
 				}
 			}
@@ -970,7 +960,7 @@ static void doCommands(void)
 
 		case '.':
 			if (have1) {
-				bb_simple_error_msg("no arguments allowed");
+				bb_error_msg("no arguments allowed");
 				break;
 			}
 			printLines(curNum, curNum, FALSE);
@@ -994,7 +984,7 @@ static void doCommands(void)
 			break;
 
 		default:
-			bb_simple_error_msg("unimplemented command");
+			bb_error_msg("unimplemented command");
 			break;
 		}
 	}
@@ -1011,15 +1001,13 @@ int ed_main(int argc UNUSED_PARAM, char **argv)
 	lines.next = &lines;
 	lines.prev = &lines;
 
-	prompt = ""; /* no prompt by default */
-	getopt32(argv, OPTION_STR, &prompt);
-	argv += optind;
-
-	if (argv[0]) {
-		fileName = xstrdup(argv[0]);
+	if (argv[1]) {
+		fileName = xstrdup(argv[1]);
 		if (!readLines(fileName, 1)) {
 			return EXIT_SUCCESS;
 		}
+		if (lastNum)
+			setCurNum(1);
 		dirty = FALSE;
 	}
 

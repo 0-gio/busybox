@@ -20,7 +20,7 @@
  *   redirected input has been read from stdin
  */
 //config:config LESS
-//config:	bool "less (16 kb)"
+//config:	bool "less (15 kb)"
 //config:	default y
 //config:	help
 //config:	'less' is a pager, meaning that it displays text files. It possesses
@@ -325,18 +325,15 @@ static void print_statusline(const char *str)
 }
 
 /* Exit the program gracefully */
-static void restore_tty(void)
+static void less_exit(int code)
 {
 	set_tty_cooked();
 	if (!(G.kbd_fd_orig_flags & O_NONBLOCK))
 		ndelay_off(kbd_fd);
 	clear_line();
-}
-
-static NOINLINE void less_exit(void)
-{
-	restore_tty();
-	exit_SUCCESS();
+	if (code < 0)
+		kill_myself_with_sig(- code); /* does not return */
+	exit(code);
 }
 
 #if (ENABLE_FEATURE_LESS_DASHCMD && ENABLE_FEATURE_LESS_LINENUMS) \
@@ -916,7 +913,7 @@ static void buffer_print(void)
 	) {
 		i = option_mask32 & FLAG_F ? 0 : cur_fline;
 		if (max_fline - i <= max_displayed_line)
-			less_exit();
+			less_exit(EXIT_SUCCESS);
 	}
 	status_print();
 }
@@ -1137,9 +1134,9 @@ static int64_t getch_nowait(void)
 #endif
 	}
 
-	/* We have kbd_fd in O_NONBLOCK mode, read inside safe_read_key()
+	/* We have kbd_fd in O_NONBLOCK mode, read inside read_key()
 	 * would not block even if there is no input available */
-	key64 = safe_read_key(kbd_fd, kbd_input, /*timeout off:*/ -2);
+	key64 = read_key(kbd_fd, kbd_input, /*timeout off:*/ -2);
 	if ((int)key64 == -1) {
 		if (errno == EAGAIN) {
 			/* No keyboard input available. Since poll() did return,
@@ -1149,7 +1146,7 @@ static int64_t getch_nowait(void)
 			goto again;
 		}
 		/* EOF/error (ssh session got killed etc) */
-		less_exit();
+		less_exit(EXIT_SUCCESS);
 	}
 	set_tty_cooked();
 	return key64;
@@ -1300,7 +1297,7 @@ static void colon_process(void)
 		change_file(-1);
 		break;
 	case 'q':
-		less_exit();
+		less_exit(EXIT_SUCCESS);
 		break;
 	case 'x':
 		change_file(0);
@@ -1718,7 +1715,7 @@ static void keypress_process(int keypress)
 		buffer_line(cur_fline);
 		break;
 	case 'q': case 'Q':
-		less_exit();
+		less_exit(EXIT_SUCCESS);
 		break;
 #if ENABLE_FEATURE_LESS_MARKS
 	case 'm':
@@ -1796,8 +1793,7 @@ static void keypress_process(int keypress)
 
 static void sig_catcher(int sig)
 {
-	restore_tty();
-	kill_myself_with_sig(sig); /* does not return */
+	less_exit(- sig);
 }
 
 #if ENABLE_FEATURE_LESS_WINCH
@@ -1824,7 +1820,7 @@ int less_main(int argc, char **argv)
 	getopt32(argv, "EMmN~IF"
 		IF_FEATURE_LESS_TRUNCATE("S")
 		IF_FEATURE_LESS_RAW("R")
-		/*ignored:*/"sX"
+		/*ignored:*/"s"
 	);
 	argv += optind;
 	num_files = argc - optind;

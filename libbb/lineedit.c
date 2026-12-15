@@ -57,23 +57,12 @@
 #if ENABLE_FEATURE_EDITING
 
 
-#if !ENABLE_SHELL_ASH && !ENABLE_SHELL_HUSH
-/* so far only shells use these features */
-# undef ENABLE_FEATURE_EDITING_FANCY_PROMPT
-# undef ENABLE_FEATURE_TAB_COMPLETION
-# undef ENABLE_FEATURE_USERNAME_COMPLETION
-# define ENABLE_FEATURE_EDITING_FANCY_PROMPT 0
-# define ENABLE_FEATURE_TAB_COMPLETION       0
-# define ENABLE_FEATURE_USERNAME_COMPLETION  0
-#endif
-
-
 #define ENABLE_USERNAME_OR_HOMEDIR \
 	(ENABLE_FEATURE_USERNAME_COMPLETION || ENABLE_FEATURE_EDITING_FANCY_PROMPT)
+#define IF_USERNAME_OR_HOMEDIR(...)
 #if ENABLE_USERNAME_OR_HOMEDIR
+# undef IF_USERNAME_OR_HOMEDIR
 # define IF_USERNAME_OR_HOMEDIR(...) __VA_ARGS__
-#else
-# define IF_USERNAME_OR_HOMEDIR(...) /*nothing*/
 #endif
 
 
@@ -81,20 +70,13 @@
 #if ENABLE_UNICODE_SUPPORT
 # define BB_NUL ((wchar_t)0)
 # define CHAR_T wchar_t
-static bool BB_isspace(CHAR_T c)
-{
-	return ((unsigned)c < 256 && isspace(c));
-}
+static bool BB_isspace(CHAR_T c) { return ((unsigned)c < 256 && isspace(c)); }
 # if ENABLE_FEATURE_EDITING_VI
-static bool BB_isalnum_or_underscore(CHAR_T c)
-{
+static bool BB_isalnum_or_underscore(CHAR_T c) {
 	return ((unsigned)c < 256 && isalnum(c)) || c == '_';
 }
 # endif
-static bool BB_ispunct(CHAR_T c)
-{
-	return ((unsigned)c < 256 && ispunct(c));
-}
+static bool BB_ispunct(CHAR_T c) { return ((unsigned)c < 256 && ispunct(c)); }
 # undef isspace
 # undef isalnum
 # undef ispunct
@@ -110,7 +92,7 @@ static bool BB_ispunct(CHAR_T c)
 # if ENABLE_FEATURE_EDITING_VI
 static bool BB_isalnum_or_underscore(CHAR_T c)
 {
-	return isalnum(c) || c == '_';
+	return ((unsigned)c < 256 && isalnum(c)) || c == '_';
 }
 # endif
 # define BB_ispunct(c) ispunct(c)
@@ -135,6 +117,10 @@ enum {
 	              : 0x7ff0
 };
 
+#if ENABLE_USERNAME_OR_HOMEDIR
+static const char null_str[] ALIGN1 = "";
+#endif
+
 /* We try to minimize both static and stack usage. */
 struct lineedit_statics {
 	line_input_t *state;
@@ -157,13 +143,12 @@ struct lineedit_statics {
 
 #if ENABLE_USERNAME_OR_HOMEDIR
 	char *user_buf;
-	char *home_pwd_buf;
-	smallint got_user_strings;
+	char *home_pwd_buf; /* = (char*)null_str; */
 #endif
 
 #if ENABLE_FEATURE_TAB_COMPLETION
-	unsigned num_matches;
 	char **matches;
+	unsigned num_matches;
 #endif
 
 #if ENABLE_FEATURE_EDITING_WINCH
@@ -189,7 +174,7 @@ struct lineedit_statics {
 };
 
 /* See lineedit_ptr_hack.c */
-extern struct lineedit_statics *BB_GLOBAL_CONST lineedit_ptr_to_statics;
+extern struct lineedit_statics *const lineedit_ptr_to_statics;
 
 #define S (*lineedit_ptr_to_statics)
 #define state            (S.state           )
@@ -204,15 +189,18 @@ extern struct lineedit_statics *BB_GLOBAL_CONST lineedit_ptr_to_statics;
 #define prompt_last_line (S.prompt_last_line)
 #define user_buf         (S.user_buf        )
 #define home_pwd_buf     (S.home_pwd_buf    )
-#define got_user_strings (S.got_user_strings)
-#define num_matches      (S.num_matches     )
 #define matches          (S.matches         )
+#define num_matches      (S.num_matches     )
 #define delptr           (S.delptr          )
 #define newdelflag       (S.newdelflag      )
 #define delbuf           (S.delbuf          )
 
 #define INIT_S() do { \
-	XZALLOC_CONST_PTR(&lineedit_ptr_to_statics, sizeof(S)); \
+	(*(struct lineedit_statics**)&lineedit_ptr_to_statics) = xzalloc(sizeof(S)); \
+	barrier(); \
+	cmdedit_termw = 80; \
+	IF_USERNAME_OR_HOMEDIR(home_pwd_buf = (char*)null_str;) \
+	IF_FEATURE_EDITING_VI(delptr = delbuf;) \
 } while (0)
 
 static void deinit_S(void)
@@ -224,58 +212,13 @@ static void deinit_S(void)
 #endif
 #if ENABLE_USERNAME_OR_HOMEDIR
 	free(user_buf);
-	free(home_pwd_buf);
+	if (home_pwd_buf != null_str)
+		free(home_pwd_buf);
 #endif
 	free(lineedit_ptr_to_statics);
 }
 #define DEINIT_S() deinit_S()
 
-
-#if ENABLE_USERNAME_OR_HOMEDIR
-/* Call getpwuid() only if necessary.
- * E.g. if PS1=':', no user database reading is needed to generate prompt.
- * (Unfortunately, default PS1='\w \$' needs it, \w abbreviates homedir
- * as ~/... - for that it needs to *know* the homedir...)
- */
-static void get_user_strings(void)
-{
-	struct passwd *entry;
-
-	got_user_strings = 1;
-	entry = getpwuid(geteuid());
-	if (entry) {
-		user_buf = xstrdup(entry->pw_name);
-		home_pwd_buf = xstrdup(entry->pw_dir);
-	}
-}
-
-static NOINLINE const char *get_homedir_or_NULL(void)
-{
-	const char *home;
-
-# if ENABLE_SHELL_ASH || ENABLE_SHELL_HUSH
-	home = state && state->sh_get_var ? state->sh_get_var("HOME") : getenv("HOME");
-# else
-	home = getenv("HOME");
-# endif
-	if (home != NULL && home[0] != '\0')
-		return home;
-
-	if (!got_user_strings)
-		get_user_strings();
-	return home_pwd_buf;
-}
-#endif
-
-#if ENABLE_FEATURE_EDITING_FANCY_PROMPT
-static const char *get_username_str(void)
-{
-	if (!got_user_strings)
-		get_user_strings();
-	return user_buf ? user_buf : "";
-	/* btw, bash uses "I have no name!" string if uid has no entry */
-}
-#endif
 
 #if ENABLE_UNICODE_SUPPORT
 static size_t load_string(const char *src)
@@ -354,7 +297,7 @@ static void BB_PUTCHAR(wchar_t c)
 		ssize_t len = wcrtomb(buf, c, &mbst);
 		if (len > 0) {
 			buf[len] = '\0';
-			fputs_stdout(buf);
+			fputs(buf, stdout);
 		}
 	} else {
 		/* In this case, c is always one byte */
@@ -502,7 +445,7 @@ static void beep(void)
  */
 static void put_prompt_custom(bool is_full)
 {
-	fputs_stdout((is_full ? cmdedit_prompt : prompt_last_line));
+	fputs((is_full ? cmdedit_prompt : prompt_last_line), stdout);
 	cursor = 0;
 	cmdedit_y = cmdedit_prmt_len / cmdedit_termw; /* new quasireal y */
 	cmdedit_x = cmdedit_prmt_len % cmdedit_termw;
@@ -734,11 +677,11 @@ static char *username_path_completion(char *ud)
 {
 	struct passwd *entry;
 	char *tilde_name = ud;
-	const char *home = NULL;
+	char *home = NULL;
 
 	ud++; /* skip ~ */
 	if (*ud == '/') {       /* "~/..." */
-		home = get_homedir_or_NULL();
+		home = home_pwd_buf;
 	} else {
 		/* "~user/..." */
 		ud = strchr(ud, '/');
@@ -786,18 +729,16 @@ enum {
 	FIND_FILE_ONLY = 2,
 };
 
-static unsigned path_parse(char ***p)
+static int path_parse(char ***p)
 {
-	unsigned npth;
+	int npth;
 	const char *pth;
 	char *tmp;
 	char **res;
 
-# if EDITING_HAS_path_lookup
 	if (state->flags & WITH_PATH_LOOKUP)
 		pth = state->path_lookup;
 	else
-# endif
 		pth = getenv("PATH");
 
 	/* PATH="" or PATH=":"? */
@@ -811,10 +752,12 @@ static unsigned path_parse(char ***p)
 		if (!tmp)
 			break;
 		tmp++;
+		if (*tmp == '\0')
+			break;  /* :<empty> */
 		npth++;
 	}
 
-	*p = res = xzalloc((npth + 1) * sizeof(res[0]));
+	*p = res = xmalloc(npth * sizeof(res[0]));
 	res[0] = tmp = xstrdup(pth);
 	npth = 1;
 	while (1) {
@@ -822,11 +765,11 @@ static unsigned path_parse(char ***p)
 		if (!tmp)
 			break;
 		*tmp++ = '\0'; /* ':' -> '\0' */
+		if (*tmp == '\0')
+			break; /* :<empty> */
 		res[npth++] = tmp;
 	}
-	/* special case: "match subdirectories of the current directory" */
-	/*res[npth] = NULL; - filled by xzalloc() */
-	return npth + 1;
+	return npth;
 }
 
 /* Complete command, directory or file name.
@@ -836,74 +779,53 @@ static NOINLINE unsigned complete_cmd_dir_file(const char *command, int type)
 {
 	char *path1[1];
 	char **paths = path1;
-	unsigned npaths;
-	unsigned i;
-	unsigned baselen;
-	const char *basecmd;
+	int npaths;
+	int i;
+	unsigned pf_len;
+	const char *pfind;
 	char *dirbuf = NULL;
 
 	npaths = 1;
 	path1[0] = (char*)".";
 
-	basecmd = strrchr(command, '/');
-	if (!basecmd) {
+	pfind = strrchr(command, '/');
+	if (!pfind) {
 		if (type == FIND_EXE_ONLY)
 			npaths = path_parse(&paths);
-		basecmd = command;
+		pfind = command;
 	} else {
 		/* point to 'l' in "..../last_component" */
-		basecmd++;
+		pfind++;
 		/* dirbuf = ".../.../.../" */
-		dirbuf = xstrndup(command, basecmd - command);
+		dirbuf = xstrndup(command, pfind - command);
 # if ENABLE_FEATURE_USERNAME_COMPLETION
 		if (dirbuf[0] == '~')   /* ~/... or ~user/... */
 			dirbuf = username_path_completion(dirbuf);
 # endif
 		path1[0] = dirbuf;
 	}
-	baselen = strlen(basecmd);
+	pf_len = strlen(pfind);
 
-	if (type == FIND_EXE_ONLY && !dirbuf) {
 # if ENABLE_FEATURE_SH_STANDALONE && NUM_APPLETS != 1
+	if (type == FIND_EXE_ONLY && !dirbuf) {
 		const char *p = applet_names;
+
 		while (*p) {
-			if (strncmp(basecmd, p, baselen) == 0)
+			if (strncmp(pfind, p, pf_len) == 0)
 				add_match(xstrdup(p));
 			while (*p++ != '\0')
 				continue;
 		}
-# endif
-# if ENABLE_SHELL_ASH || ENABLE_SHELL_HUSH
-		if (state->get_exe_name) {
-			i = 0;
-			for (;;) {
-				const char *b = state->get_exe_name(i++);
-				if (!b)
-					break;
-				if (strncmp(basecmd, b, baselen) == 0)
-					add_match(xstrdup(b));
-			}
-		}
-# endif
 	}
+# endif
 
 	for (i = 0; i < npaths; i++) {
 		DIR *dir;
 		struct dirent *next;
 		struct stat st;
 		char *found;
-		const char *lpath;
 
-		if (paths[i] == NULL) { /* path_parse()'s last component? */
-			/* in PATH completion, current dir's subdir names
-			 * can be completions (but only subdirs, not files).
-			 */
-			type = FIND_DIR_ONLY;
-			paths[i] = (char *)".";
-		}
-
-		lpath = *paths[i] ? paths[i] : ".";
-		dir = opendir(lpath);
+		dir = opendir(paths[i]);
 		if (!dir)
 			continue; /* don't print an error */
 
@@ -912,13 +834,13 @@ static NOINLINE unsigned complete_cmd_dir_file(const char *command, int type)
 			const char *name_found = next->d_name;
 
 			/* .../<tab>: bash 3.2.0 shows dotfiles, but not . and .. */
-			if (!basecmd[0] && DOT_OR_DOTDOT(name_found))
+			if (!pfind[0] && DOT_OR_DOTDOT(name_found))
 				continue;
 			/* match? */
-			if (strncmp(basecmd, name_found, baselen) != 0)
+			if (!is_prefixed_with(name_found, pfind))
 				continue; /* no */
 
-			found = concat_path_file(lpath, name_found);
+			found = concat_path_file(paths[i], name_found);
 			/* NB: stat() first so that we see is it a directory;
 			 * but if that fails, use lstat() so that
 			 * we still match dangling links */
@@ -931,9 +853,6 @@ static NOINLINE unsigned complete_cmd_dir_file(const char *command, int type)
 			strcpy(found, name_found);
 
 			if (S_ISDIR(st.st_mode)) {
-				/* skip directories if searching PATH */
-				if (type == FIND_EXE_ONLY && !dirbuf)
-					goto cont;
 				/* name is a directory, add slash */
 				found[len] = '/';
 				found[len + 1] = '\0';
@@ -957,7 +876,7 @@ static NOINLINE unsigned complete_cmd_dir_file(const char *command, int type)
 	}
 	free(dirbuf);
 
-	return baselen;
+	return pf_len;
 }
 
 /* build_match_prefix:
@@ -1113,7 +1032,7 @@ static NOINLINE int build_match_prefix(char *match_buf)
 		continue;
 	for (--i; i >= 0; i--) {
 		int cur = int_buf[i];
-		if (cur == ' ' || cur == '<' || cur == '>' || cur == '|' || cur == '&' || cur == '=') {
+		if (cur == ' ' || cur == '<' || cur == '>' || cur == '|' || cur == '&') {
 			remove_chunk(int_buf, 0, i + 1);
 			break;
 		}
@@ -1167,7 +1086,7 @@ static void showfiles(void)
 			);
 		}
 		if (ENABLE_UNICODE_SUPPORT)
-			puts(printable_string(matches[n]));
+			puts(printable_string(NULL, matches[n]));
 		else
 			puts(matches[n]);
 	}
@@ -1175,16 +1094,7 @@ static void showfiles(void)
 
 static const char *is_special_char(char c)
 {
-	// {: It's mandatory to escape { only if entire name is "{"
-	// (otherwise it's not special. Example: file named "{ "
-	// can be escaped simply as "{\ "; "{a" or "a{" need no escaping),
-	// or if shell supports brace expansion
-	// (ash doesn't, hush optionally does).
-	// (): unlike {, shell treats () specially even in contexts
-	// where they clearly are not valid (e.g. "echo )" is an error).
-	// #: needs escaping to not start a shell comment.
-	return strchr(" `'\"\\#$~?*[{()&;|<>", c);
-	// Used to also have %^=+}]: but not necessary to escape?
+	return strchr(" `\"#$%^&*()=+{}[]:;'|\\<>", c);
 }
 
 static char *quote_special_chars(char *found)
@@ -1365,7 +1275,7 @@ static NOINLINE void input_tab(smallint *lastWasTab)
 			strcpy(&command[cursor_mb], chosen_match + match_pfx_len);
 			len = load_string(command);
 			/* add match and tail */
-			stpcpy(stpcpy(&command[cursor_mb], chosen_match + match_pfx_len), match_buf);
+			sprintf(&command[cursor_mb], "%s%s", chosen_match + match_pfx_len, match_buf);
 			command_len = load_string(command);
 			/* write out the matched command */
 			/* paranoia: load_string can return 0 on conv error,
@@ -1464,20 +1374,6 @@ void FAST_FUNC show_history(const line_input_t *st)
 }
 
 # if ENABLE_FEATURE_EDITING_SAVEHISTORY
-void FAST_FUNC free_line_input_t(line_input_t *n)
-{
-	if (n) {
-		int i = n->cnt_history;
-		while (i > 0)
-			free(n->history[--i]);
-		free(n);
-	}
-}
-# else
-/* #defined to free() in libbb.h */
-# endif
-
-# if ENABLE_FEATURE_EDITING_SAVEHISTORY
 /* We try to ensure that concurrent additions to the history
  * do not overwrite each other.
  * Otherwise shell users get unhappy.
@@ -1485,6 +1381,14 @@ void FAST_FUNC free_line_input_t(line_input_t *n)
  * History file is trimmed lazily, when it grows several times longer
  * than configured MAX_HISTORY lines.
  */
+
+static void free_line_input_t(line_input_t *n)
+{
+	int i = n->cnt_history;
+	while (i > 0)
+		free(n->history[--i]);
+	free(n);
+}
 
 /* state->flags is already checked to be nonzero */
 static void load_history(line_input_t *st_parm)
@@ -1556,7 +1460,7 @@ void save_history(line_input_t *st)
 {
 	FILE *fp;
 
-	if (!st || !st->hist_file)
+	if (!st->hist_file)
 		return;
 	if (st->cnt_history <= st->cnt_history_in_file)
 		return;
@@ -1804,7 +1708,7 @@ vi_back_motion(void)
 			input_backward(1);
 	}
 }
-#endif /* ENABLE_FEATURE_EDITING_VI */
+#endif
 
 /* Modelled after bash 4.0 behavior of Ctrl-<arrow> */
 static void ctrl_left(void)
@@ -1900,12 +1804,12 @@ static void ask_terminal(void)
 	pfd.events = POLLIN;
 	if (safe_poll(&pfd, 1, 0) == 0) {
 		S.sent_ESC_br6n = 1;
-		fputs_stdout(ESC"[6n");
+		fputs(ESC"[6n", stdout);
 		fflush_all(); /* make terminal see it ASAP! */
 	}
 }
 #else
-# define ask_terminal() ((void)0)
+#define ask_terminal() ((void)0)
 #endif
 
 /* Note about multi-line PS1 (e.g. "\n\w \u@\h\n> ") and prompt redrawing:
@@ -1946,7 +1850,9 @@ static void parse_and_put_prompt(const char *prmt_ptr)
 {
 	int prmt_size = 0;
 	char *prmt_mem_ptr = xzalloc(1);
+# if ENABLE_USERNAME_OR_HOMEDIR
 	char *cwd_buf = NULL;
+# endif
 	char flg_not_length = '[';
 	char cbuf[2];
 
@@ -2013,9 +1919,11 @@ static void parse_and_put_prompt(const char *prmt_ptr)
 				c = *prmt_ptr++;
 
 				switch (c) {
+# if ENABLE_USERNAME_OR_HOMEDIR
 				case 'u':
-					pbuf = (char*)get_username_str();
+					pbuf = user_buf ? user_buf : (char*)"";
 					break;
+# endif
 				case 'H':
 				case 'h':
 					pbuf = free_me = safe_gethostname();
@@ -2033,24 +1941,18 @@ static void parse_and_put_prompt(const char *prmt_ptr)
 					strftime_HHMMSS(timebuf, sizeof(timebuf), NULL)[-3] = '\0';
 					pbuf = timebuf;
 					break;
+# if ENABLE_USERNAME_OR_HOMEDIR
 				case 'w': /* current dir */
 				case 'W': /* basename of cur dir */
 					if (!cwd_buf) {
-						const char *home;
-# if EDITING_HAS_sh_get_var
-						cwd_buf = state && state->sh_get_var
-							? xstrdup(state->sh_get_var("PWD"))
-							: xrealloc_getcwd_or_warn(NULL);
-# else
 						cwd_buf = xrealloc_getcwd_or_warn(NULL);
-# endif
 						if (!cwd_buf)
 							cwd_buf = (char *)bb_msg_unknown;
-						else if ((home = get_homedir_or_NULL()) != NULL && home[0]) {
+						else if (home_pwd_buf[0]) {
 							char *after_home_user;
 
 							/* /home/user[/something] -> ~[/something] */
-							after_home_user = is_prefixed_with(cwd_buf, home);
+							after_home_user = is_prefixed_with(cwd_buf, home_pwd_buf);
 							if (after_home_user
 							 && (*after_home_user == '/' || *after_home_user == '\0')
 							) {
@@ -2066,6 +1968,7 @@ static void parse_and_put_prompt(const char *prmt_ptr)
 					if (cp)
 						pbuf = (char*)cp + 1;
 					break;
+# endif
 // bb_process_escape_sequence does this now:
 //				case 'e': case 'E':     /* \e \E = \033 */
 //					c = '\033';
@@ -2106,28 +2009,23 @@ static void parse_and_put_prompt(const char *prmt_ptr)
 			if (c == '\n')
 				cmdedit_prmt_len = 0;
 			else if (flg_not_length != ']') {
-# if ENABLE_UNICODE_SUPPORT
-				if (n == 1) {
-					/* Only count single-byte characters and the first of multi-byte characters */
-					if ((unsigned char)*pbuf < 0x80  /* single byte character */
-					 || (unsigned char)*pbuf >= 0xc0 /* first of multi-byte characters */
-					) {
-						cmdedit_prmt_len += n;
-					}
-				} else {
-					cmdedit_prmt_len += unicode_strwidth(pbuf);
-				}
-# else
+#if 0 /*ENABLE_UNICODE_SUPPORT*/
+/* Won't work, pbuf is one BYTE string here instead of an one Unicode char string. */
+/* FIXME */
+				cmdedit_prmt_len += unicode_strwidth(pbuf);
+#else
 				cmdedit_prmt_len += n;
-# endif
+#endif
 			}
 		}
 		prmt_mem_ptr = strcat(xrealloc(prmt_mem_ptr, prmt_size+1), pbuf);
 		free(free_me);
 	} /* while */
 
+# if ENABLE_USERNAME_OR_HOMEDIR
 	if (cwd_buf != (char *)bb_msg_unknown)
 		free(cwd_buf);
+# endif
 	/* see comment (above this function) about multiline prompt redrawing */
 	cmdedit_prompt = prompt_last_line = prmt_mem_ptr;
 	prmt_ptr = strrchr(cmdedit_prompt, '\n');
@@ -2135,7 +2033,7 @@ static void parse_and_put_prompt(const char *prmt_ptr)
 		prompt_last_line = prmt_ptr + 1;
 	put_prompt();
 }
-#endif /* FEATURE_EDITING_FANCY_PROMPT */
+#endif
 
 #if ENABLE_FEATURE_EDITING_WINCH
 static void cmdedit_setwidth(void)
@@ -2173,41 +2071,17 @@ static int lineedit_read_key(char *read_key_buffer, int timeout)
 #endif
 
 	fflush_all();
-	for (;;) {
+	while (1) {
 		/* Wait for input. TIMEOUT = -1 makes read_key wait even
 		 * on nonblocking stdin, TIMEOUT = 50 makes sure we won't
 		 * insist on full MB_CUR_MAX buffer to declare input like
 		 * "\xff\n",pause,"ls\n" invalid and thus won't lose "ls".
 		 *
-		 * If LI_INTERRUPTIBLE, return -1 if got EINTR in poll()
-		 * inside read_key, or if bb_got_signal != 0 (IOW: if signal
-		 * arrived before poll() is reached).
-		 *
 		 * Note: read_key sets errno to 0 on success.
 		 */
-		for (;;) {
-			if ((state->flags & LI_INTERRUPTIBLE) && bb_got_signal) {
-				errno = EINTR;
-				return -1;
-			}
-//FIXME: still races here with signals, but small window to poll() inside read_key
-			IF_FEATURE_EDITING_WINCH(S.ok_to_redraw = 1;)
-			/* errno = 0; - read_key does this itself */
-			ic = read_key(STDIN_FILENO, read_key_buffer, timeout);
-			IF_FEATURE_EDITING_WINCH(S.ok_to_redraw = 0;)
-			if (errno != EINTR)
-				break;
-			if (state->flags & LI_INTERRUPTIBLE) {
-				/* LI_INTERRUPTIBLE bails out on EINTR,
-				 * but nothing really guarantees that bb_got_signal
-				 * is nonzero. Follow the least surprise principle:
-				 */
-				if (bb_got_signal == 0)
-					bb_got_signal = 255;
-				goto ret;
-			}
-		}
-
+		IF_FEATURE_EDITING_WINCH(S.ok_to_redraw = 1;)
+		ic = read_key(STDIN_FILENO, read_key_buffer, timeout);
+		IF_FEATURE_EDITING_WINCH(S.ok_to_redraw = 0;)
 		if (errno) {
 #if ENABLE_UNICODE_SUPPORT
 			if (errno == EAGAIN && unicode_idx != 0)
@@ -2275,7 +2149,7 @@ static int lineedit_read_key(char *read_key_buffer, int timeout)
 #endif
 		break;
 	}
- ret:
+
 	return ic;
 }
 
@@ -2370,7 +2244,7 @@ static int32_t reverse_i_search(int timeout)
 			}
 
 			/* Append this char */
-# if ENABLE_UNICODE_SUPPORT
+#if ENABLE_UNICODE_SUPPORT
 			if (unicode_status == UNICODE_ON) {
 				mbstate_t mbstate = { 0 };
 				char buf[MB_CUR_MAX + 1];
@@ -2381,7 +2255,7 @@ static int32_t reverse_i_search(int timeout)
 						strcpy(match_buf + match_buf_len, buf);
 				}
 			} else
-# endif
+#endif
 			if (match_buf_len < sizeof(match_buf) - 1) {
 				match_buf[match_buf_len] = ic;
 				match_buf[match_buf_len + 1] = '\0';
@@ -2433,18 +2307,6 @@ static int32_t reverse_i_search(int timeout)
 
 	return ic;
 }
-#endif /* ENABLE_FEATURE_REVERSE_SEARCH */
-
-#if ENABLE_FEATURE_EDITING_WINCH
-static void sigaction2(int sig, struct sigaction *act)
-{
-	// Grr... gcc 8.1.1:
-	// "passing argument 3 to restrict-qualified parameter aliases with argument 2"
-	// dance around that...
-	struct sigaction *oact FIX_ALIASING;
-	oact = act;
-	sigaction(sig, act, oact);
-}
 #endif
 
 /* maxsize must be >= 2.
@@ -2470,10 +2332,6 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 	char read_key_buffer[KEYCODE_BUFFER_SIZE];
 
 	INIT_S();
-	//command_len = 0; - done by INIT_S()
-	//cmdedit_y = 0;  /* quasireal y, not true if line > xt*yt */
-	cmdedit_termw = 80;
-	IF_FEATURE_EDITING_VI(delptr = delbuf;)
 
 	n = get_termios_and_make_raw(STDIN_FILENO, &new_settings, &initial_settings, 0
 		| TERMIOS_CLEAR_ISIG /* turn off INTR (ctrl-C), QUIT, SUSP */
@@ -2511,17 +2369,18 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 		timeout = st->timeout;
 	}
 #if MAX_HISTORY > 0
-	if (state->flags & DO_HISTORY) {
 # if ENABLE_FEATURE_EDITING_SAVEHISTORY
-		if (state->hist_file)
-			if (state->cnt_history == 0)
-				load_history(state);
+	if (state->hist_file)
+		if (state->cnt_history == 0)
+			load_history(state);
 # endif
+	if (state->flags & DO_HISTORY)
 		state->cur_history = state->cnt_history;
-	}
 #endif
 
 	/* prepare before init handlers */
+	cmdedit_y = 0;  /* quasireal y, not true if line > xt*yt */
+	command_len = 0;
 #if ENABLE_UNICODE_SUPPORT
 	command_ps = xzalloc(maxsize * sizeof(command_ps[0]));
 #else
@@ -2531,6 +2390,18 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 #define command command_must_not_be_used
 
 	tcsetattr_stdin_TCSANOW(&new_settings);
+
+#if ENABLE_USERNAME_OR_HOMEDIR
+	{
+		struct passwd *entry;
+
+		entry = getpwuid(geteuid());
+		if (entry) {
+			user_buf = xstrdup(entry->pw_name);
+			home_pwd_buf = xstrdup(entry->pw_dir);
+		}
+	}
+#endif
 
 #if 0
 	for (i = 0; i <= state->max_history; i++)
@@ -2548,7 +2419,7 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 	/* Install window resize handler (NB: after *all* init is complete) */
 	S.SIGWINCH_handler.sa_handler = win_changed;
 	S.SIGWINCH_handler.sa_flags = SA_RESTART;
-	sigaction2(SIGWINCH, &S.SIGWINCH_handler);
+	sigaction(SIGWINCH, &S.SIGWINCH_handler, &S.SIGWINCH_handler);
 #endif
 	read_key_buffer[0] = 0;
 	while (1) {
@@ -2978,7 +2849,6 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 		 * before it comes in. UGLY!
 		 */
 		usleep(20*1000);
-// MAYBE? tcflush(STDIN_FILENO, TCIFLUSH); /* flushes data received but not read */
 	}
 #endif
 
@@ -3024,7 +2894,7 @@ int FAST_FUNC read_line_input(line_input_t *st, const char *prompt, char *comman
 #undef read_line_input
 int FAST_FUNC read_line_input(const char* prompt, char* command, int maxsize)
 {
-	fputs_stdout(prompt);
+	fputs(prompt, stdout);
 	fflush_all();
 	if (!fgets(command, maxsize, stdin))
 		return -1;

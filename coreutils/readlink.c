@@ -7,7 +7,7 @@
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
 //config:config READLINK
-//config:	bool "readlink (4 kb)"
+//config:	bool "readlink (3.6 kb)"
 //config:	default y
 //config:	help
 //config:	This program reads a symbolic link and returns the name
@@ -96,5 +96,5 @@ int readlink_main(int argc UNUSED_PARAM, char **argv)
 	printf((opt & 2) ? "%s" : "%s\n", buf);
 	free(buf);
 
-	fflush_stdout_and_exit_SUCCESS();
+	fflush_stdout_and_exit(EXIT_SUCCESS);
 }
