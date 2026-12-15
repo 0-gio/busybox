@@ -25,8 +25,7 @@
 #include "common.h"
 #include <net/if.h>
 
-int FAST_FUNC udhcp_read_interface(const char *interface, int *ifindex,
-		uint32_t *nip, uint8_t *mac, uint16_t *mtu)
+int FAST_FUNC udhcp_read_interface(const char *interface, int *ifindex, uint32_t *nip, uint8_t *mac)
 {
 	/* char buffer instead of bona-fide struct avoids aliasing warning */
 	char ifr_buf[sizeof(struct ifreq)];
@@ -71,15 +70,6 @@ int FAST_FUNC udhcp_read_interface(const char *interface, int *ifindex,
 			mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 	}
 
-	if (mtu) {
-		if (ioctl_or_warn(fd, SIOCGIFMTU, ifr) != 0) {
-			close(fd);
-			return -1;
-		}
-		log1("Adapter mtu %d", ifr->ifr_mtu);
-		*mtu = ifr->ifr_mtu;
-	}
-
 	close(fd);
 	return 0;
 }
@@ -90,7 +80,6 @@ int FAST_FUNC udhcp_listen_socket(/*uint32_t ip,*/ int port, const char *inf)
 {
 	int fd;
 	struct sockaddr_in addr;
-	char *colon;
 
 	log1("Opening listen socket on *:%d %s", port, inf);
 	fd = xsocket(PF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -99,16 +88,9 @@ int FAST_FUNC udhcp_listen_socket(/*uint32_t ip,*/ int port, const char *inf)
 	if (setsockopt_broadcast(fd) == -1)
 		bb_perror_msg_and_die("SO_BROADCAST");
 
-	/* SO_BINDTODEVICE doesn't work on ethernet aliases (ethN:M) */
-	colon = strrchr(inf, ':');
-	if (colon)
-		*colon = '\0';
-
+	/* NB: bug 1032 says this doesn't work on ethernet aliases (ethN:M) */
 	if (setsockopt_bindtodevice(fd, inf))
 		xfunc_die(); /* warning is already printed */
-
-	if (colon)
-		*colon = ':';
 
 	memset(&addr, 0, sizeof(addr));
 	addr.sin_family = AF_INET;

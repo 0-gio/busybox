@@ -1,12 +1,18 @@
 /* vi: set sw=4 ts=4: */
 /*
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
+ * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
+
+//usage:#define login_trivial_usage
+//usage:       "[-p] [-h HOST] [[-f] USER]"
+//usage:#define login_full_usage "\n\n"
+//usage:       "Begin a new session on the system\n"
+//usage:     "\n	-f	Don't authenticate (user already authenticated)"
+//usage:     "\n	-h	Name of the remote host"
+//usage:     "\n	-p	Preserve environment"
+
 #include "libbb.h"
 #include <syslog.h>
-#if ENABLE_FEATURE_UTMP
-# include <utmp.h> /* USER_PROCESS */
-#endif
 #include <sys/resource.h>
 
 #if ENABLE_SELINUX
@@ -26,10 +32,6 @@ static const struct pam_conv conv = {
 	misc_conv,
 	NULL
 };
-#endif
-
-#if ENABLE_FEATURE_TELNETD_CLIENT_TO_ENV && defined(SECURITY_NOTIFY)
-#include <libptcsrv.h>
 #endif
 
 enum {
@@ -128,7 +130,7 @@ static void run_login_script(struct passwd *pw, char *full_tty)
 		xsetenv("LOGIN_UID", utoa(pw->pw_uid));
 		xsetenv("LOGIN_GID", utoa(pw->pw_gid));
 		xsetenv("LOGIN_SHELL", pw->pw_shell);
-		spawn_and_wait(t_argv);	/* NOMMU-friendly */
+		spawn_and_wait(t_argv); /* NOMMU-friendly */
 		unsetenv("LOGIN_TTY");
 		unsetenv("LOGIN_USER");
 		unsetenv("LOGIN_UID");
@@ -205,7 +207,6 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 	};
 	char *fromhost;
 	char username[USERNAME_SIZE];
-	const char *shell;
 	int run_by_root;
 	unsigned opt;
 	int count = 0;
@@ -221,10 +222,7 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 	const char *failed_msg;
 	struct passwd pwdstruct;
 	char pwdbuf[256];
-#endif
-#if ENABLE_FEATURE_TELNETD_CLIENT_TO_ENV
-	char *telnet_addr;
-	char *telnet_port;
+	char **pamenv;
 #endif
 
 	username[0] = '\0';
@@ -253,7 +251,7 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 
 	/* Let's find out and memorize our tty */
 	if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) || !isatty(STDERR_FILENO))
-		return EXIT_FAILURE;		/* Must be a terminal */
+		return EXIT_FAILURE;  /* Must be a terminal */
 	full_tty = xmalloc_ttyname(STDIN_FILENO);
 	if (!full_tty)
 		full_tty = xstrdup("UNKNOWN");
@@ -265,16 +263,6 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 		fromhost = xasprintf(" on '%s'", short_tty);
 	}
 
-#if ENABLE_FEATURE_TELNETD_CLIENT_TO_ENV
-	telnet_addr = xstrdup(getenv("TELNET_ADDR"));
-	telnet_port = xstrdup(getenv("TELNET_PORT"));
-	/* telnetd can't use login with -p, so why bother?
-	if (opt & LOGIN_OPT_p) {
-		unsetenv("TELNET_ADDR");
-		unsetenv("TELNET_PORT");
-	} */
-#endif
-
 	/* Was breaking "login <username>" from shell command line: */
 	/*bb_setpgrp();*/
 
@@ -282,7 +270,7 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 
 	while (1) {
 		/* flush away any type-ahead (as getty does) */
-		ioctl(0, TCFLSH, TCIFLUSH);
+		tcflush(0, TCIFLUSH);
 
 		if (!username[0])
 			get_username_or_die(username, sizeof(username));
@@ -298,6 +286,14 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 		if (pamret != PAM_SUCCESS) {
 			failed_msg = "set_item(TTY)";
 			goto pam_auth_failed;
+		}
+		/* set RHOST */
+		if (opt_host) {
+			pamret = pam_set_item(pamh, PAM_RHOST, opt_host);
+			if (pamret != PAM_SUCCESS) {
+				failed_msg = "set_item(RHOST)";
+				goto pam_auth_failed;
+			}
 		}
 		pamret = pam_authenticate(pamh, 0);
 		if (pamret != PAM_SUCCESS) {
@@ -342,13 +338,6 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 			failed_msg = "setcred";
 			goto pam_auth_failed;
 		}
-#if ENABLE_FEATURE_TELNETD_CLIENT_TO_ENV && defined(SECURITY_NOTIFY)
-		if (telnet_addr) {
-			SEND_PTCSRV_EVENT(PROTECTION_SERVICE_TELNET,
-				RPT_SUCCESS, telnet_addr,
-				"(PAM) From busybox telnet , LOGIN SUCCESS");
-		}
-#endif
 		break; /* success, continue login process */
 
  pam_auth_failed:
@@ -378,32 +367,21 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 			break;
  fake_it:
 		/* authorization takes place here */
-		if (correct_password(pw)) {
-#if ENABLE_FEATURE_TELNETD_CLIENT_TO_ENV && defined(SECURITY_NOTIFY)
-			if (telnet_addr) {
-				SEND_PTCSRV_EVENT(PROTECTION_SERVICE_TELNET,
-					RPT_SUCCESS, telnet_addr,
-					"(NOT PAM) From busybox telnet , LOGIN SUCCESS");
-			}
-#endif
+		if (correct_password(pw))
 			break;
-		}
 #endif /* ENABLE_PAM */
  auth_failed:
 		opt &= ~LOGIN_OPT_f;
-		bb_do_delay(FAIL_DELAY);
+		bb_do_delay(LOGIN_FAIL_DELAY);
 		/* TODO: doesn't sound like correct English phrase to me */
 		puts("Login incorrect");
-#if ENABLE_FEATURE_TELNETD_CLIENT_TO_ENV && defined(SECURITY_NOTIFY)
-		if (telnet_addr) {
-			SEND_PTCSRV_EVENT(PROTECTION_SERVICE_TELNET,
-				RPT_FAIL, telnet_addr,
-				"From busybox telnet , LOGIN FAIL");
-		}
-#endif
 		if (++count == 3) {
 			syslog(LOG_WARNING, "invalid password for '%s'%s",
 						username, fromhost);
+
+			if (ENABLE_FEATURE_CLEAN_UP)
+				free(fromhost);
+
 			return EXIT_FAILURE;
 		}
 		username[0] = '\0';
@@ -429,21 +407,27 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 		run_login_script(pw, full_tty);
 
 	change_identity(pw);
-	shell = pw->pw_shell;
-	if (!shell || !shell[0])
-		shell = DEFAULT_SHELL;
-	setup_environment(shell,
+	setup_environment(pw->pw_shell,
 			(!(opt & LOGIN_OPT_p) * SETUP_ENV_CLEARENV) + SETUP_ENV_CHANGEENV,
 			pw);
-#if ENABLE_FEATURE_TELNETD_CLIENT_TO_ENV
-	if (telnet_addr)
-		putenv(xasprintf("%s=%s %s", "TELNET_CLIENT", telnet_addr, telnet_port ? : ""));
+
+#if ENABLE_PAM
+	/* Modules such as pam_env will setup the PAM environment,
+	 * which should be copied into the new environment. */
+	pamenv = pam_getenvlist(pamh);
+	if (pamenv) while (*pamenv) {
+		putenv(*pamenv);
+		pamenv++;
+	}
 #endif
 
 	motd();
 
 	if (pw->pw_uid == 0)
 		syslog(LOG_INFO, "root login%s", fromhost);
+
+	if (ENABLE_FEATURE_CLEAN_UP)
+		free(fromhost);
 
 	/* well, a simple setexeccon() here would do the job as well,
 	 * but let's play the game for now */
@@ -471,7 +455,7 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 	signal(SIGINT, SIG_DFL);
 
 	/* Exec login shell with no additional parameters */
-	run_shell(shell, 1, NULL, NULL);
+	run_shell(pw->pw_shell, 1, NULL, NULL);
 
 	/* return EXIT_FAILURE; - not reached */
 }
