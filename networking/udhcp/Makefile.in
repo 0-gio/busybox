@@ -38,11 +38,6 @@ CONFIG_UDHCP_SHARED=n
 endif
 endif
 
-# fix Bug 53657: Russia require dhcpc discover packet add the 50 option from the 2nd discover.
-ifdef EN_DHCPC_DISCOVER_REQ_IP
-EXTRA_CFLAGS += -DEN_DHCPC_DISCOVER_REQ_IP
-endif
-
 UDHCP-y:=
 UDHCP-$(CONFIG_UDHCP_SHARED)    += common.c options.c packet.c pidfile.c \
 				   signalpipe.c socket.c

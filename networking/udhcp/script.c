@@ -312,7 +312,7 @@ int sendRegisterMsg(int sockfd, tp_ipc_module_id mid, int msgType)
 	int len = 0;	
 	UINT32 type = 0;	
 	UINT8 buf[8] = {0};		
-	type = (msgType == IPC_REGISTER) ? 0xFFFFFFFF : 0xEEEEEEEE;
+	type = (msgType == IPC_REGISTER) ? 0xFFFFFFFF : 0x0;
 	*(UINT32*)buf = type;	
 	*(UINT32*)(buf + 4) = mid;	
 	len = send(sockfd, buf, 8, 0);	
@@ -361,14 +361,7 @@ void dhcp_ipc_fork(int module_id)
 			if (cmd > 0) /*cmd 的值大于0*/
 			{
 				ipc_msg("cmd = %d", cmd);
-				if (DHCPC_UNREG_SOCKET == cmd)
-				{
-					unregisterMid();
-				}
-				else
-				{
 				udhcp_sp_ipc_inform(cmd);
-			}
 			}
 			sleep(1);
 		}

@@ -22,8 +22,7 @@ typedef enum
 	DHCPC_RELEASE,
 	DHCPC_UNICAST_RENEW, /* addeb by tiger 20090304, for unicast and broadcast mode change */
 	DHCPC_BROADCAST_RENEW,
-	DHCPC_MAC_CLONE,
-	DHCPC_UNREG_SOCKET	 /* added by clw 2013-12-31, for letting udhcpc process disconnect socket from ipc */
+	DHCPC_MAC_CLONE
 }DHCP_CLIENT_IPC_CMD;
 
 

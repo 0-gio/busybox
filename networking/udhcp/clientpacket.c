@@ -148,16 +148,10 @@ int send_discover(unsigned long xid, unsigned long requested)
 	init_packet(&packet, DHCPDISCOVER);
 	packet.xid = xid;
 
-	/*!Bug 53657: Russia requires after successful dhcp connecttion new discover should contain option 50 */
-	#ifdef EN_DHCPC_DISCOVER_REQ_IP
-	if (requested)
-		add_simple_option(packet.options, DHCP_REQUESTED_IP, requested);
-	#else
 	/* 080424, del by lsz, cauz some server may ignore our request with an requested ip */
 	#if 0
 	if (requested)
 		add_simple_option(packet.options, DHCP_REQUESTED_IP, requested);
-	#endif
 	#endif
 	
 	add_requests(&packet);
