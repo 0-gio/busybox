@@ -15,7 +15,7 @@
  *    may be used to endorse or promote products derived from this software
  *    without specific prior written permission.
  *
- * THIS SOFTWARE IS PROVIDED BY JULIE HAUGH AND CONTRIBUTORS ''AS IS'' AND
+ * THIS SOFTWARE IS PROVIDED BY JULIE HAUGH AND CONTRIBUTORS ``AS IS'' AND
  * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
  * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
  * ARE DISCLAIMED.  IN NO EVENT SHALL JULIE HAUGH OR CONTRIBUTORS BE LIABLE
@@ -27,47 +27,67 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+
+#include <stdio.h>
+#include <errno.h>
+#include <unistd.h>
+#include <string.h>
+#include <stdlib.h>
+#include <syslog.h>
+#include <ctype.h>
 #include "libbb.h"
 
-void FAST_FUNC setup_environment(const char *shell, int flags, const struct passwd *pw)
+
+
+#define DEFAULT_LOGIN_PATH      "/bin:/usr/bin"
+#define DEFAULT_ROOT_LOGIN_PATH "/usr/sbin:/bin:/usr/bin:/sbin"
+
+static void xsetenv ( const char *key, const char *value )
 {
-	if (!shell || !shell[0])
-		shell = DEFAULT_SHELL;
+	    if ( setenv ( key, value, 1 ))
+				bb_error_msg_and_die (bb_msg_memory_exhausted);
+}
 
-	/* Change the current working directory to be the home directory
-	 * of the user */
-	if (flags & SETUP_ENV_CHDIR) {
-		if (chdir_or_warn(pw->pw_dir) != 0) {
-			xchdir((flags & SETUP_ENV_TO_TMP) ? "/tmp" : "/");
-		}
-	}
-
-	if (flags & SETUP_ENV_CLEARENV) {
+void setup_environment ( const char *shell, int loginshell, int changeenv, const struct passwd *pw )
+{
+	if ( loginshell ) {
 		const char *term;
-
-		/* Leave TERM unchanged. Set HOME, SHELL, USER, LOGNAME, PATH.
-		 * Unset all other environment variables.  */
-		term = getenv("TERM");
-		clearenv();
-		if (term)
-			xsetenv("TERM", term);
-		xsetenv("PATH", (pw->pw_uid ? bb_default_path : bb_default_root_path));
-		goto shortcut;
-		// No, gcc (4.2.1) is not clever enough to do it itself.
-		//xsetenv("USER",    pw->pw_name);
-		//xsetenv("LOGNAME", pw->pw_name);
-		//xsetenv("HOME",    pw->pw_dir);
-		//xsetenv("SHELL",   shell);
-	} else
-	if (flags & (SETUP_ENV_CHANGEENV|SETUP_ENV_CHANGEENV_LOGNAME)) {
-		/* Set HOME, SHELL, and if not becoming a super-user
-		 * or if SETUP_ENV_CHANGEENV_LOGNAME, USER and LOGNAME.  */
-		if ((flags & SETUP_ENV_CHANGEENV_LOGNAME) || pw->pw_uid != 0) {
- shortcut:
-			xsetenv("USER",    pw->pw_name);
-			xsetenv("LOGNAME", pw->pw_name);
+	
+		/* Change the current working directory to be the home directory
+		 * of the user.  It is a fatal error for this process to be unable
+		 * to change to that directory.  There is no "default" home
+		 * directory.
+		 * Some systems default to HOME=/
+		 */		 
+		if ( chdir ( pw-> pw_dir )) {
+			if ( chdir ( "/" )) {
+				syslog ( LOG_WARNING, "unable to cd to %s' for user %s'\n", pw-> pw_dir, pw-> pw_name );
+				bb_error_msg_and_die ( "cannot cd to home directory or /" );
+			}
+			fputs ( "warning: cannot change to home directory\n", stderr );
 		}
-		xsetenv("HOME",    pw->pw_dir);
-		xsetenv("SHELL",   shell);
+
+		/* Leave TERM unchanged.  Set HOME, SHELL, USER, LOGNAME, PATH.
+		   Unset all other environment variables.  */
+		term = getenv ("TERM");
+		clearenv ( );
+		if ( term )
+			xsetenv ( "TERM", term );
+		xsetenv ( "HOME",    pw-> pw_dir );
+		xsetenv ( "SHELL",   shell );
+		xsetenv ( "USER",    pw-> pw_name );
+		xsetenv ( "LOGNAME", pw-> pw_name );
+		xsetenv ( "PATH",    ( pw-> pw_uid ? DEFAULT_LOGIN_PATH : DEFAULT_ROOT_LOGIN_PATH ));
+	}
+	else if ( changeenv ) {
+		/* Set HOME, SHELL, and if not becoming a super-user,
+	   	   USER and LOGNAME.  */
+		xsetenv ( "HOME",  pw-> pw_dir );
+		xsetenv ( "SHELL", shell );
+		if  ( pw-> pw_uid ) {
+			xsetenv ( "USER",    pw-> pw_name );
+			xsetenv ( "LOGNAME", pw-> pw_name );
+		}
 	}
 }
+

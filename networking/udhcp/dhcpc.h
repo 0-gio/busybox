@@ -1,44 +1,32 @@
-/* vi: set sw=4 ts=4: */
-/*
- * Licensed under GPLv2, see file LICENSE in this source tree.
- */
-#ifndef UDHCP_DHCPC_H
-#define UDHCP_DHCPC_H 1
+/* dhcpc.h */
+#ifndef _DHCPC_H
+#define _DHCPC_H
 
-PUSH_AND_SET_FUNCTION_VISIBILITY_TO_HIDDEN
+#define INIT_SELECTING	0
+#define REQUESTING	1
+#define BOUND		2
+#define RENEWING	3
+#define REBINDING	4
+#define INIT_REBOOT	5
+#define RENEW_REQUESTED 6
+#define RELEASED	7
 
-struct client_data_t {
-	uint8_t client_mac[6];          /* Our mac address */
-	IF_FEATURE_UDHCP_PORT(uint16_t port;)
-	int ifindex;                    /* Index number of the interface to use */
-	uint32_t xid;
-	uint8_t opt_mask[256 / 8];      /* Bitmask of options to send (-O option) */
-// ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ TODO: DHCPv6 has 16-bit option numbers
-	const char *interface;          /* The name of the interface to use */
-	char *pidfile;                  /* Optionally store the process ID */
-	const char *script;             /* User script to run at dhcp events */
-	struct option_set *options;     /* list of DHCP options to send to server */
-	llist_t *envp;                  /* list of DHCP options used for env vars */
 
-	unsigned first_secs;
-	unsigned last_secs;
+struct client_config_t {
+	char foreground;		/* Do not fork */
+	char quit_after_lease;		/* Quit after obtaining lease */
+	char abort_if_no_lease;		/* Abort if no lease */
+	char background_if_no_lease;	/* Fork to background if no lease */
+	char *interface;		/* The name of the interface to use */
+	char *pidfile;			/* Optionally store the process ID */
+	char *script;			/* User script to run at dhcp events */
+	unsigned char *clientid;	/* Optional client id to use */
+	unsigned char *hostname;	/* Optional hostname to use */
+	int ifindex;			/* Index number of the interface to use */
+	unsigned char arp[6];		/* Our arp address */
+};
 
-	int sockfd;
-	smallint listen_mode;
-	smallint state;
-} FIX_ALIASING;
+extern struct client_config_t client_config;
 
-/* server_config sits in 1st half of bb_common_bufsiz1 */
-#define client_data (*(struct client_data_t*)(&bb_common_bufsiz1[COMMON_BUFSIZE / 2]))
-
-#if ENABLE_FEATURE_UDHCP_PORT
-#define CLIENT_PORT  (client_data.port)
-#define CLIENT_PORT6 (client_data.port)
-#else
-#define CLIENT_PORT  68
-#define CLIENT_PORT6 546
-#endif
-
-POP_SAVED_FUNCTION_VISIBILITY
 
 #endif

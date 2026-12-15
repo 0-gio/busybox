@@ -4,24 +4,34 @@
  *
  * Copyright (C) 2003  Manuel Novoa III  <mjn3@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
-#include "libbb.h"
 
 /* Attempt to fflush(stdout), and exit with an error code if stdout is
  * in an error state.
  */
-void FAST_FUNC fflush_stdout_and_exit(int retval)
-{
-	if (fflush(stdout))
-		bb_simple_perror_msg_and_die(bb_msg_standard_output);
-	xfunc_error_retval = retval;
-	/* In case we are in NOFORK applet. Do not exit() directly,
-	 * but use xfunc_die() */
-	xfunc_die();
-}
 
-void FAST_FUNC fflush_stdout_and_exit_SUCCESS(void)
+#include <stdio.h>
+#include <stdlib.h>
+#include <libbb.h>
+
+void bb_fflush_stdout_and_exit(int retval)
 {
-	fflush_stdout_and_exit(EXIT_SUCCESS);
+	if (fflush(stdout)) {
+		retval = bb_default_error_retval;
+	}
+	exit(retval);
 }

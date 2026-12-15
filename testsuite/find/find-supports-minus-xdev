@@ -1,3 +1,2 @@
-# FEATURE: CONFIG_FEATURE_FIND_XDEV
-
+# XFAIL
 busybox find . -xdev >/dev/null 2>&1

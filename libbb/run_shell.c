@@ -15,7 +15,7 @@
  *    may be used to endorse or promote products derived from this software
  *    without specific prior written permission.
  *
- * THIS SOFTWARE IS PROVIDED BY JULIE HAUGH AND CONTRIBUTORS ''AS IS'' AND
+ * THIS SOFTWARE IS PROVIDED BY JULIE HAUGH AND CONTRIBUTORS ``AS IS'' AND
  * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
  * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
  * ARE DISCLAIMED.  IN NO EVENT SHALL JULIE HAUGH OR CONTRIBUTORS BE LIABLE
@@ -27,76 +27,61 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+
+#include <stdio.h>
+#include <errno.h>
+#include <unistd.h>
+#include <string.h>
+#include <stdlib.h>
+#include <syslog.h>
+#include <ctype.h>
 #include "libbb.h"
-#if ENABLE_SELINUX
-#include <selinux/selinux.h>  /* for setexeccon  */
+#ifdef CONFIG_SELINUX
+#include <proc_secure.h>
 #endif
 
-#if ENABLE_SELINUX
-static security_context_t current_sid;
+/* Run SHELL, or DEFAULT_SHELL if SHELL is empty.
+   If COMMAND is nonzero, pass it to the shell with the -c option.
+   If ADDITIONAL_ARGS is nonzero, pass it to the shell as more
+   arguments.  */
 
-void FAST_FUNC renew_current_security_context(void)
-{
-	freecon(current_sid);  /* Release old context  */
-	getcon(&current_sid);  /* update */
-}
-void FAST_FUNC set_current_security_context(security_context_t sid)
-{
-	freecon(current_sid);  /* Release old context  */
-	current_sid = sid;
-}
-
+void run_shell ( const char *shell, int loginshell, const char *command, const char **additional_args
+#ifdef CONFIG_SELINUX
+	, security_id_t sid
 #endif
-
-/* Exec SHELL, or DEFAULT_SHELL if SHELL is "" or NULL.
- * If ADDITIONAL_ARGS is not NULL, pass them to the shell.
- */
-void FAST_FUNC exec_shell(const char *shell, int loginshell, const char **additional_args)
+)
 {
 	const char **args;
+	int argno = 1;
+	int additional_args_cnt = 0;
+	
+	for ( args = additional_args; args && *args; args++ )
+		additional_args_cnt++;
 
-	args = additional_args;
-	while (args && *args)
-		args++;
-
-	args = xzalloc(sizeof(args[0]) * (2 + (args - additional_args)));
-
-	if (!shell || !shell[0])
-		shell = DEFAULT_SHELL;
-
-	args[0] = bb_get_last_path_component_nostrip(shell);
-	if (loginshell)
-		args[0] = xasprintf("-%s", args[0]);
-	/*args[1] = NULL; - already is */
-	if (additional_args) {
-		int cnt = 0;
-		while (*additional_args)
-			args[++cnt] = *additional_args++;
+		args = (const char **) xmalloc (sizeof (char *) * ( 4  + additional_args_cnt ));
+		
+	args [0] = bb_get_last_path_component ( bb_xstrdup ( shell ));
+	
+	if ( loginshell ) {
+		char *args0;
+		bb_xasprintf ( &args0, "-%s", args [0] );
+		args [0] = args0;
 	}
-
-#if ENABLE_SELINUX
-	if (current_sid)
-		setexeccon(current_sid);
-	if (ENABLE_FEATURE_CLEAN_UP)
-		freecon(current_sid);
+    
+	if ( command ) {
+		args [argno++] = "-c";
+		args [argno++] = command;
+	}
+	if ( additional_args ) {
+		for ( ; *additional_args; ++additional_args )
+			args [argno++] = *additional_args;
+	}
+	args [argno] = 0;
+#ifdef CONFIG_SELINUX
+	if(sid)
+		execve_secure(shell, (char **) args, environ, sid);
+	else
 #endif
-	execv(shell, (char **) args);
-	bb_perror_msg_and_die("can't execute '%s'", shell);
-}
-
-void FAST_FUNC exec_login_shell(const char *shell)
-{
-	exec_shell(shell, 1, NULL);
-}
-
-/* Typical idiom for applets which exec *optional* PROG [ARGS] */
-void FAST_FUNC exec_prog_or_SHELL(char **argv)
-{
-	if (argv[0]) {
-		BB_EXECVP_or_die(argv);
-	}
-	/* Both users (nsenter and unshare) do indeed exec
-	 * a _login_ shell (with dash in argv[0])!
-	 */
-	exec_login_shell(getenv("SHELL"));
+	execv ( shell, (char **) args );
+	bb_perror_msg_and_die ( "cannot run %s", shell );
 }

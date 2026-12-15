@@ -3,222 +3,216 @@
  * Mini more implementation for busybox
  *
  * Copyright (C) 1995, 1996 by Bruce Perens <bruce@pixar.com>.
- * Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>
+ * Copyright (C) 1999-2003 by Erik Andersen <andersen@codepoet.org>
  *
  * Latest version blended together by Erik Andersen <andersen@codepoet.org>,
- * based on the original more implementation by Bruce, and code from the
+ * based on the original more implementation by Bruce, and code from the 
  * Debian boot-floppies team.
  *
  * Termios corrects by Vladimir Oleynik <dzo@simtreas.ru>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
-//config:config MORE
-//config:	bool "more (7.2 kb)"
-//config:	default y
-//config:	help
-//config:	more is a simple utility which allows you to read text one screen
-//config:	sized page at a time. If you want to read text that is larger than
-//config:	the screen, and you are using anything faster than a 300 baud modem,
-//config:	you will probably find this utility very helpful. If you don't have
-//config:	any need to reading text files, you can leave this disabled.
 
-//applet:IF_MORE(APPLET(more, BB_DIR_BIN, BB_SUID_DROP))
+#include <stdio.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
+#include "busybox.h"
 
-//kbuild:lib-$(CONFIG_MORE) += more.o
+static FILE *cin;
 
-//usage:#define more_trivial_usage
-//usage:       "[FILE]..."
-//usage:#define more_full_usage "\n\n"
-//usage:       "View FILE (or stdin) one screenful at a time"
-//usage:
-//usage:#define more_example_usage
-//usage:       "$ dmesg | more\n"
+#ifdef CONFIG_FEATURE_USE_TERMIOS
+#include <termios.h>
+#define setTermSettings(fd,argp) tcsetattr(fd,TCSANOW,argp)
+#define getTermSettings(fd,argp) tcgetattr(fd, argp);
 
-#include "libbb.h"
-#include "common_bufsiz.h"
+static struct termios initial_settings, new_settings;
 
-struct globals {
-	int tty_fileno;
-	unsigned terminal_width;
-	unsigned terminal_height;
-	struct termios initial_settings;
-} FIX_ALIASING;
-#define G (*(struct globals*)bb_common_bufsiz1)
-#define INIT_G() do { setup_common_bufsiz(); } while (0)
-
-static void get_wh(void)
+static void set_tty_to_initial_mode(void)
 {
-	/* never returns w, h <= 1 */
-	get_terminal_width_height(G.tty_fileno, &G.terminal_width, &G.terminal_height);
-	G.terminal_height -= 1;
+	setTermSettings(fileno(cin), &initial_settings);
 }
 
-static void tcsetattr_tty_TCSANOW(struct termios *settings)
+static void gotsig(int sig)
 {
-	tcsetattr(G.tty_fileno, TCSANOW, settings);
+	putchar('\n');
+	exit(EXIT_FAILURE);
 }
+#endif /* CONFIG_FEATURE_USE_TERMIOS */
 
-static void gotsig(int sig UNUSED_PARAM)
+
+static int terminal_width = 79;	/* not 80 in case terminal has linefold bug */
+static int terminal_height = 24;
+
+
+extern int more_main(int argc, char **argv)
 {
-	/* bb_putchar_stderr doesn't use stdio buffering,
-	 * therefore it is safe in signal handler */
-	bb_putchar_stderr('\n');
-	tcsetattr_tty_TCSANOW(&G.initial_settings);
-	_exit_FAILURE();
-}
+	int c, lines, input = 0;
+	int please_display_more_prompt = -1;
+	struct stat st;
+	FILE *file;
+	int len, page_height;
 
-#define CONVERTED_TAB_SIZE 8
+#if defined CONFIG_FEATURE_AUTOWIDTH && defined CONFIG_FEATURE_USE_TERMIOS
+	struct winsize win = { 0, 0, 0, 0 };
+#endif
 
-int more_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int more_main(int argc UNUSED_PARAM, char **argv)
-{
-	int c = c; /* for compiler */
-	int input = 0;
-	int spaces = 0;
-	int please_display_more_prompt;
-	FILE *tty;
+	argc--;
+	argv++;
 
-	INIT_G();
 
-	/* Parse options */
-	/* Accepted but ignored: */
-	/* -d	Display help instead of ringing bell */
-	/* -e   Exit immediately after writing the last line */
-	/* -f	Count logical lines (IOW: long lines are not folded) */
-	/* -l	Do not pause after any line containing a ^L (form feed) */
-	/* -s	Squeeze blank lines into one */
-	/* -u	Suppress underlining */
-	getopt32(argv, "deflsu");
-	argv += optind;
-
-	/* Another popular pager, most, detects when stdout
-	 * is not a tty and turns into cat. This makes sense. */
-	if (!isatty(STDOUT_FILENO))
-		return bb_cat(argv);
-	tty = fopen_for_read(CURRENT_TTY);
-	if (!tty)
-		return bb_cat(argv);
-
-	G.tty_fileno = fileno(tty);
-
-	/* Turn on unbuffered input; turn off echoing */
-	set_termios_to_raw(G.tty_fileno, &G.initial_settings, 0);
-	bb_signals(BB_FATAL_SIGS, gotsig);
+	/* not use inputing from terminal if usage: more > outfile */
+	if(isatty(fileno(stdout))) {
+		cin = fopen(CURRENT_TTY, "r");
+		if (!cin)
+			cin = bb_xfopen(CONSOLE_DEV, "r");
+		please_display_more_prompt = 0;
+#ifdef CONFIG_FEATURE_USE_TERMIOS
+		getTermSettings(fileno(cin), &initial_settings);
+		new_settings = initial_settings;
+		new_settings.c_lflag &= ~ICANON;
+		new_settings.c_lflag &= ~ECHO;
+#ifndef linux
+                /* Hmm, in linux c_cc[] not parsed if set ~ICANON */
+		new_settings.c_cc[VMIN] = 1;
+		new_settings.c_cc[VTIME] = 0;
+#endif
+		setTermSettings(fileno(cin), &new_settings);
+		atexit(set_tty_to_initial_mode);
+		(void) signal(SIGINT, gotsig);
+		(void) signal(SIGQUIT, gotsig);
+		(void) signal(SIGTERM, gotsig);
+#endif
+	}
 
 	do {
-		struct stat st;
-		FILE *file;
-		int len;
-		int lines;
-
-		file = stdin;
-		if (*argv) {
-			file = fopen_or_warn(*argv, "r");
-			if (!file)
-				continue;
-		}
+		if (argc == 0) {
+			file = stdin;
+		} else
+			file = bb_wfopen(*argv, "r");
+		if(file==0)
+			goto loop;
+			
 		st.st_size = 0;
 		fstat(fileno(file), &st);
 
-		get_wh();
+		if(please_display_more_prompt>0)
+			please_display_more_prompt = 0;
 
-		please_display_more_prompt = 0;
-		len = 0;
+#if defined CONFIG_FEATURE_AUTOWIDTH && defined CONFIG_FEATURE_USE_TERMIOS
+		ioctl(fileno(stdout), TIOCGWINSZ, &win);
+		if (win.ws_row > 4)
+			terminal_height = win.ws_row - 2;
+		if (win.ws_col > 0)
+			terminal_width = win.ws_col - 1;
+#endif
+		len=0;
 		lines = 0;
-		for (;;) {
-			int wrap;
+		page_height = terminal_height;
+		while ((c = getc(file)) != EOF) {
 
-			if (spaces)
-				spaces--;
-			else {
-				c = getc(file);
-				if (c == EOF) break;
-			}
- loop_top:
-			if (input != 'r' && please_display_more_prompt) {
+			if (please_display_more_prompt>0) {
 				len = printf("--More-- ");
-				if (st.st_size != 0) {
-					uoff_t d = (uoff_t)st.st_size / 100;
-					if (d == 0)
-						d = 1;
-					len += printf("(%u%% of %"OFF_FMT"u bytes)",
-						(int) ((uoff_t)ftello(file) / d),
-						st.st_size);
+				if (file != stdin && st.st_size > 0) {
+#if _FILE_OFFSET_BITS == 64
+					len += printf("(%d%% of %lld bytes)",
+						   (int) (100 * ((double) ftell(file) /
+						   (double) st.st_size)), (long long)st.st_size);
+#else
+					len += printf("(%d%% of %ld bytes)",
+						   (int) (100 * ((double) ftell(file) /
+						   (double) st.st_size)), (long)st.st_size);
+#endif
 				}
+
+				fflush(stdout);
 
 				/*
 				 * We've just displayed the "--More--" prompt, so now we need
 				 * to get input from the user.
 				 */
-				for (;;) {
-					fflush_all();
-					input = getc(tty);
-					input = tolower(input);
-					/* Erase the last message */
-					printf("\r%*s\r", len, "");
-
-					if (input == 'q')
-						goto end;
-					/* Due to various multibyte escape
-					 * sequences, it's not ok to accept
-					 * any input as a command to scroll
-					 * the screen. We only allow known
-					 * commands, else we show help msg. */
-					if (input == ' ' || input == '\n' || input == 'r')
-						break;
-					len = printf("(Enter:next line Space:next page Q:quit R:show the rest)");
-				}
-				len = 0;
+				input = getc(cin);
+#ifndef CONFIG_FEATURE_USE_TERMIOS
+				printf("\033[A"); /* up cursor */
+#endif
+				/* Erase the "More" message */
+				putc('\r', stdout);
+				while (--len >= 0)
+					putc(' ', stdout);
+				putc('\r', stdout);
+				fflush(stdout);
+				len=0;
 				lines = 0;
+				page_height = terminal_height;
 				please_display_more_prompt = 0;
 
-				/* The user may have resized the terminal.
-				 * Re-read the dimensions. */
-				get_wh();
+				if (input == 'q')
+					goto end;
 			}
 
-			/* Crudely convert tabs into spaces, which are
-			 * a bajillion times easier to deal with. */
-			if (c == '\t') {
-				spaces = ((unsigned)~len) % CONVERTED_TAB_SIZE;
-				c = ' ';
-			}
-
-			/*
+			/* 
 			 * There are two input streams to worry about here:
 			 *
-			 * c    : the character we are reading from the file being "mored"
-			 * input: a character received from the keyboard
+			 * c     : the character we are reading from the file being "mored"
+			 * input : a character received from the keyboard
 			 *
 			 * If we hit a newline in the _file_ stream, we want to test and
 			 * see if any characters have been hit in the _input_ stream. This
 			 * allows the user to quit while in the middle of a file.
 			 */
-			wrap = (++len > G.terminal_width);
-			if (c == '\n' || wrap) {
-				/* Then outputting this character
-				 * will move us to a new line. */
-				if (++lines >= G.terminal_height || input == '\n')
+			if (c == '\n') {
+				/* increment by just one line if we are at
+				 * the end of this line */
+				if (input == '\n')
+					if(please_display_more_prompt==0)
 					please_display_more_prompt = 1;
-				len = 0;
+				/* Adjust the terminal height for any overlap, so that
+				 * no lines get lost off the top. */
+				if (len >= terminal_width) {
+					int quot, rem;
+					quot = len / terminal_width;
+					rem  = len - (quot * terminal_width);
+					if (quot) {
+						if (rem)
+							page_height-=quot;
+						else
+							page_height-=(quot-1);
+					}
+				}
+				if (++lines >= page_height) {
+					if(please_display_more_prompt==0)
+					please_display_more_prompt = 1;
+				}
+				len=0;
 			}
-			if (c != '\n' && wrap) {
-				/* Then outputting this will also put a character on
-				 * the beginning of that new line. Thus we first want to
-				 * display the prompt (if any), so we skip the putchar()
-				 * and go back to the top of the loop, without reading
-				 * a new character. */
-				goto loop_top;
-			}
-			/* My small mind cannot fathom backspaces and UTF-8 */
-			putchar(c);
-			die_if_ferror_stdout(); /* if tty was destroyed (closed xterm, etc) */
+			/*
+			 * If we just read a newline from the file being 'mored' and any
+			 * key other than a return is hit, scroll by one page
+			 */
+			putc(c, stdout);
+			len++;
 		}
 		fclose(file);
-		fflush_all();
-	} while (*argv && *++argv);
- end:
-	tcsetattr_tty_TCSANOW(&G.initial_settings);
+		fflush(stdout);
+loop:
+		argv++;
+	} while (--argc > 0);
+  end:
 	return 0;
 }

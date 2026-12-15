@@ -4,31 +4,31 @@
  *
  * Copyright (C) 2003  Manuel Novoa III  <mjn3@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
+
+#include <termios.h>
 #include "libbb.h"
 
 struct speed_map {
-#if defined __FreeBSD__ \
- || (defined B115200  && B115200  > 0xffff) \
- || (defined B230400  && B230400  > 0xffff) \
- || (defined B460800  && B460800  > 0xffff) \
- || (defined B921600  && B921600  > 0xffff) \
- || (defined B1152000 && B1152000 > 0xffff) \
- || (defined B1000000 && B1000000 > 0xffff) \
- || (defined B2000000 && B2000000 > 0xffff) \
- || (defined B3000000 && B3000000 > 0xffff) \
- || (defined B4000000 && B4000000 > 0xffff)
-	/* On FreeBSD, B<num> constants don't fit into a short */
-	unsigned speed;
-#else
 	unsigned short speed;
-#endif
 	unsigned short value;
 };
 
-/* On Linux, Bxx constants are 0..15 (up to B38400) and 0x1001..0x100f */
-static const struct speed_map speeds[] ALIGN4 = {
+static const struct speed_map speeds[] = {
 	{B0, 0},
 	{B50, 50},
 	{B75, 75},
@@ -43,92 +43,40 @@ static const struct speed_map speeds[] ALIGN4 = {
 	{B2400, 2400},
 	{B4800, 4800},
 	{B9600, 9600},
-#ifdef B19200
+#ifdef	B19200
 	{B19200, 19200},
 #elif defined(EXTA)
-	{EXTA,   19200},
+	{EXTA, 19200},
 #endif
-/* 19200 = 0x4b00 */
-/* 38400 = 0x9600, this value would use bit#15 if not "/200" encoded: */
-#ifdef B38400
-	{B38400, 38400/200 + 0x8000u},
+#ifdef	B38400
+	{B38400, 38400/256 + 0x8000U},
 #elif defined(EXTB)
-	{EXTB,   38400/200 + 0x8000u},
+	{EXTB, 38400/256 + 0x8000U},
 #endif
 #ifdef B57600
-	{B57600, 57600/200 + 0x8000u},
+	{B57600, 57600/256 + 0x8000U},
 #endif
 #ifdef B115200
-	{B115200, 115200/200 + 0x8000u},
+	{B115200, 115200/256 + 0x8000U},
 #endif
 #ifdef B230400
-	{B230400, 230400/200 + 0x8000u},
+	{B230400, 230400/256 + 0x8000U},
 #endif
 #ifdef B460800
-	{B460800, 460800/200 + 0x8000u},
+	{B460800, 460800/256 + 0x8000U},
 #endif
-#ifdef B576000
-	{B576000, 576000/200 + 0x8000u},
-#endif
-#ifdef B921600
-	{B921600, 921600/200 + 0x8000u},
-#endif
-#ifdef B1152000
-	{B1152000, 1152000/200 + 0x8000u},
-#endif
-
-#ifdef B500000
-	{B500000,   500000/200 + 0x8000u},
-#endif
-#ifdef B1000000
-	{B1000000, 1000000/200 + 0x8000u},
-#endif
-#ifdef B1500000
-	{B1500000, 1500000/200 + 0x8000u},
-#endif
-#ifdef B2000000
-	{B2000000, 2000000/200 + 0x8000u},
-#endif
-#ifdef B2500000
-	{B2500000, 2500000/200 + 0x8000u},
-#endif
-#ifdef B3000000
-	{B3000000, 3000000/200 + 0x8000u},
-#endif
-#ifdef B3500000
-	{B3500000, 3500000/200 + 0x8000u},
-#endif
-#ifdef B4000000
-	{B4000000, 4000000/200 + 0x8000u},
-#endif
-/* 4000000/200 = 0x4e20, bit#15 still does not interfere with the value */
-/* (can use /800 if higher speeds would appear, /1600 won't work for B500000) */
 };
 
-/*
- * TODO: maybe we can just bite the bullet, ditch the table and use termios2
- * Linux API (supports arbitrary baud rates, no Bxxxx mess needed)? Example:
- *
- * #include <asm/termios.h>
- * #include <asm/ioctls.h>
- * struct termios2 t;
- * ioctl(fd, TCGETS2, &t);
- * t.c_ospeed = t.c_ispeed = 543210;
- * t.c_cflag &= ~CBAUD;
- * t.c_cflag |= BOTHER;
- * ioctl(fd, TCSETS2, &t);
- */
+static const int NUM_SPEEDS = (sizeof(speeds) / sizeof(struct speed_map));
 
-enum { NUM_SPEEDS = ARRAY_SIZE(speeds) };
-
-unsigned FAST_FUNC tty_baud_to_value(speed_t speed)
+unsigned long bb_baud_to_value(speed_t speed)
 {
 	int i = 0;
 
 	do {
 		if (speed == speeds[i].speed) {
-			if (speeds[i].value & 0x8000u) {
-				return ((unsigned)(speeds[i].value) & 0x7fffU) * 200;
+			if (speeds[i].value & 0x8000U) {
+				return ((unsigned long) (speeds[i].value) & 0x7fffU) * 256;
 			}
 			return speeds[i].value;
 		}
@@ -137,12 +85,12 @@ unsigned FAST_FUNC tty_baud_to_value(speed_t speed)
 	return 0;
 }
 
-speed_t FAST_FUNC tty_value_to_baud(unsigned int value)
+speed_t bb_value_to_baud(unsigned long value)
 {
 	int i = 0;
 
 	do {
-		if (value == tty_baud_to_value(speeds[i].speed)) {
+		if (value == bb_baud_to_value(speeds[i].speed)) {
 			return speeds[i].speed;
 		}
 	} while (++i < NUM_SPEEDS);
@@ -159,8 +107,8 @@ int main(void)
 	unsigned long v;
 	speed_t s;
 
-	for (v = 0 ; v < 1000000; v++) {
-		s = tty_value_to_baud(v);
+	for (v = 0 ; v < 500000 ; v++) {
+		s = bb_value_to_baud(v);
 		if (s == (speed_t) -1) {
 			continue;
 		}
@@ -169,8 +117,8 @@ int main(void)
 
 	printf("-------------------------------\n");
 
-	for (s = 0 ; s < 010017+1; s++) {
-		v = tty_baud_to_value(s);
+	for (s = 0 ; s < 010017+1 ; s++) {
+		v = bb_baud_to_value(s);
 		if (!v) {
 			continue;
 		}

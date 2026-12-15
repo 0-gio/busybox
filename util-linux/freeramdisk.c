@@ -1,78 +1,68 @@
 /* vi: set sw=4 ts=4: */
 /*
- * freeramdisk and fdflush implementations for busybox
+ * freeramdisk implementation for busybox
  *
  * Copyright (C) 2000 and written by Emanuele Caratti <wiz@iol.it>
  * Adjusted a bit by Erik Andersen <andersen@codepoet.org>
- * Unified with fdflush by Tito Ragusa <farmatito@tiscali.it>
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
-//config:config FDFLUSH
-//config:	bool "fdflush (1.6 kb)"
-//config:	default y
-//config:	help
-//config:	fdflush is only needed when changing media on slightly-broken
-//config:	removable media drives. It is used to make Linux believe that a
-//config:	hardware disk-change switch has been actuated, which causes Linux to
-//config:	forget anything it has cached from the previous media. If you have
-//config:	such a slightly-broken drive, you will need to run fdflush every time
-//config:	you change a disk. Most people have working hardware and can safely
-//config:	leave this disabled.
-//config:
-//config:config FREERAMDISK
-//config:	bool "freeramdisk (1.6 kb)"
-//config:	default y
-//config:	help
-//config:	Linux allows you to create ramdisks. This utility allows you to
-//config:	delete them and completely free all memory that was used for the
-//config:	ramdisk. For example, if you boot Linux into a ramdisk and later
-//config:	pivot_root, you may want to free the memory that is allocated to the
-//config:	ramdisk. If you have no use for freeing memory from a ramdisk, leave
-//config:	this disabled.
 
-//                     APPLET_ODDNAME:name         main         location     suid_type     help
-//applet:IF_FDFLUSH(   APPLET_ODDNAME(fdflush,     freeramdisk, BB_DIR_BIN,  BB_SUID_DROP, fdflush    ))
-//applet:IF_FREERAMDISK(APPLET_NOEXEC(freeramdisk, freeramdisk, BB_DIR_SBIN, BB_SUID_DROP, freeramdisk))
+#include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <stdlib.h>
+#include "busybox.h"
 
-//kbuild:lib-$(CONFIG_FDFLUSH) += freeramdisk.o
-//kbuild:lib-$(CONFIG_FREERAMDISK) += freeramdisk.o
 
-//usage:#define freeramdisk_trivial_usage
-//usage:       "DEVICE"
-//usage:#define freeramdisk_full_usage "\n\n"
-//usage:       "Free all memory used by the specified ramdisk"
-//usage:
-//usage:#define freeramdisk_example_usage
-//usage:       "$ freeramdisk /dev/ram2\n"
-//usage:
-//usage:#define fdflush_trivial_usage
-//usage:       "DEVICE"
-//usage:#define fdflush_full_usage "\n\n"
-//usage:       "Force floppy disk drive to detect disk change"
+/* From linux/fs.h */
+#define BLKFLSBUF  _IO(0x12,97)	/* flush buffer cache */
 
-#include <sys/mount.h>
-#include "libbb.h"
-
-/* From <linux/fd.h> */
-#define FDFLUSH  _IO(2,0x4b)
-
-int freeramdisk_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int freeramdisk_main(int argc UNUSED_PARAM, char **argv)
+extern int
+freeramdisk_main(int argc, char **argv)
 {
+	int result;
 	int fd;
 
-	fd = xopen(single_argv(argv), O_RDWR);
+	if (argc != 2) {
+		bb_show_usage();
+	}
 
-	// Act like freeramdisk, fdflush, or both depending on configuration.
-	ioctl_or_perror_and_die(fd,
-		((ENABLE_FREERAMDISK && applet_name[1] == 'r') || !ENABLE_FDFLUSH)
-				? BLKFLSBUF
-				: FDFLUSH,
-		NULL, "%s", argv[1]
-	);
+	fd = bb_xopen(argv[1], O_RDWR);
+	
+	result = ioctl(fd, BLKFLSBUF);
+#ifdef CONFIG_FEATURE_CLEAN_UP
+	close(fd);
+#endif
+	if (result < 0) {
+		bb_perror_msg_and_die("failed ioctl on %s", argv[1]);
+	}
 
-	if (ENABLE_FEATURE_CLEAN_UP) close(fd);
-
+	/* Don't bother closing.  Exit does
+	 * that, so we can save a few bytes */
 	return EXIT_SUCCESS;
 }
+
+/*
+Local Variables:
+c-file-style: "linux"
+c-basic-offset: 4
+tab-width: 4
+End:
+*/
+

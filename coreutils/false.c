@@ -2,37 +2,31 @@
 /*
  * Mini false implementation for busybox
  *
- * Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>
+ * Copyright (C) 1999-2003 by Erik Andersen <andersen@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
-//config:config FALSE
-//config:	bool "false (314 bytes)"
-//config:	default y
-//config:	help
-//config:	false returns an exit code of FALSE (1).
-
-//applet:IF_FALSE(APPLET_NOFORK(false, false, BB_DIR_BIN, BB_SUID_DROP, false))
-
-//kbuild:lib-$(CONFIG_FALSE) += false.o
 
 /* BB_AUDIT SUSv3 compliant */
-/* http://www.opengroup.org/onlinepubs/000095399/utilities/false.html */
+/* http://www.opengroup.org/onlinepubs/007904975/utilities/false.html */
 
-/* "false --help" is special-cased to ignore --help */
-//usage:#define false_trivial_usage NOUSAGE_STR
-//usage:#define false_full_usage ""
-//usage:#define false_example_usage
-//usage:       "$ false\n"
-//usage:       "$ echo $?\n"
-//usage:       "1\n"
+#include <stdlib.h>
+#include "busybox.h"
 
-#include "libbb.h"
-
-/* This is a NOFORK applet. Be very careful! */
-
-int false_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int false_main(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
+extern int false_main(int argc, char **argv)
 {
 	return EXIT_FAILURE;
 }

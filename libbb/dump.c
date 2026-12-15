@@ -1,76 +1,61 @@
-/* vi: set sw=4 ts=4: */
 /*
  * Support code for the hexdump and od applets,
  * based on code from util-linux v 2.11l
  *
  * Copyright (c) 1989
- * The Regents of the University of California.  All rights reserved.
+ *	The Regents of the University of California.  All rights reserved.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  *
  * Original copyright notice is retained at the end of this file.
  */
+
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>		/* for isdigit() */
 #include "libbb.h"
 #include "dump.h"
 
-#define	F_IGNORE	0x01		/* %_A */
-#define	F_SETREP	0x02		/* rep count set, not default */
-#define	F_ADDRESS	0x001		/* print offset */
-#define	F_BPAD		0x002		/* blank pad */
-#define	F_C		0x004		/* %_c */
-#define	F_CHAR		0x008		/* %c */
-#define	F_DBL		0x010		/* %[EefGf] */
-#define	F_INT		0x020		/* %[di] */
-#define	F_P		0x040		/* %_p */
-#define	F_STR		0x080		/* %s */
-#define	F_U		0x100		/* %_u */
-#define	F_UINT		0x200		/* %[ouXx] */
-#define	F_TEXT		0x400		/* no conversions */
+enum _vflag bb_dump_vflag = FIRST;
+FS *bb_dump_fshead;				/* head of format strings */
+static FU *endfu;
+static char **_argv;
+static off_t savaddress;	/* saved address/offset in stream */
+static off_t eaddress;	/* end address */
+static off_t address;	/* address/offset in stream */
+off_t bb_dump_skip;				/* bytes to skip */
+static int exitval;			/* final exit value */
+int bb_dump_blocksize;			/* data block size */
+int bb_dump_length = -1;		/* max bytes to read */
 
-typedef struct priv_dumper_t {
-	dumper_t pub;
+static const char index_str[] = ".#-+ 0123456789";
 
-	char **argv;
-	FU *endfu;
-	off_t savaddress;        /* saved address/offset in stream */
-	off_t eaddress;          /* end address */
-	int blocksize;
-	smallint exitval;        /* final exit value */
+static const char size_conv_str[] =
+"\x1\x4\x4\x4\x4\x4\x4\x8\x8\x8\x8\010cdiouxXeEfgG";
 
-	/* former statics */
-	smallint next__done;
-	smallint get__ateof; // = 1;
-	unsigned char *get__curp;
-	unsigned char *get__savp;
-} priv_dumper_t;
+static const char lcc[] = "diouxX";
 
-static const char dot_flags_width_chars[] ALIGN1 = ".#-+ 0123456789";
-
-static const char size_conv_str[] ALIGN1 =
-"\x1\x4\x4\x4\x4\x4\x4\x8\x8\x8\x8\x8""cdiouxXeEfgG";
-/* c  d  i  o  u  x  X  e  E  f  g  G - bytes contain 'bcnt' for the type */
-#define SCS_OFS 12
-#define float_convs (size_conv_str + SCS_OFS + sizeof("cdiouxX")-1)
-static const char int_convs[] ALIGN1 = "diouxX";
-
-dumper_t* FAST_FUNC alloc_dumper(void)
+int bb_dump_size(FS * fs)
 {
-	priv_dumper_t *dumper = xzalloc(sizeof(*dumper));
-	dumper->pub.dump_length = -1;
-	dumper->pub.dump_vflag = FIRST;
-	dumper->get__ateof = 1;
-	return &dumper->pub;
-}
-
-static NOINLINE int bb_dump_size(FS *fs)
-{
-	FU *fu;
-	int bcnt, cur_size;
-	char *fmt;
+	register FU *fu;
+	register int bcnt, cur_size;
+	register char *fmt;
 	const char *p;
 	int prec;
 
-	/* figure out the data block size needed for each format unit */
+	/* figure out the data block bb_dump_size needed for each format unit */
 	for (cur_size = 0, fu = fs->nextfu; fu; fu = fu->nextfu) {
 		if (fu->bcnt) {
 			cur_size += fu->bcnt * fu->reps;
@@ -80,62 +65,62 @@ static NOINLINE int bb_dump_size(FS *fs)
 			if (*fmt != '%')
 				continue;
 			/*
-			 * skip any special chars -- save precision in
+			 * bb_dump_skip any special chars -- save precision in
 			 * case it's a %s format.
 			 */
-			while (strchr(dot_flags_width_chars + 1, *++fmt))
-				continue;
+			while (strchr(index_str + 1, *++fmt));
 			if (*fmt == '.' && isdigit(*++fmt)) {
 				prec = atoi(fmt);
-				while (isdigit(*++fmt))
-					continue;
+				while (isdigit(*++fmt));
 			}
-			p = strchr(size_conv_str + SCS_OFS, *fmt);
-			if (!p) {
+			if (!(p = strchr(size_conv_str + 12, *fmt))) {
 				if (*fmt == 's') {
 					bcnt += prec;
-				}
-				if (*fmt == '_') {
+				} else if (*fmt == '_') {
 					++fmt;
 					if ((*fmt == 'c') || (*fmt == 'p') || (*fmt == 'u')) {
 						bcnt += 1;
 					}
 				}
 			} else {
-				bcnt += p[-SCS_OFS];
+				bcnt += size_conv_str[p - (size_conv_str + 12)];
 			}
 		}
 		cur_size += bcnt * fu->reps;
 	}
-	return cur_size;
+	return (cur_size);
 }
 
-static NOINLINE void rewrite(priv_dumper_t *dumper, FS *fs)
+static void rewrite(FS * fs)
 {
-	FU *fu;
+	enum { NOTOKAY, USEBCNT, USEPREC } sokay;
+	register PR *pr, **nextpr = NULL;
+	register FU *fu;
+	register char *p1, *p2, *p3;
+	char savech, *fmtp;
+	const char *byte_count_str;
+	int nconv, prec = 0;
 
 	for (fu = fs->nextfu; fu; fu = fu->nextfu) {
-		PR *pr;
-		char *p1, *p2, *p3;
-		char *fmtp;
-		int nconv = 0;
 		/*
 		 * break each format unit into print units; each
 		 * conversion character gets its own.
 		 */
-		for (fmtp = fu->fmt; *fmtp; ) {
-			unsigned len;
-			const char *prec;
-			const char *byte_count_str;
-
-			/* DBU:[dvae@cray.com] zalloc so that forward ptrs start out NULL */
-			pr = xzalloc(sizeof(*pr));
+		for (nconv = 0, fmtp = fu->fmt; *fmtp; nextpr = &pr->nextpr) {
+			/* NOSTRICT */
+			/* DBU:[dvae@cray.com] calloc so that forward ptrs start out NULL*/
+			pr = (PR *) xcalloc(1,sizeof(PR));
 			if (!fu->nextpr)
 				fu->nextpr = pr;
+			/* ignore nextpr -- its unused inside the loop and is
+			 * uninitialized 1st time thru.
+			 */
 
-			/* skip preceding text and up to the next % sign */
-			p1 = strchr(fmtp, '%');
-			if (!p1) { /* only text in the string */
+			/* bb_dump_skip preceding text and up to the next % sign */
+			for (p1 = fmtp; *p1 && *p1 != '%'; ++p1);
+
+			/* only text in the string */
+			if (!*p1) {
 				pr->fmt = fmtp;
 				pr->flags = F_TEXT;
 				break;
@@ -145,106 +130,102 @@ static NOINLINE void rewrite(priv_dumper_t *dumper, FS *fs)
 			 * get precision for %s -- if have a byte count, don't
 			 * need it.
 			 */
-			prec = NULL;
 			if (fu->bcnt) {
-				/* skip to conversion character */
-				while (strchr(dot_flags_width_chars, *++p1))
-					continue;
+				sokay = USEBCNT;
+				/* bb_dump_skip to conversion character */
+				for (++p1; strchr(index_str, *p1); ++p1);
 			} else {
-				/* skip any special chars, field width */
-				while (strchr(dot_flags_width_chars + 1, *++p1))
-					continue;
+				/* bb_dump_skip any special chars, field width */
+				while (strchr(index_str + 1, *++p1));
 				if (*p1 == '.' && isdigit(*++p1)) {
-					prec = p1;
-					while (isdigit(*++p1))
-						continue;
-				}
+					sokay = USEPREC;
+					prec = atoi(p1);
+					while (isdigit(*++p1));
+				} else
+					sokay = NOTOKAY;
 			}
 
-			p2 = p1 + 1; /* set end pointer */
+			p2 = p1 + 1;	/* set end pointer */
 
 			/*
 			 * figure out the byte count for each conversion;
 			 * rewrite the format as necessary, set up blank-
-			 * padding for end of data.
+			 * pbb_dump_adding for end of data.
 			 */
+
 			if (*p1 == 'c') {
 				pr->flags = F_CHAR;
- DO_BYTE_COUNT_1:
+			DO_BYTE_COUNT_1:
 				byte_count_str = "\001";
- DO_BYTE_COUNT:
+			DO_BYTE_COUNT:
 				if (fu->bcnt) {
-					for (;;) {
-						if (fu->bcnt == *byte_count_str)
+					do {
+						if (fu->bcnt == *byte_count_str) {
 							break;
-						if (*++byte_count_str == 0)
-							bb_error_msg_and_die("bad byte count for conversion character %s", p1);
-					}
+						}
+					} while (*++byte_count_str);
 				}
 				/* Unlike the original, output the remainder of the format string. */
+				if (!*byte_count_str) {
+					bb_error_msg_and_die("bad byte count for conversion character %s.", p1);
+				}
 				pr->bcnt = *byte_count_str;
-			} else
-			if (*p1 == 'l') { /* %ld etc */
-				const char *e;
-
+			} else if (*p1 == 'l') {
 				++p2;
 				++p1;
-				if (*p1 == 'l') { /* %lld etc */
-					++p2;
-					++p1;
+			DO_INT_CONV:
+				{
+					const char *e;
+					if (!(e = strchr(lcc, *p1))) {
+						goto DO_BAD_CONV_CHAR;
+					}
+					pr->flags = F_INT;
+					if (e > lcc + 1) {
+						pr->flags = F_UINT;
+					}
+					byte_count_str = "\004\002\001";
+					goto DO_BYTE_COUNT;
 				}
- DO_INT_CONV:
-				e = strchr(int_convs, *p1); /* "diouxX"? */
-				if (!e)
-					goto DO_BAD_CONV_CHAR;
-				pr->flags = F_INT;
-				if (e > int_convs + 1) /* not d or i? */
-					pr->flags = F_UINT;
-				byte_count_str = "\010\004\002\001";
-				goto DO_BYTE_COUNT;
-			} else
-			if (strchr(int_convs, *p1)) { /* %d etc */
+				/* NOTREACHED */
+			} else if (strchr(lcc, *p1)) {
 				goto DO_INT_CONV;
-			} else
-			if (strchr(float_convs, *p1)) { /* floating point */
+			} else if (strchr("eEfgG", *p1)) {
 				pr->flags = F_DBL;
 				byte_count_str = "\010\004";
 				goto DO_BYTE_COUNT;
-			} else
-			if (*p1 == 's') {
+			} else if (*p1 == 's') {
 				pr->flags = F_STR;
-				pr->bcnt = fu->bcnt;
-				if (fu->bcnt == 0) {
-					if (!prec)
-						bb_simple_error_msg_and_die("%s needs precision or byte count");
-					pr->bcnt = atoi(prec);
+				if (sokay == USEBCNT) {
+					pr->bcnt = fu->bcnt;
+				} else if (sokay == USEPREC) {
+					pr->bcnt = prec;
+				} else {	/* NOTOKAY */
+					bb_error_msg_and_die("%%s requires a precision or a byte count.");
 				}
-			} else
-			if (*p1 == '_') {
-				p2++;  /* move past a in "%_a" */
+			} else if (*p1 == '_') {
+				++p2;
 				switch (p1[1]) {
-				case 'A':	/* %_A[dox]: print address and the end */
-					dumper->endfu = fu;
+				case 'A':
+					endfu = fu;
 					fu->flags |= F_IGNORE;
 					/* FALLTHROUGH */
-				case 'a':	/* %_a[dox]: current address */
+				case 'a':
 					pr->flags = F_ADDRESS;
-					p2++;  /* move past x in "%_ax" */
+					++p2;
 					if ((p1[2] != 'd') && (p1[2] != 'o') && (p1[2] != 'x')) {
 						goto DO_BAD_CONV_CHAR;
 					}
-					*p1++ = 'l';
-					*p1++ = 'l';
+					*p1 = p1[2];
 					break;
-				case 'c':	/* %_c: chars, \ooo, \n \r \t etc */
+				case 'c':
 					pr->flags = F_C;
 					/* *p1 = 'c';   set in conv_c */
 					goto DO_BYTE_COUNT_1;
-				case 'p':	/* %_p: chars, dots for nonprintable */
+				case 'p':
 					pr->flags = F_P;
 					*p1 = 'c';
 					goto DO_BYTE_COUNT_1;
-				case 'u':	/* %_u: chars, 'nul', 'esc' etc for nonprintable */
+				case 'u':
 					pr->flags = F_U;
 					/* *p1 = 'c';   set in conv_u */
 					goto DO_BYTE_COUNT_1;
@@ -252,204 +233,201 @@ static NOINLINE void rewrite(priv_dumper_t *dumper, FS *fs)
 					goto DO_BAD_CONV_CHAR;
 				}
 			} else {
- DO_BAD_CONV_CHAR:
-				bb_error_msg_and_die("bad conversion character %%%s", p1);
+			DO_BAD_CONV_CHAR:
+				bb_error_msg_and_die("bad conversion character %%%s.\n", p1);
 			}
 
 			/*
 			 * copy to PR format string, set conversion character
 			 * pointer, update original.
 			 */
-			len = (p1 - fmtp) + 1;
-			pr->fmt = xstrndup(fmtp, len);
+			savech = *p2;
+			p1[1] = '\0';
+			pr->fmt = bb_xstrdup(fmtp);
+			*p2 = savech;
+			pr->cchar = pr->fmt + (p1 - fmtp);
+
 			/* DBU:[dave@cray.com] w/o this, trailing fmt text, space is lost.
-			 * Skip subsequent text and up to the next % sign and tack the
-			 * additional text onto fmt: eg. if fmt is "%x is a HEX number",
+			 * Skip subsequent text and up to the next % sign and tack the 
+			 * additional text onto fmt: eg. if fmt is "%x is a HEX number", 
 			 * we lose the " is a HEX number" part of fmt.
 			 */
-			for (p3 = p2; *p3 && *p3 != '%'; p3++)
-				continue;
-			if ((p3 - p2) != 0) {
-				char *d;
-				pr->fmt = d = xrealloc(pr->fmt, len + (p3 - p2) + 1);
-				d += len;
-				do {
-					*d++ = *p2++;
-				} while (p2 != p3);
-				*d = '\0';
-				/* now p2 = p3 */
+			for (p3 = p2; *p3 && *p3 != '%'; p3++);
+			if (p3 > p2)
+			{
+				savech = *p3;
+				*p3 = '\0';
+				if (!(pr->fmt = realloc(pr->fmt, strlen(pr->fmt)+(p3-p2)+1)))
+					bb_perror_msg_and_die("hexdump");
+				strcat(pr->fmt, p2);
+				*p3 = savech;
+				p2 = p3;
 			}
-			pr->cchar = pr->fmt + len - 1; /* must be after realloc! */
+
 			fmtp = p2;
 
 			/* only one conversion character if byte count */
 			if (!(pr->flags & F_ADDRESS) && fu->bcnt && nconv++) {
-				bb_simple_error_msg_and_die("byte count with multiple conversion characters");
+				bb_error_msg_and_die("byte count with multiple conversion characters.\n");
 			}
 		}
 		/*
 		 * if format unit byte count not specified, figure it out
 		 * so can adjust rep count later.
 		 */
-		if (fu->bcnt == 0)
+		if (!fu->bcnt)
 			for (pr = fu->nextpr; pr; pr = pr->nextpr)
 				fu->bcnt += pr->bcnt;
 	}
 	/*
 	 * if the format string interprets any data at all, and it's
-	 * not the same as the blocksize, and its last format unit
+	 * not the same as the bb_dump_blocksize, and its last format unit
 	 * interprets any data at all, and has no iteration count,
 	 * repeat it as necessary.
 	 *
-	 * if rep count is greater than 1, no trailing whitespace
-	 * gets output from the last iteration of the format unit:
-	 * 2/1 "%02x " prints "XX XX", not "XX XX "
-	 * 2/1 "%02x\n" prints "XX\nXX", not "XX\nXX\n"
+	 * if, rep count is greater than 1, no trailing whitespace
+	 * gets output from the last iteration of the format unit.
 	 */
-	for (fu = fs->nextfu; fu; fu = fu->nextfu) {
-		if (!fu->nextfu
-		 && fs->bcnt < dumper->blocksize
-		 && !(fu->flags & F_SETREP)
-		 && fu->bcnt
-		) {
-			fu->reps += (dumper->blocksize - fs->bcnt) / fu->bcnt;
-		}
-		if (fu->reps > 1 && fu->nextpr) {
-			PR *pr;
-			char *p1, *p2;
-
+	for (fu = fs->nextfu;; fu = fu->nextfu) {
+		if (!fu->nextfu && fs->bcnt < bb_dump_blocksize &&
+			!(fu->flags & F_SETREP) && fu->bcnt)
+			fu->reps += (bb_dump_blocksize - fs->bcnt) / fu->bcnt;
+		if (fu->reps > 1) {
 			for (pr = fu->nextpr;; pr = pr->nextpr)
 				if (!pr->nextpr)
 					break;
-			p2 = NULL;
-			for (p1 = pr->fmt; *p1; ++p1)
+			for (p1 = pr->fmt, p2 = NULL; *p1; ++p1)
 				p2 = isspace(*p1) ? p1 : NULL;
-			pr->nospace = p2;
+			if (p2)
+				pr->nospace = p2;
 		}
+		if (!fu->nextfu)
+			break;
 	}
 }
 
-static void do_skip(priv_dumper_t *dumper, const char *fname)
+static void do_skip(char *fname, int statok)
 {
 	struct stat sbuf;
 
-	xfstat(STDIN_FILENO, &sbuf, fname);
-	if (S_ISREG(sbuf.st_mode)
-	 && dumper->pub.dump_skip >= sbuf.st_size
-	) {
-		/* If st_size is valid and pub.dump_skip >= st_size */
-		dumper->pub.dump_skip -= sbuf.st_size;
-		dumper->pub.address += sbuf.st_size;
-		return;
+	if (statok) {
+		if (fstat(fileno(stdin), &sbuf)) {
+			bb_perror_msg_and_die("%s", fname);
+		}
+		if ((!(S_ISCHR(sbuf.st_mode) ||
+			   S_ISBLK(sbuf.st_mode) ||
+			   S_ISFIFO(sbuf.st_mode))) && bb_dump_skip >= sbuf.st_size) {
+			/* If bb_dump_size valid and bb_dump_skip >= size */
+			bb_dump_skip -= sbuf.st_size;
+			address += sbuf.st_size;
+			return;
+		}
 	}
-	if (fseeko(stdin, dumper->pub.dump_skip, SEEK_SET)) {
-		bb_simple_perror_msg_and_die(fname);
+	if (fseek(stdin, bb_dump_skip, SEEK_SET)) {
+		bb_perror_msg_and_die("%s", fname);
 	}
-	dumper->pub.address += dumper->pub.dump_skip;
-	dumper->savaddress = dumper->pub.address;
-	dumper->pub.dump_skip = 0;
+	savaddress = address += bb_dump_skip;
+	bb_dump_skip = 0;
 }
 
-static NOINLINE int next(priv_dumper_t *dumper)
+static int next(char **argv)
 {
-	for (;;) {
-		const char *fname = *dumper->argv;
+	static int done;
+	int statok;
 
-		if (fname) {
-			dumper->argv++;
-			if (NOT_LONE_DASH(fname)) {
-				if (!freopen(fname, "r", stdin)) {
-					bb_simple_perror_msg(fname);
-					dumper->exitval = 1;
-					dumper->next__done = 1;
-					continue;
-				}
+	if (argv) {
+		_argv = argv;
+		return (1);
+	}
+	for (;;) {
+		if (*_argv) {
+			if (!(freopen(*_argv, "r", stdin))) {
+				bb_perror_msg("%s", *_argv);
+				exitval = 1;
+				++_argv;
+				continue;
 			}
+			statok = done = 1;
 		} else {
-			if (dumper->next__done)
-				return 0; /* no next file */
+			if (done++)
+				return (0);
+			statok = 0;
 		}
-		dumper->next__done = 1;
-		if (dumper->pub.dump_skip)
-			do_skip(dumper, fname ? fname : "stdin");
-		if (dumper->pub.dump_skip == 0)
-			return 1;
+		if (bb_dump_skip)
+			do_skip(statok ? *_argv : "stdin", statok);
+		if (*_argv)
+			++_argv;
+		if (!bb_dump_skip)
+			return (1);
 	}
 	/* NOTREACHED */
 }
 
-static unsigned char *get(priv_dumper_t *dumper)
+static u_char *get(void)
 {
-	int n;
+	static int ateof = 1;
+	static u_char *curp=NULL, *savp; /*DBU:[dave@cray.com]initialize curp */
+	register int n;
 	int need, nread;
-	int blocksize = dumper->blocksize;
+	u_char *tmpp;
 
-	if (!dumper->get__curp) {
-		dumper->pub.address = (off_t)0; /*DBU:[dave@cray.com] initialize,initialize..*/
-		dumper->get__curp = xmalloc(blocksize);
-		dumper->get__savp = xzalloc(blocksize); /* need to be initialized */
+	if (!curp) {
+		address = (off_t)0; /*DBU:[dave@cray.com] initialize,initialize..*/
+		curp = (u_char *) xmalloc(bb_dump_blocksize);
+		savp = (u_char *) xmalloc(bb_dump_blocksize);
 	} else {
-		unsigned char *tmp = dumper->get__curp;
-		dumper->get__curp = dumper->get__savp;
-		dumper->get__savp = tmp;
-		dumper->savaddress += blocksize;
-		dumper->pub.address = dumper->savaddress;
+		tmpp = curp;
+		curp = savp;
+		savp = tmpp;
+		address = savaddress += bb_dump_blocksize;
 	}
-	need = blocksize;
-	nread = 0;
-	while (1) {
+	for (need = bb_dump_blocksize, nread = 0;;) {
 		/*
 		 * if read the right number of bytes, or at EOF for one file,
 		 * and no other files are available, zero-pad the rest of the
 		 * block and set the end flag.
 		 */
-		if (!dumper->pub.dump_length || (dumper->get__ateof && !next(dumper))) {
-			if (need == blocksize) {
-				return NULL;
+		if (!bb_dump_length || (ateof && !next((char **) NULL))) {
+			if (need == bb_dump_blocksize) {
+				return ((u_char *) NULL);
 			}
-			if (dumper->pub.dump_vflag != ALL   /* not "show all"? */
-			 && dumper->pub.dump_vflag != FIRST /* not first line? */
-			 && memcmp(dumper->get__curp, dumper->get__savp, nread) == 0 /* same data? */
-			) {
-				if (dumper->pub.dump_vflag != DUP) {
-					puts("*");
+			if (bb_dump_vflag != ALL && !bcmp(curp, savp, nread)) {
+				if (bb_dump_vflag != DUP) {
+					printf("*\n");
 				}
+				return ((u_char *) NULL);
 			}
-			memset(dumper->get__curp + nread, 0, need);
-			dumper->eaddress = dumper->pub.address + nread;
-			return dumper->get__curp;
+			bzero((char *) curp + nread, need);
+			eaddress = address + nread;
+			return (curp);
 		}
-		n = fread(dumper->get__curp + nread, sizeof(unsigned char),
-				dumper->pub.dump_length == -1 ? need : MIN(dumper->pub.dump_length, need), stdin);
-		if (n == 0) {
+		n = fread((char *) curp + nread, sizeof(u_char),
+				  bb_dump_length == -1 ? need : MIN(bb_dump_length, need), stdin);
+		if (!n) {
 			if (ferror(stdin)) {
-				bb_simple_perror_msg(dumper->argv[-1]);
+				bb_perror_msg("%s", _argv[-1]);
 			}
-			dumper->get__ateof = 1;
+			ateof = 1;
 			continue;
 		}
-		dumper->get__ateof = 0;
-		if (dumper->pub.dump_length != -1) {
-			dumper->pub.dump_length -= n;
+		ateof = 0;
+		if (bb_dump_length != -1) {
+			bb_dump_length -= n;
 		}
-		need -= n;
-		if (need == 0) {
-			if (dumper->pub.dump_vflag == ALL   /* "show all"? */
-			 || dumper->pub.dump_vflag == FIRST /* first line? */
-			 || memcmp(dumper->get__curp, dumper->get__savp, blocksize) != 0 /* not same data? */
-			) {
-				if (dumper->pub.dump_vflag == DUP || dumper->pub.dump_vflag == FIRST) {
-					dumper->pub.dump_vflag = WAIT;
+		if (!(need -= n)) {
+			if (bb_dump_vflag == ALL || bb_dump_vflag == FIRST
+				|| bcmp(curp, savp, bb_dump_blocksize)) {
+				if (bb_dump_vflag == DUP || bb_dump_vflag == FIRST) {
+					bb_dump_vflag = WAIT;
 				}
-				return dumper->get__curp;
+				return (curp);
 			}
-			if (dumper->pub.dump_vflag == WAIT) {
-				puts("*");
+			if (bb_dump_vflag == WAIT) {
+				printf("*\n");
 			}
-			dumper->pub.dump_vflag = DUP;
-			dumper->savaddress += blocksize;
-			dumper->pub.address = dumper->savaddress;
-			need = blocksize;
+			bb_dump_vflag = DUP;
+			address = savaddress += bb_dump_blocksize;
+			need = bb_dump_blocksize;
 			nread = 0;
 		} else {
 			nread += n;
@@ -457,9 +435,9 @@ static unsigned char *get(priv_dumper_t *dumper)
 	}
 }
 
-static void bpad(PR *pr)
+static void bpad(PR * pr)
 {
-	char *p1, *p2;
+	register char *p1, *p2;
 
 	/*
 	 * remove all conversion flags; '-' is the only one valid
@@ -467,70 +445,64 @@ static void bpad(PR *pr)
 	 */
 	pr->flags = F_BPAD;
 	*pr->cchar = 's';
-	for (p1 = pr->fmt; *p1 != '%'; ++p1)
-		continue;
-	for (p2 = ++p1; *p1 && strchr(" -0+#", *p1); ++p1)
-		if (pr->nospace)
-			pr->nospace--;
-	while ((*p2++ = *p1++) != '\0')
-		continue;
+	for (p1 = pr->fmt; *p1 != '%'; ++p1);
+	for (p2 = ++p1; *p1 && strchr(" -0+#", *p1); ++p1);
+	while ((*p2++ = *p1++) != 0);
 }
 
-static const char conv_str[] ALIGN1 =
-	"\0"  "\\""0""\0"
-	"\007""\\""a""\0"
-	"\b"  "\\""b""\0"
-	"\f"  "\\""f""\0"
-	"\n"  "\\""n""\0"
-	"\r"  "\\""r""\0"
-	"\t"  "\\""t""\0"
-	"\v"  "\\""v""\0"
-	;
+static const char conv_str[] =
+	"\0\\0\0"
+	"\007\\a\0"				/* \a */
+	"\b\\b\0"
+	"\f\\b\0"
+	"\n\\n\0"
+	"\r\\r\0"
+	"\t\\t\0"
+	"\v\\v\0"
+	"\0";
 
-static void conv_c(PR *pr, unsigned char *p)
+
+static void conv_c(PR * pr, u_char * p)
 {
 	const char *str = conv_str;
+	char buf[10];
 
 	do {
 		if (*p == *str) {
 			++str;
-			goto strpr; /* map e.g. '\n' to "\\n" */
+			goto strpr;
 		}
 		str += 4;
 	} while (*str);
 
-	if (isprint_asciionly(*p)) {
+	if (isprint(*p)) {
 		*pr->cchar = 'c';
-		printf(pr->fmt, *p);
+		(void) printf(pr->fmt, *p);
 	} else {
-		char buf[4];
-		/* gcc-8.0.1 needs lots of casts to shut up */
-		sprintf(buf, "%03o", (unsigned)(uint8_t)*p);
+		sprintf(buf, "%03o", (int) *p);
 		str = buf;
- strpr:
+	  strpr:
 		*pr->cchar = 's';
 		printf(pr->fmt, str);
 	}
 }
 
-static void conv_u(PR *pr, unsigned char *p)
+static void conv_u(PR * pr, u_char * p)
 {
-	static const char list[] ALIGN1 =
+	static const char list[] =
 		"nul\0soh\0stx\0etx\0eot\0enq\0ack\0bel\0"
 		"bs\0_ht\0_lf\0_vt\0_ff\0_cr\0_so\0_si\0_"
-		"dle\0dc1\0dc2\0dc3\0dc4\0nak\0syn\0etb\0"
+		"dle\0dcl\0dc2\0dc3\0dc4\0nak\0syn\0etb\0"
 		"can\0em\0_sub\0esc\0fs\0_gs\0_rs\0_us";
-	/* NB: bug: od uses %_u to implement -a,
-	 * but it should use "nl", not "lf", for char #10.
-	 */
 
+	/* od used nl, not lf */
 	if (*p <= 0x1f) {
 		*pr->cchar = 's';
-		printf(pr->fmt, list + (4 * (int)*p));
+		printf(pr->fmt, list[4 * (int)(*p)]);
 	} else if (*p == 0x7f) {
 		*pr->cchar = 's';
 		printf(pr->fmt, "del");
-	} else if (*p < 0x7f) { /* isprint() */
+	} else if (isprint(*p)) {
 		*pr->cchar = 'c';
 		printf(pr->fmt, *p);
 	} else {
@@ -539,64 +511,40 @@ static void conv_u(PR *pr, unsigned char *p)
 	}
 }
 
-static NOINLINE void display(priv_dumper_t* dumper)
+static void display(void)
 {
-	unsigned char *bp;
+/*  extern FU *endfu; */
+	register FS *fs;
+	register FU *fu;
+	register PR *pr;
+	register int cnt;
+	register u_char *bp;
 
-	while ((bp = get(dumper)) != NULL) {
-		FS *fs;
-		unsigned char *savebp;
-		off_t saveaddress;
+	off_t saveaddress;
+	u_char savech = 0, *savebp;
 
-		fs = dumper->pub.fshead;
-		savebp = bp;
-		saveaddress = dumper->pub.address;
-		for (; fs; fs = fs->nextfs, bp = savebp, dumper->pub.address = saveaddress) {
-			FU *fu;
+	while ((bp = get()) != NULL) {
+		for (fs = bb_dump_fshead, savebp = bp, saveaddress = address; fs;
+			 fs = fs->nextfs, bp = savebp, address = saveaddress) {
 			for (fu = fs->nextfu; fu; fu = fu->nextfu) {
-				int cnt;
 				if (fu->flags & F_IGNORE) {
 					break;
 				}
 				for (cnt = fu->reps; cnt; --cnt) {
-					PR *pr;
-					for (pr = fu->nextpr; pr; dumper->pub.address += pr->bcnt,
-								bp += pr->bcnt, pr = pr->nextpr) {
-						unsigned char savech;
-
-						if (dumper->eaddress
-						 && dumper->pub.address >= dumper->eaddress
-						) {
-#if ENABLE_XXD
-							if (dumper->pub.xxd_eofstring) {
-								/* xxd support: requested to not pad incomplete blocks */
-								fputs_stdout(dumper->pub.xxd_eofstring);
-								return;
-							}
-#endif
-#if ENABLE_OD
-							if (dumper->pub.od_eofstring) {
-								/* od support: requested to not pad incomplete blocks */
-								/* ... but do print final offset */
-								fputs_stdout(dumper->pub.od_eofstring);
-								goto endfu;
-							}
-#endif
-							if (!(pr->flags & (F_TEXT | F_BPAD)))
-								bpad(pr);
+					for (pr = fu->nextpr; pr; address += pr->bcnt,
+						 bp += pr->bcnt, pr = pr->nextpr) {
+						if (eaddress && address >= eaddress &&
+							!(pr->flags & (F_TEXT | F_BPAD))) {
+							bpad(pr);
 						}
-						savech = '\0';
 						if (cnt == 1 && pr->nospace) {
 							savech = *pr->nospace;
 							*pr->nospace = '\0';
 						}
+/*                      PRINT; */
 						switch (pr->flags) {
 						case F_ADDRESS:
-							printf(pr->fmt, (unsigned long long) dumper->pub.address
-#if ENABLE_XXD
-								+ dumper->pub.xxd_displayoff
-#endif
-							);
+							printf(pr->fmt, address);
 							break;
 						case F_BPAD:
 							printf(pr->fmt, "");
@@ -607,81 +555,80 @@ static NOINLINE void display(priv_dumper_t* dumper)
 						case F_CHAR:
 							printf(pr->fmt, *bp);
 							break;
-						case F_DBL: {
+						case F_DBL:{
 							double dval;
 							float fval;
 
 							switch (pr->bcnt) {
 							case 4:
-								memcpy(&fval, bp, sizeof(fval));
+								bcopy((char *) bp, (char *) &fval,
+									  sizeof(fval));
 								printf(pr->fmt, fval);
 								break;
 							case 8:
-								memcpy(&dval, bp, sizeof(dval));
+								bcopy((char *) bp, (char *) &dval,
+									  sizeof(dval));
 								printf(pr->fmt, dval);
 								break;
 							}
 							break;
 						}
-						case F_INT: {
-							union {
-								int16_t ival16;
-								int32_t ival32;
-								int64_t ival64;
-							} u;
-							int value = (signed char)*bp;
+						case F_INT:{
+							int ival;
+							short sval;
 
 							switch (pr->bcnt) {
 							case 1:
+								printf(pr->fmt, (int) *bp);
 								break;
 							case 2:
-								move_from_unaligned16(u.ival16, bp);
-								value = u.ival16;
+								bcopy((char *) bp, (char *) &sval,
+									  sizeof(sval));
+								printf(pr->fmt, (int) sval);
 								break;
 							case 4:
-								move_from_unaligned32(u.ival32, bp);
-								value = u.ival32;
+								bcopy((char *) bp, (char *) &ival,
+									  sizeof(ival));
+								printf(pr->fmt, ival);
 								break;
-							case 8:
-								move_from_unaligned64(u.ival64, bp);
-//A hack. Users _must_ use %llX formats to not truncate high bits
-								printf(pr->fmt, (long long)u.ival64);
-								goto skip;
 							}
-							printf(pr->fmt, value);
- skip:
 							break;
 						}
 						case F_P:
-							printf(pr->fmt, isprint_asciionly(*bp) ? *bp : '.');
+							printf(pr->fmt, isprint(*bp) ? *bp : '.');
 							break;
 						case F_STR:
 							printf(pr->fmt, (char *) bp);
 							break;
 						case F_TEXT:
-							fputs_stdout(pr->fmt);
+							printf(pr->fmt);
 							break;
 						case F_U:
 							conv_u(pr, bp);
 							break;
-						case F_UINT: {
-							unsigned value = (unsigned char)*bp;
+						case F_UINT:{
+							u_int ival;
+							u_short sval;
+
 							switch (pr->bcnt) {
 							case 1:
+								printf(pr->fmt, (u_int) * bp);
 								break;
 							case 2:
-								move_from_unaligned16(value, bp);
+								bcopy((char *) bp, (char *) &sval,
+									  sizeof(sval));
+								printf(pr->fmt, (u_int) sval);
 								break;
 							case 4:
-								move_from_unaligned32(value, bp);
+								bcopy((char *) bp, (char *) &ival,
+									  sizeof(ival));
+								printf(pr->fmt, ival);
 								break;
-							/* case 8: no users yet */
 							}
-							printf(pr->fmt, value);
 							break;
 						}
 						}
-						if (savech) {
+						if (cnt == 1 && pr->nospace) {
 							*pr->nospace = savech;
 						}
 					}
@@ -689,138 +636,116 @@ static NOINLINE void display(priv_dumper_t* dumper)
 			}
 		}
 	}
- IF_OD(endfu:)
-	if (dumper->endfu) {
-		PR *pr;
+	if (endfu) {
 		/*
-		 * if eaddress not set, error or file size was multiple
-		 * of blocksize, and no partial block ever found.
+		 * if eaddress not set, error or file bb_dump_size was multiple of
+		 * bb_dump_blocksize, and no partial block ever found.
 		 */
-		if (!dumper->eaddress) {
-			if (!dumper->pub.address) {
+		if (!eaddress) {
+			if (!address) {
 				return;
 			}
-			dumper->eaddress = dumper->pub.address;
+			eaddress = address;
 		}
-		for (pr = dumper->endfu->nextpr; pr; pr = pr->nextpr) {
+		for (pr = endfu->nextpr; pr; pr = pr->nextpr) {
 			switch (pr->flags) {
 			case F_ADDRESS:
-				printf(pr->fmt, (unsigned long long) dumper->eaddress
-#if ENABLE_XXD
-					+ dumper->pub.xxd_displayoff
-#endif
-				);
+				(void) printf(pr->fmt, eaddress);
 				break;
 			case F_TEXT:
-				fputs_stdout(pr->fmt);
+				(void) printf(pr->fmt);
 				break;
 			}
 		}
 	}
 }
 
-#define dumper ((priv_dumper_t*)pub_dumper)
-int FAST_FUNC bb_dump_dump(dumper_t *pub_dumper, char **argv)
+int bb_dump_dump(char **argv)
 {
-	FS *tfs;
-	int blocksize;
+	register FS *tfs;
 
-	/* figure out the data block size */
-	blocksize = 0;
-	tfs = dumper->pub.fshead;
-	while (tfs) {
+	/* figure out the data block bb_dump_size */
+	for (bb_dump_blocksize = 0, tfs = bb_dump_fshead; tfs; tfs = tfs->nextfs) {
 		tfs->bcnt = bb_dump_size(tfs);
-		if (blocksize < tfs->bcnt) {
-			blocksize = tfs->bcnt;
+		if (bb_dump_blocksize < tfs->bcnt) {
+			bb_dump_blocksize = tfs->bcnt;
 		}
-		tfs = tfs->nextfs;
 	}
-	dumper->blocksize = blocksize;
-
 	/* rewrite the rules, do syntax checking */
-	for (tfs = dumper->pub.fshead; tfs; tfs = tfs->nextfs) {
-		rewrite(dumper, tfs);
+	for (tfs = bb_dump_fshead; tfs; tfs = tfs->nextfs) {
+		rewrite(tfs);
 	}
 
-	dumper->argv = argv;
-	display(dumper);
+	next(argv);
+	display();
 
-	return dumper->exitval;
+	return (exitval);
 }
 
-void FAST_FUNC bb_dump_add(dumper_t* pub_dumper, const char *fmt)
+void bb_dump_add(const char *fmt)
 {
-	const char *p;
+	register const char *p;
+	register char *p1;
+	register char *p2;
+	static FS **nextfs;
 	FS *tfs;
-	FU **nextfupp;
+	FU *tfu, **nextfu;
+	const char *savep;
 
 	/* start new linked list of format units */
-	tfs = xzalloc(sizeof(FS)); /*DBU:[dave@cray.com] start out NULL */
-	if (!dumper->pub.fshead) {
-		dumper->pub.fshead = tfs;
+	/* NOSTRICT */
+ 	tfs = (FS *) xcalloc(1,sizeof(FS)); /*DBU:[dave@cray.com] start out NULL */
+	if (!bb_dump_fshead) {
+		bb_dump_fshead = tfs;
 	} else {
-		FS *fslast = dumper->pub.fshead;
-		while (fslast->nextfs)
-			fslast = fslast->nextfs;
-		fslast->nextfs = tfs;
+		*nextfs = tfs;
 	}
-	nextfupp = &tfs->nextfu;
+	nextfs = &tfs->nextfs;
+	nextfu = &tfs->nextfu;
 
 	/* take the format string and break it up into format units */
-	p = fmt;
-	for (;;) {
-		FU *tfu;
-		const char *savep;
-
-		p = skip_whitespace(p);
-		if (*p == '\0') {
+	for (p = fmt;;) {
+		/* bb_dump_skip leading white space */
+		p = bb_skip_whitespace(p);
+		if (!*p) {
 			break;
 		}
 
 		/* allocate a new format unit and link it in */
 		/* NOSTRICT */
-		/* DBU:[dave@cray.com] zalloc so that forward pointers start out NULL */
-		tfu = xzalloc(sizeof(FU));
-		*nextfupp = tfu;
-		nextfupp = &tfu->nextfu;
+		/* DBU:[dave@cray.com] calloc so that forward pointers start out NULL */
+		tfu = (FU *) xcalloc(1,sizeof(FU));
+		*nextfu = tfu;
+		nextfu = &tfu->nextfu;
 		tfu->reps = 1;
 
 		/* if leading digit, repetition count */
 		if (isdigit(*p)) {
-			for (savep = p; isdigit(*p); ++p)
-				continue;
+			for (savep = p; isdigit(*p); ++p);
 			if (!isspace(*p) && *p != '/') {
 				bb_error_msg_and_die("bad format {%s}", fmt);
 			}
 			/* may overwrite either white space or slash */
 			tfu->reps = atoi(savep);
 			tfu->flags = F_SETREP;
-			/* skip trailing white space */
-			p = skip_whitespace(++p);
+			/* bb_dump_skip trailing white space */
+			p = bb_skip_whitespace(++p);
 		}
 
-		/* skip slash and trailing white space */
+		/* bb_dump_skip slash and trailing white space */
 		if (*p == '/') {
-			p = skip_whitespace(p + 1);
+			p = bb_skip_whitespace(++p);
 		}
 
 		/* byte count */
 		if (isdigit(*p)) {
-// TODO: use bb_strtou
-			savep = p;
-			while (isdigit(*++p))
-				continue;
+			for (savep = p; isdigit(*p); ++p);
 			if (!isspace(*p)) {
 				bb_error_msg_and_die("bad format {%s}", fmt);
 			}
-// Above check prohibits formats such as '/1"%02x"' - it requires space after 1.
-// Other than this, formats can be pretty much jammed together:
-// "%07_ax:"8/2 "%04x|""\n"
-// but this space is required. The check *can* be removed, but
-// keeping it to stay compat with util-linux hexdump.
 			tfu->bcnt = atoi(savep);
-			/* skip trailing white space */
-			p = skip_whitespace(p + 1);
+			/* bb_dump_skip trailing white space */
+			p = bb_skip_whitespace(++p);
 		}
 
 		/* format */
@@ -828,47 +753,36 @@ void FAST_FUNC bb_dump_add(dumper_t* pub_dumper, const char *fmt)
 			bb_error_msg_and_die("bad format {%s}", fmt);
 		}
 		for (savep = ++p; *p != '"';) {
-			if (*p++ == '\0') {
+			if (*p++ == 0) {
 				bb_error_msg_and_die("bad format {%s}", fmt);
 			}
 		}
-		tfu->fmt = xstrndup(savep, p - savep);
+		tfu->fmt = xmalloc(p - savep + 1);
+		strncpy(tfu->fmt, savep, p - savep);
+		tfu->fmt[p - savep] = '\0';
+/*      escape(tfu->fmt); */
+
+		p1 = tfu->fmt;
 
 		/* alphabetic escape sequences have to be done in place */
-		strcpy_and_process_escape_sequences(tfu->fmt, tfu->fmt);
-		/* unknown mappings are not changed: "\z" -> '\\' 'z' */
-		/* trailing backslash, if any, is preserved */
-#if 0
-		char *p1;
-		char *p2;
-		p1 = tfu->fmt;
 		for (p2 = p1;; ++p1, ++p2) {
-			*p2 = *p1;
-			if (*p1 == '\0')
-				break;
-
-			if (*p1 == '\\') {
-				const char *cs;
-
-				p1++;
+			if (!*p1) {
 				*p2 = *p1;
-				if (*p1 == '\0') {
-					/* "...\" trailing backslash. Eaten. */
-					break;
-				}
-				cs = conv_str + 4; /* skip NUL element */
+				break;
+			}
+			if (*p1 == '\\') {
+				const char *cs = conv_str + 4;
+				++p1;
+				*p2 = *p1;
 				do {
-					/* map e.g. "\n" -> '\n' */
 					if (*p1 == cs[2]) {
 						*p2 = cs[0];
 						break;
 					}
 					cs += 4;
 				} while (*cs);
-				/* unknown mappings remove bkslash: "\z" -> 'z' */
 			}
 		}
-#endif
 
 		p++;
 	}
@@ -890,7 +804,7 @@ void FAST_FUNC bb_dump_add(dumper_t* pub_dumper, const char *fmt)
  *    may be used to endorse or promote products derived from this software
  *    without specific prior written permission.
  *
- * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ''AS IS'' AND
+ * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
  * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
  * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
  * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE

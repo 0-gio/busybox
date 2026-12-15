@@ -1,67 +1,41 @@
-/* vi: set sw=4 ts=4: */
-/* Copyright (C) 1991,92,95,96,97,98,99,2001 Free Software Foundation, Inc.
-   This file is part of the GNU C Library.
+#ifndef	__CONFIG_PWD_H
+#define	__CONFIG_PWD_H
 
-   The GNU C Library is free software; you can redistribute it and/or
-   modify it under the terms of the GNU Lesser General Public
-   License as published by the Free Software Foundation; either
-   version 2.1 of the License, or (at your option) any later version.
+#if !defined CONFIG_USE_BB_PWD_GRP
+#include <pwd.h>
 
-   The GNU C Library is distributed in the hope that it will be useful,
-   but WITHOUT ANY WARRANTY; without even the implied warranty of
-   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-   Lesser General Public License for more details.
+#else
 
-   You should have received a copy of the GNU Lesser General Public
-   License along with the GNU C Library; if not, write to the Free
-   Software Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA
-   02111-1307 USA.  */
+#include <sys/types.h>
+#include <features.h>
+#include <stdio.h>
 
-/*
- * POSIX Standard: 9.2.2 User Database Access	<pwd.h>
- */
+/* The passwd structure.  */
+struct passwd
+{
+  char *pw_name;		/* Username.  */
+  char *pw_passwd;		/* Password.  */
+  uid_t pw_uid;			/* User ID.  */
+  gid_t pw_gid;			/* Group ID.  */
+  char *pw_gecos;		/* Real name.  */
+  char *pw_dir;			/* Home directory.  */
+  char *pw_shell;		/* Shell program.  */
+};
 
-#ifndef BB_PWD_H
-#define BB_PWD_H 1
+extern void setpwent __P ((void));
+extern void endpwent __P ((void));
+extern struct passwd * getpwent __P ((void));
 
-PUSH_AND_SET_FUNCTION_VISIBILITY_TO_HIDDEN
+extern int putpwent __P ((__const struct passwd * __p, FILE * __f));
+extern int getpw __P ((uid_t uid, char *buf));
 
-/* This file is #included after #include <pwd.h>
- * We will use libc-defined structures, but will #define function names
- * so that function calls are directed to bb_internal_XXX replacements
- */
-#undef endpwent
-#define setpwent    bb_internal_setpwent
-#define endpwent    bb_internal_endpwent
-#define getpwent    bb_internal_getpwent
-#define getpwuid    bb_internal_getpwuid
-#define getpwnam    bb_internal_getpwnam
-#define getpwnam_r  bb_internal_getpwnam_r
+extern struct passwd * fgetpwent __P ((FILE * file));
 
-/* All function names below should be remapped by #defines above
- * in order to not collide with libc names. */
+extern struct passwd * getpwuid __P ((__const uid_t));
+extern struct passwd * getpwnam __P ((__const char *));
 
-/* Rewind the password-file stream.  */
-void FAST_FUNC setpwent(void);
+extern struct passwd * __getpwent __P ((__const int passwd_fd));
 
-/* Close the password-file stream.  */
-void FAST_FUNC endpwent(void);
+#endif /* USE_SYSTEM_PWD_GRP */
+#endif /* __CONFIG_PWD_H  */
 
-/* Read an entry from the password-file stream, opening it if necessary.  */
-struct passwd* FAST_FUNC getpwent(void);
-
-/* Search for an entry with a matching user ID.  */
-struct passwd* FAST_FUNC getpwuid(uid_t __uid);
-
-/* Search for an entry with a matching username.  */
-struct passwd* FAST_FUNC getpwnam(const char *__name);
-
-/* Reentrant versions of some of the functions above. */
-int FAST_FUNC getpwnam_r(const char *__restrict __name,
-		struct passwd *__restrict __resultbuf,
-		char *__restrict __buffer, size_t __buflen,
-		struct passwd **__restrict __result);
-
-POP_SAVED_FUNCTION_VISIBILITY
-
-#endif

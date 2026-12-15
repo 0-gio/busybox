@@ -3,189 +3,141 @@
  * Mini mv implementation for busybox
  *
  * Copyright (C) 2000 by Matt Kraai <kraai@alumni.carnegiemellon.edu>
- * SELinux support by Yuichi Nakamura <ynakam@hitachisoft.jp>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
+
 /* Mar 16, 2003      Manuel Novoa III   (mjn3@codepoet.org)
  *
  * Size reduction and improved error checking.
  */
-//config:config MV
-//config:	bool "mv (10 kb)"
-//config:	default y
-//config:	help
-//config:	mv is used to move or rename files or directories.
 
-//applet:IF_MV(APPLET_NOEXEC(mv, mv, BB_DIR_BIN, BB_SUID_DROP, mv))
-/* NOEXEC despite cases when it can be a "runner" (mv LARGE_DIR OTHER_FS) */
-
-//kbuild:lib-$(CONFIG_MV) += mv.o
-
-//usage:#define mv_trivial_usage
-//usage:       "[-finT] SOURCE DEST\n"
-//usage:       "or: mv [-fin] SOURCE... { -t DIRECTORY | DIRECTORY }"
-//usage:#define mv_full_usage "\n\n"
-//usage:       "Rename SOURCE to DEST, or move SOURCEs to DIRECTORY\n"
-//usage:     "\n	-f	Don't prompt before overwriting"
-//usage:     "\n	-i	Interactive, prompt before overwrite"
-//usage:     "\n	-n	Don't overwrite an existing file"
-//usage:     "\n	-T	Refuse to move if DEST is a directory"
-//usage:     "\n	-t DIR	Move all SOURCEs into DIR"
-//usage:
-//usage:#define mv_example_usage
-//usage:       "$ mv /tmp/foo /bin/bar\n"
-
-#include "libbb.h"
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <dirent.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <getopt.h>
+#include "busybox.h"
 #include "libcoreutils/coreutils.h"
 
-int mv_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int mv_main(int argc, char **argv)
+static const struct option mv_long_options[] = {
+	{ "interactive", 0, NULL, 'i' },
+	{ "force", 0, NULL, 'f' },
+	{ 0, 0, 0, 0 }
+};
+
+static const char mv_getopt_short_option[] = "fi";
+#define OPT_FILEUTILS_FORCE       1
+#define OPT_FILEUTILS_INTERACTIVE 2
+
+static const char fmt[] = "cannot overwrite %sdirectory with %sdirectory";
+
+extern int mv_main(int argc, char **argv)
 {
-	struct stat statbuf;
+	struct stat source_stat;
+	struct stat dest_stat;
 	const char *last;
 	const char *dest;
-	unsigned flags;
 	int dest_exists;
+	int source_exists;
+	unsigned long flags;
 	int status = 0;
-	int copy_flag = 0;
 
-#define OPT_FORCE       (1 << 0)
-#define OPT_INTERACTIVE (1 << 1)
-#define OPT_NOCLOBBER   (1 << 2)
-#define OPT_DESTNOTDIR  (1 << 3)
-#define OPT_DESTDIR     (1 << 4)
-#define OPT_VERBOSE     ((1 << 5) * ENABLE_FEATURE_VERBOSE)
-	flags = getopt32long(argv, "^"
-			"finTt:v"
-			"\0"
-	/* At least one argument. (Usually two+, but -t DIR can have only one) */
-			"-1"
-	/* only the final one of -f, -i, -n takes effect */
-			":f-in:i-fn:n-fi"
-	/* -t and -T don't mix */
-			":t--T:T--t",
-			"interactive\0" No_argument "i"
-			"force\0"       No_argument "f"
-			"no-clobber\0"  No_argument "n"
-			"no-target-directory\0" No_argument "T"
-			"target-directory\0" Required_argument "t"
-			IF_FEATURE_VERBOSE(
-			"verbose\0"     No_argument "v"
-			)
-			, &last
-	);
-	argc -= optind;
+	bb_applet_long_options = mv_long_options;
+	bb_opt_complementaly = "f-i:i-f";
+	flags = bb_getopt_ulflags(argc, argv, mv_getopt_short_option);
+
+	if (optind + 2 > argc)
+		bb_show_usage();
+
+	last = argv[argc - 1];
 	argv += optind;
 
-	if (!(flags & OPT_DESTDIR)) {
-		last = argv[argc - 1];
-		if (argc < 2)
-			bb_show_usage();
-		if (argc != 2) {
-			if (flags & OPT_DESTNOTDIR)
-				bb_show_usage();
-			/* "mv A B C... DIR" - target must be dir */
-		} else /* argc == 2 */ {
-			/* "mv A B" - only case where target can be not a dir */
-			dest_exists = cp_mv_stat(last, &statbuf);
-			if (dest_exists < 0) { /* error other than ENOENT */
-				return EXIT_FAILURE;
-			}
-			if (!(dest_exists & 2)) {
-				/* last is not a directory */
-				dest = last;
-				goto DO_MOVE;
-			}
-			/* last is a directory */
-			if (flags & OPT_DESTNOTDIR) {
-				if (stat(argv[0], &statbuf) == 0 && !S_ISDIR(statbuf.st_mode))
-					bb_error_msg_and_die("'%s' is a directory", last);
-				/* "mv -T DIR1 DIR2" is allowed (renames a dir) */
-				dest = last;
-				goto DO_MOVE;
-			}
-			/* else: fall through into "do { move SRC to DIR/SRC } while" loop */
+	if (optind + 2 == argc) {
+		if ((dest_exists = cp_mv_stat(last, &dest_stat)) < 0) {
+			return 1;
+		}
+
+		if (!(dest_exists & 2)) {
+			dest = last;
+			goto DO_MOVE;
 		}
 	}
-	/* else: last is DIR from "-t DIR" */
-
+	
 	do {
-		dest = concat_path_file(last, bb_get_last_path_component_strip(*argv));
-		dest_exists = cp_mv_stat(dest, &statbuf);
-		if (dest_exists < 0) {
+		dest = concat_path_file(last, bb_get_last_path_component(*argv));
+
+		if ((dest_exists = cp_mv_stat(dest, &dest_stat)) < 0) {
 			goto RET_1;
 		}
 
- DO_MOVE:
-		if (dest_exists) {
-			if (flags & OPT_NOCLOBBER)
-				goto RET_0;
-			if (!(flags & OPT_FORCE)
-			 && ((access(dest, W_OK) < 0 && isatty(0))
-			    || (flags & OPT_INTERACTIVE))
-			) {
-				if (fprintf(stderr, "mv: overwrite '%s'? ", dest) < 0) {
-					goto RET_1;  /* Ouch! fprintf failed! */
-				}
-				if (!bb_ask_y_confirmation()) {
-					goto RET_0;
-				}
-			}
-		}
-
+	DO_MOVE:
+		
+		if (dest_exists && !(flags & OPT_FILEUTILS_FORCE) &&
+			((access(dest, W_OK) < 0 && isatty(0)) ||
+			 (flags & OPT_FILEUTILS_INTERACTIVE))) {
+				 if (fprintf(stderr, "mv: overwrite `%s'? ", dest) < 0) {
+					 goto RET_1;	/* Ouch! fprintf failed! */
+				 }
+				 if (!bb_ask_confirmation())
+					 goto RET_0;
+		 }
+		
 		if (rename(*argv, dest) < 0) {
-			int source_exists;
-
-			if (errno != EXDEV
-			 || (source_exists = cp_mv_stat2(*argv, &statbuf, lstat)) < 1
-			) {
-				bb_perror_msg("can't rename '%s'", *argv);
-			} else {
-				static const char fmt[] ALIGN1 =
-					"can't overwrite %sdirectory with %sdirectory";
-
+			if (errno != EXDEV) {
+				bb_perror_msg("unable to rename `%s'", *argv);
+			} else if ((source_exists = cp_mv_stat(*argv, &source_stat)) >= 0) {
 				if (dest_exists) {
-					if (dest_exists == 3) {
-						if (source_exists != 3) {
+					if (dest_exists & 2) {
+						if (!(source_exists & 2)) {
 							bb_error_msg(fmt, "", "non-");
 							goto RET_1;
 						}
 					} else {
-						if (source_exists == 3) {
+						if (source_exists & 2) {
 							bb_error_msg(fmt, "non-", "");
 							goto RET_1;
 						}
 					}
 					if (unlink(dest) < 0) {
-						bb_perror_msg("can't remove '%s'", dest);
+						bb_perror_msg("cannot remove `%s'", dest);
 						goto RET_1;
 					}
 				}
-				/* FILEUTILS_RECUR also prevents nasties like
-				 * "read from device and write contents to dst"
-				 * instead of "create same device node" */
-				copy_flag = FILEUTILS_RECUR | FILEUTILS_PRESERVE_STATUS;
-#if ENABLE_SELINUX
-				copy_flag |= FILEUTILS_PRESERVE_SECURITY_CONTEXT;
-#endif
-				if ((copy_file(*argv, dest, copy_flag) >= 0)
-				 && (remove_file(*argv, FILEUTILS_RECUR | FILEUTILS_FORCE) >= 0)
-				) {
+				
+				if ((copy_file(*argv, dest,
+							   FILEUTILS_RECUR | FILEUTILS_PRESERVE_STATUS) >= 0)
+					&& (remove_file(*argv, FILEUTILS_RECUR | FILEUTILS_FORCE) >= 0)
+					) {
 					goto RET_0;
 				}
+				
 			}
- RET_1:
+		RET_1:
 			status = 1;
 		}
- RET_0:
-		if (flags & OPT_VERBOSE) {
-			printf("'%s' -> '%s'\n", *argv, dest);
-		}
+
+	RET_0:
 		if (dest != last) {
 			free((void *) dest);
 		}
-	} while (*++argv && *argv != last);
-
-	return status;
+		
+	} while (*++argv != last);
+	
+	exit(status);
 }

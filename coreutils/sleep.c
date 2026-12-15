@@ -4,100 +4,83 @@
  *
  * Copyright (C) 2003  Manuel Novoa III  <mjn3@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
+
+/* BB_AUDIT SUSv3 compliant */
+/* BB_AUDIT GNU issues -- fancy version matches except args must be ints. */
+/* http://www.opengroup.org/onlinepubs/007904975/utilities/sleep.html */
+
 /* Mar 16, 2003      Manuel Novoa III   (mjn3@codepoet.org)
  *
  * Rewritten to do proper arg and error checking.
  * Also, added a 'fancy' configuration to accept multiple args with
  * time suffixes for seconds, minutes, hours, and days.
  */
-//config:config SLEEP
-//config:	bool "sleep (2.4 kb)"
-//config:	default y
-//config:	help
-//config:	sleep is used to pause for a specified number of seconds.
-//config:	It comes in 2 versions:
-//config:	- small: takes one integer parameter
-//config:	- fancy:
-//config:		* takes multiple integer arguments with suffixes:
-//config:			sleep 1d 2h 3m 15s
-//config:		* allows fractional numbers:
-//config:			sleep 2.3s 4.5h sleeps for 16202.3 seconds
-//config:	fancy is more compatible with coreutils sleep, but it adds around
-//config:	1k of code.
-//config:
-//config:config FEATURE_FANCY_SLEEP
-//config:	bool "Enable multiple arguments and s/m/h/d suffixes"
-//config:	default y
-//config:	depends on SLEEP
-//config:	help
-//config:	Allow sleep to pause for specified minutes, hours, and days.
 
-/* Do not make this applet NOFORK. It breaks ^C-ing of pauses in shells */
-//applet:IF_SLEEP(APPLET(sleep, BB_DIR_BIN, BB_SUID_DROP))
+#include <stdlib.h>
+#include <limits.h>
+#include <unistd.h>
+#include "busybox.h"
 
-//kbuild:lib-$(CONFIG_SLEEP) += sleep.o
-//kbuild:lib-$(CONFIG_ASH_SLEEP) += sleep.o
+#ifdef CONFIG_FEATURE_FANCY_SLEEP
+static const struct suffix_mult sleep_suffixes[] = {
+	{ "s", 1 },
+	{ "m", 60 },
+	{ "h", 60*60 },
+	{ "d", 24*60*60 },
+	{ NULL, 0 }
+};
+#endif
 
-/* BB_AUDIT SUSv3 compliant */
-/* BB_AUDIT GNU issues -- fancy version matches except args must be ints. */
-/* http://www.opengroup.org/onlinepubs/007904975/utilities/sleep.html */
-
-//usage:#define sleep_trivial_usage
-//usage:	IF_FEATURE_FANCY_SLEEP("[") "N" IF_FEATURE_FANCY_SLEEP("]...")
-//usage:#define sleep_full_usage "\n\n"
-//usage:	IF_NOT_FEATURE_FANCY_SLEEP("Pause for N seconds")
-//usage:	IF_FEATURE_FANCY_SLEEP(
-//usage:       "Pause for a time equal to the total of the args given, where each arg can\n"
-//usage:       "have an optional suffix of (s)econds, (m)inutes, (h)ours, or (d)ays")
-//usage:
-//usage:#define sleep_example_usage
-//usage:       "$ sleep 2\n"
-//usage:       "[2 second delay results]\n"
-//usage:	IF_FEATURE_FANCY_SLEEP(
-//usage:       "$ sleep 1d 3h 22m 8s\n"
-//usage:       "[98528 second delay results]\n")
-
-#include "libbb.h"
-
-int sleep_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int sleep_main(int argc UNUSED_PARAM, char **argv)
+extern int sleep_main(int argc, char **argv)
 {
-	duration_t duration;
+	unsigned int duration;
 
-	/* Note: sleep_main may be directly called from ash as a builtin.
-	 * This brings some complications:
-	 * + we can't use xfunc here
-	 * + we can't use bb_show_usage
-	 * + applet_name can be the name of the shell
-	 */
-	argv = skip_dash_dash(argv);
-	if (!argv[0]) {
-		/* Without this, bare "sleep" in ash shows _ash_ --help */
-		/* (ash can be the "sh" applet as well, so check 2nd char) */
-		if (ENABLE_ASH_SLEEP && applet_name[1] != 'l') {
-			bb_simple_error_msg("sleep: missing operand");
-			return EXIT_FAILURE;
-		}
+#ifdef CONFIG_FEATURE_FANCY_SLEEP
+
+	if (argc < 2) {
 		bb_show_usage();
 	}
 
-	/* GNU sleep accepts "inf", "INF", "infinity" and "INFINITY" */
-	if (strncasecmp(argv[0], "inf", 3) == 0)
-		for (;;)
-			sleep(INT_MAX);
-
-//FIXME: in ash, "sleep 123qwerty" as a builtin aborts the shell
-#if ENABLE_FEATURE_FANCY_SLEEP
+	++argv;
 	duration = 0;
 	do {
-		duration += parse_duration_str(*argv);
+		duration += bb_xgetularg_bnd_sfx(*argv, 10,
+										 0, UINT_MAX-duration,
+										 sleep_suffixes);
 	} while (*++argv);
-	sleep_for_duration(duration);
-#else /* simple */
-	duration = xatou(*argv);
-	sleep(duration);
+
+#else  /* CONFIG_FEATURE_FANCY_SLEEP */
+
+	if (argc != 2) {
+		bb_show_usage();
+	}
+
+#if UINT_MAX == ULONG_MAX
+	duration = bb_xgetularg10(argv[1]);
+#else
+	duration = bb_xgetularg10_bnd(argv[1], 0, UINT_MAX);
 #endif
+
+#endif /* CONFIG_FEATURE_FANCY_SLEEP */
+
+	if (sleep(duration)) {
+		bb_perror_nomsg_and_die();
+	}
+
 	return EXIT_SUCCESS;
 }

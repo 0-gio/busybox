@@ -5,113 +5,77 @@
  * Copyright (C) Manuel Novoa III <mjn3@codepoet.org>
  * and Vladimir Oleynik <dzo@simtreas.ru>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
+ * 
  */
+
+#include <stdio.h>
+#include <limits.h>
 #include "libbb.h"
 
-#define WANT_HEX_ESCAPES 1
-
-/* Usual "this only works for ascii compatible encodings" disclaimer. */
-#undef _tolower
-#define _tolower(X) ((X)|((char) 0x20))
-
-char FAST_FUNC bb_process_escape_sequence(const char **ptr)
+char bb_process_escape_sequence(const char **ptr)
 {
-	const char *q;
-	unsigned num_digits;
-	unsigned n;
-	unsigned base;
+	static const char charmap[] = {
+		'a',  'b',  'f',  'n',  'r',  't',  'v',  '\\', 0,
+		'\a', '\b', '\f', '\n', '\r', '\t', '\v', '\\', '\\' };
 
-	num_digits = n = 0;
-	base = 8;
+	const char *p;
+	const char *q;
+	unsigned int num_digits;
+	unsigned int r;
+	unsigned int n;
+	
+	n = 0;
 	q = *ptr;
 
-	if (WANT_HEX_ESCAPES && *q == 'x') {
-		++q;
-		base = 16;
-		++num_digits;
-	}
-
-	/* bash requires leading 0 in octal escapes:
-	 * \02 works, \2 does not (prints \ and 2).
-	 * We treat \2 as a valid octal escape sequence. */
+	num_digits = 0;
 	do {
-		unsigned r;
-		unsigned d = (unsigned char)(*q) - '0';
-#if WANT_HEX_ESCAPES
-		if (d >= 10) {
-			d = (unsigned char)_tolower(*q) - 'a';
-			//d += 10;
-			/* The above would map 'A'-'F' and 'a'-'f' to 10-15,
-			 * however, some chars like '@' would map to 9 < base.
-			 * Do not allow that, map invalid chars to N > base:
-			 */
-			if ((int)d >= 0)
-				d += 10;
-		}
-#endif
-		if (d >= base) {
-			if (WANT_HEX_ESCAPES && base == 16) {
-				--num_digits;
-				if (num_digits == 0) {
-					/* \x<bad_char>: return '\',
-					 * leave ptr pointing to x */
-					return '\\';
+		if (((unsigned int)(*q - '0')) <= 7) {
+			r = n * 8 + (*q - '0');
+			if (r <= UCHAR_MAX) {
+				n = r;
+				++q;
+				if (++num_digits < 3) {
+					continue;
 				}
 			}
-			break;
 		}
+		break;
+	} while (1);
 
-		r = n * base + d;
-		if (r > UCHAR_MAX) {
-			break;
-		}
-
-		n = r;
-		++q;
-	} while (++num_digits < 3);
-
-	if (num_digits == 0) {
-		/* Not octal or hex escape sequence.
-		 * Is it one-letter one? */
-
-		/* bash builtin "echo -e '\ec'" interprets \e as ESC,
-		 * but coreutils "/bin/echo -e '\ec'" does not.
-		 * Manpages tend to support coreutils way.
-		 * Update: coreutils added support for \e on 28 Oct 2009. */
-		static const char charmap[] ALIGN1 = {
-			'a',  'b', 'e', 'f',  'n',  'r',  't',  'v',  '\\', '\0',
-			'\a', '\b', 27, '\f', '\n', '\r', '\t', '\v', '\\', '\\',
-		};
-		const char *p = charmap;
+	if (num_digits == 0) {	/* mnemonic escape sequence? */
+		p = charmap;
 		do {
 			if (*p == *q) {
 				q++;
 				break;
 			}
-		} while (*++p != '\0');
-		/* p points to found escape char or NUL,
-		 * advance it and find what it translates to.
-		 * Note that \NUL and unrecognized sequence \z return '\'
-		 * and leave ptr pointing to NUL or z. */
-		n = p[sizeof(charmap) / 2];
+		} while (*++p);
+		n = *(p+(sizeof(charmap)/2));
 	}
 
 	*ptr = q;
-
 	return (char) n;
 }
 
-char* FAST_FUNC strcpy_and_process_escape_sequences(char *dst, const char *src)
-{
-	while (1) {
-		char c, c1;
-		c = c1 = *src++;
-		if (c1 == '\\')
-			c1 = bb_process_escape_sequence(&src);
-		*dst = c1;
-		if (c == '\0')
-			return dst;
-		dst++;
-	}
-}
+/* END CODE */
+/*
+Local Variables:
+c-file-style: "linux"
+c-basic-offset: 4
+tab-width: 4
+End:
+*/

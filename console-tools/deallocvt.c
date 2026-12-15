@@ -1,45 +1,46 @@
 /* vi: set sw=4 ts=4: */
 /*
- * Disallocate virtual terminal(s)
- *
- * Copyright (C) 2003 by Tito Ragusa <farmatito@tiscali.it>
- * Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>
- *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * disalloc.c - aeb - 940501 - Disallocate virtual terminal(s)
+ * Renamed deallocvt.
  */
-//config:config DEALLOCVT
-//config:	bool "deallocvt (2.2 kb)"
-//config:	default y
-//config:	help
-//config:	This program deallocates unused virtual consoles.
-
-//applet:IF_DEALLOCVT(APPLET_NOEXEC(deallocvt, deallocvt, BB_DIR_USR_BIN, BB_SUID_DROP, deallocvt))
-
-//kbuild:lib-$(CONFIG_DEALLOCVT) += deallocvt.o
-
-//usage:#define deallocvt_trivial_usage
-//usage:       "[N]"
-//usage:#define deallocvt_full_usage "\n\n"
-//usage:       "Deallocate unused virtual terminal /dev/ttyN"
-
-#include "libbb.h"
+#include <stdlib.h>
+#include <stdio.h>
+#include <fcntl.h>
+#include <sys/types.h>
+#include <sys/ioctl.h>
+#include "busybox.h"
 
 /* From <linux/vt.h> */
-enum { VT_DISALLOCATE = 0x5608 }; /* free memory associated to vt */
+static const int VT_DISALLOCATE = 0x5608;  /* free memory associated to vt */
 
-int deallocvt_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int deallocvt_main(int argc UNUSED_PARAM, char **argv)
+int deallocvt_main(int argc, char *argv[])
 {
-	/* num = 0 deallocate all unused consoles */
-	int num = 0;
+	int fd, num=0;
 
-	if (argv[1]) {
-		if (argv[2])
-			bb_show_usage();
-		num = xatou_range(argv[1], 1, 63);
+	if (argc > 2)
+		bb_show_usage();
+
+	fd = get_console_fd();
+	
+	/*  num=0  deallocate all unused consoles */
+	if (argc == 1)
+		goto disallocate_all;
+
+	num=bb_xgetlarg(argv[1], 10, 0, INT_MAX);
+
+	switch(num)
+	{
+		case 0:
+			bb_error_msg("0: illegal VT number");
+			break;
+		case 1:
+			bb_error_msg("VT 1 cannot be deallocated");
+			break;
+		default:
+disallocate_all:
+			if (ioctl(fd, VT_DISALLOCATE, num))
+				bb_perror_msg_and_die("VT_DISALLOCATE");
+			return EXIT_SUCCESS;
 	}
-
-	/* double cast suppresses "cast to ptr from int of different size" */
-	xioctl(get_console_fd_or_die(), VT_DISALLOCATE, (void *)(ptrdiff_t)num);
-	return EXIT_SUCCESS;
+	return EXIT_FAILURE;
 }
