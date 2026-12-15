@@ -1427,11 +1427,6 @@ typedef struct procps_status_t {
 #if ENABLE_FEATURE_TOP_SMP_PROCESS
 	int last_seen_on_cpu;
 #endif
-#ifdef BRCM_CMS_BUILD
-	int cpu_affinity;
-	int priority;
-	int sched_policy;
-#endif
 } procps_status_t;
 /* flag bits for procps_scan(xx, flags) calls */
 enum {

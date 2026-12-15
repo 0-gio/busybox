@@ -602,87 +602,8 @@ static void pause_and_low_level_reboot(unsigned magic)
 		sleep(1);
 }
 
-#ifdef BRCM_CMS_BUILD
-#include "cms_params.h"  // for SMD_SHUTDOWN_IN_PROGRESS
-extern int prctl_getPidByName(char *name);
-extern int cmsFil_writeBufferToFile(const char *filename, const unsigned char *buf, int buflen);
-
-static void wait_for_pid_to_exit(const char *name, int pid, int secs)
-{
-	int status=0;
-
-	while (secs > 0) {
-		if (waitpid(pid, &status, WNOHANG) > 0) {
-			break;
-		}
-		// pid has not exited yet, wait for it
-		sleep(1);
-		secs--;
-	}
-
-//	if (secs == 0) {
-//		message(L_CONSOLE, "timed out waiting to collect pid %d!!\n", pid);
-//		fflush(stdout);
-//	}
-}
-#endif  /* BRCM_CMS_BUILD */
-
 static void run_shutdown_and_kill_processes(void)
 {
-
-#ifdef BRCM_CMS_BUILD
-	int pid;
-
-	message(L_CONSOLE | L_LOG, "The system is going down NOW!");
-
-	/* let other apps know that smd is shutting down so they don't print
-	 * error messages when they lose connection to smd.
-	 */
-	cmsFil_writeBufferToFile(SMD_SHUTDOWN_IN_PROGRESS, (unsigned char *) "1", 1);
-
-	/* kill smd first, which will allow most other processes to exit
-	 * without having to use signal.
-	 */
-	pid = prctl_getPidByName("smd");
-	kill(pid, SIGKILL);
-
-	if ((pid = prctl_getPidByName("ssk")) > 0) {
-		wait_for_pid_to_exit("ssk", pid, 5);
-	}
-
-	if ((pid = prctl_getPidByName("mcpd")) > 0) {
-		wait_for_pid_to_exit("mcpd", pid, 5);
-	}
-
-	if ((pid = prctl_getPidByName("insmod")) > 0) {
-		wait_for_pid_to_exit("insmod", pid, 5);
-	}
-
-// should try to find extra children of khelper, not the main khelper
-//	if ((pid = prctl_getPidByName("khelper")) > 0) {
-//		wait_for_pid_to_exit("khepler", pid, 5);
-//	}
-
-	/* allow more time for others to exit */
-	sleep(1);
-
-	/* Send signals to every process _except_ pid 1 */
-	message(L_CONSOLE, "Sending SIG%s to all processes", "TERM");
-	kill(-1, SIGTERM);
-	sleep(1);
-	sync();
-
-	message(L_CONSOLE, "Sending SIG%s to all processes", "KILL");
-	kill(-1, SIGKILL);
-	sleep(1);
-	sync();
-
-	/* umount after all processes have exit. sleep1 to allow umount to work */
-	run_actions(SHUTDOWN);
-	sleep(1);
-
-#else   /* BRCM_CMS_BUILD */
-
 	/* Run everything to be run at "shutdown".  This is done _prior_
 	 * to killing everything, in case people wish to use scripts to
 	 * shut things down gracefully... */
@@ -700,8 +621,6 @@ static void run_shutdown_and_kill_processes(void)
 	message(L_CONSOLE, "Sent SIG%s to all processes", "KILL");
 	sync();
 	/*sleep(1); - callers take care about making a pause */
-
-#endif  /* BRCM_CMS_BUILD */
 }
 
 /* Signal handling by init:

@@ -39,12 +39,6 @@
 # endif
 #endif
 
-#ifdef BRCM_CMS_BUILD
-#include "cms_msg.h"
-#include "cms_util.h"
-#include "cms_log.h"
-#endif
-
 enum {
 	DEFDATALEN = 56,
 	MAXIPLEN = 60,
@@ -55,24 +49,6 @@ enum {
 };
 
 /* Common routines */
-
-// brcm begin
-#ifdef BRCM_CMS_BUILD
-
-#define PING_IN_PROGRESS  0
-#define PING_FINISHED      1
-#define PING_ERROR        2  /* ping process exits on error */
-#define PING_UNKNOWN_HOST 3  /* ping unable to resolve host name */
-
-#ifdef BRCM_OMCI
-static UINT16 tcID = 0;
-static OmciPingDataMsgBody omciMsg;
-#endif
-static void *msgHandle=NULL;
-static CmsEntityId requesterId=0;
-#endif  /* BRCM_CMS_BUILD */
-// brcm end
-
 
 static int in_cksum(unsigned short *buf, int sz)
 {
@@ -247,20 +223,17 @@ static int common_ping_main(sa_family_t af, char **argv)
 
 /* Full(er) version */
 
-#define OPT_STRING ("qvmc:s:w:W:I:t:i:4" IF_PING6("6"))
+#define OPT_STRING ("qvc:s:w:W:I:4" IF_PING6("6"))
 enum {
 	OPT_QUIET = 1 << 0,
 	OPT_VERBOSE = 1 << 1,
-	OPT_m = 1 << 2,
-	OPT_c = 1 << 3,
-	OPT_s = 1 << 4,
-	OPT_w = 1 << 5,
-	OPT_W = 1 << 6,
-	OPT_I = 1 << 7,
-	OPT_t = 1 << 8,
-	OPT_i = 1 << 9,
-	OPT_IPV4 = 1 << 10,
-	OPT_IPV6 = (1 << 11) * ENABLE_PING6,
+	OPT_c = 1 << 2,
+	OPT_s = 1 << 3,
+	OPT_w = 1 << 4,
+	OPT_W = 1 << 5,
+	OPT_I = 1 << 6,
+	OPT_IPV4 = 1 << 7,
+	OPT_IPV6 = (1 << 8) * ENABLE_PING6,
 };
 
 
@@ -268,8 +241,6 @@ struct globals {
 	int pingsock;
 	int if_index;
 	char *str_I;
-	char *str_t;  // brcm
-	char *str_i;  // brcm
 	len_and_sockaddr *source_lsa;
 	unsigned datalen;
 	unsigned pingcount; /* must be int-sized */
@@ -299,8 +270,6 @@ struct globals {
 #define if_index     (G.if_index    )
 #define source_lsa   (G.source_lsa  )
 #define str_I        (G.str_I       )
-#define str_t        (G.str_t       )  // brcm
-#define str_i        (G.str_i       )  // brcm
 #define datalen      (G.datalen     )
 #define ntransmitted (G.ntransmitted)
 #define nreceived    (G.nreceived   )
@@ -318,7 +287,6 @@ struct globals {
 #define pingaddr     (G.pingaddr    )
 #define rcvd_tbl     (G.rcvd_tbl    )
 void BUG_ping_globals_too_big(void);
-// brcm: changed default value of pingcount from 0 to 4.
 #define INIT_G() do { \
 	if (sizeof(G) > COMMON_BUFSIZE) \
 		BUG_ping_globals_too_big(); \
@@ -326,7 +294,6 @@ void BUG_ping_globals_too_big(void);
 	datalen = DEFDATALEN; \
 	timeout = MAXWAIT; \
 	tmin = UINT_MAX; \
-	pingcount = 4; \
 } while (0)
 
 
@@ -338,168 +305,10 @@ void BUG_ping_globals_too_big(void);
 
 /**************************************************************************/
 
-// brcm begin
-#ifdef BRCM_CMS_BUILD
-/* this is call to send message back to SMD to relay to interested party about the
- * statistic of the most recent completed or stopped PING test */
-static void sendEventMessage(int finish, const char *host)
-{
-   char buf[sizeof(CmsMsgHeader) + sizeof(PingDataMsgBody)]={0};
-   CmsMsgHeader *msg=(CmsMsgHeader *) buf;
-   PingDataMsgBody *pingBody = (PingDataMsgBody*) (msg+1);
-   CmsRet ret;
-
-   cmsLog_debug("finish %d, ip %s, nTransmited/receive/tmin/tmax/tsum %d/%d/%d/%d/%d",
-                finish,host,ntransmitted,nreceived,tmin,tmax,tsum);
-
-   msg->type = CMS_MSG_PING_STATE_CHANGED;
-   msg->src = EID_PING;
-   msg->dst = EID_SSK;
-   msg->flags_event = 1;
-   msg->dataLength = sizeof(PingDataMsgBody);
-
-   if (finish == PING_FINISHED)
-   {
-      sprintf(pingBody->diagnosticsState,MDMVS_COMPLETE); 
-   }
-   else if (finish == PING_IN_PROGRESS)
-   {
-      sprintf(pingBody->diagnosticsState,MDMVS_PING_INPROGRESS); 
-   }
-   else if (finish == PING_ERROR)
-   {
-      /* none, no status to report because ping process has error and die */
-      sprintf(pingBody->diagnosticsState,MDMVS_ERROR_CANNOTRESOLVEHOSTNAME); 
-   }
-
-   //   sprintf(pingBody->host,ip); 
-   sprintf(pingBody->host,host); 
-   pingBody->requesterId = requesterId;
-   pingBody->successCount = nreceived;
-   pingBody->failureCount = (ntransmitted-nreceived);
-   if (nreceived)
-   {
-      /*
-       * tsum,tmin,tmax are in us, but data model expects value in ms, so
-       * divide by 1000, with a round up to nearest ms.
-       */
-#ifndef CONFIG_FEATURE_FANCY_PING
-      pingBody->averageResponseTime = tsum / (nreceived + nrepeats);
-#else
-      pingBody->averageResponseTime = tsum / nreceived;
-#endif
-      pingBody->averageResponseTime = (pingBody->averageResponseTime+500)/1000;
-      pingBody->minimumResponseTime = (tmin+500) / 1000;
-      pingBody->maximumResponseTime = (tmax+500) / 1000;
-   }
-   else 
-   {
-      pingBody->averageResponseTime = 0;
-      pingBody->minimumResponseTime = 0;
-      pingBody->maximumResponseTime = 0;
-   }
-
-   if ((ret = cmsMsg_send(msgHandle, msg)) != CMSRET_SUCCESS)
-   {
-      cmsLog_error("could not send out CMS_MSG_PING_STATE_CHANGED to SSK, ret=%d", ret);
-   }
-   else
-   {
-      cmsLog_notice("sent out CMS_MSG_PING_STATE_CHANGED (finish=%d) to SSK", finish);
-   }
-   if (requesterId != 0)
-   {
-      msg->dst = requesterId;
-      if ((ret = cmsMsg_send(msgHandle, msg)) != CMSRET_SUCCESS)
-      {
-         cmsLog_error("could not send out CMS_MSG_PING_STATE_CHANGED to requestId %d, ret=%d", ret,(int)requesterId);
-      }
-      else
-      {
-         cmsLog_notice("sent out CMS_MSG_PING_STATE_CHANGED (finish=%d) to requesterId %d", finish,(int)requesterId);
-      }   
-   }
-   return;
-}
-
-#ifdef BRCM_OMCI
-static void sendOmciEventMessage(int finish)
-{
-   char buf[sizeof(CmsMsgHeader) + sizeof(OmciPingDataMsgBody)]={0};
-   CmsMsgHeader *msg=(CmsMsgHeader *) buf;
-   OmciPingDataMsgBody *pingBody = (OmciPingDataMsgBody*) (msg+1);
-   CmsRet ret;
-
-   if (finish == PING_IN_PROGRESS)
-      return;
-
-   cmsLog_debug("finish %d", finish);
-
-   msg->type = CMS_MSG_PING_STATE_CHANGED;
-   msg->src = EID_PING;
-   msg->dst = EID_OMCIPMD;
-   msg->flags_event = 1;
-   msg->dataLength = sizeof(OmciPingDataMsgBody);
-
-   omciMsg.tcid = tcID;
-   if (finish == PING_FINISHED)
-   {
-      omciMsg.result = CMSRET_SUCCESS;
-   }
-   else 
-   {
-      /* none, no status to report because ping process has error and die */
-      omciMsg.result = CMSRET_INTERNAL_ERROR;
-   }
-   memcpy(pingBody, &omciMsg, sizeof(omciMsg));
-
-   if ((ret = cmsMsg_send(msgHandle, msg)) != CMSRET_SUCCESS)
-   {
-      cmsLog_error("could not send out CMS_MSG_PING_STATE_CHANGED to OMCIPMD, ret=%d", ret);
-   }
-   else
-   {
-      cmsLog_notice("sent out CMS_MSG_PING_STATE_CHANGED (finish=%d) to OMCIPMD", finish);
-   }
-}
-#endif
-
-static void cmsCleanup(void)
-{
-   if (option_mask32 & OPT_m)
-   {
-      cmsMsg_cleanup(&msgHandle);
-   }
-   cmsLog_cleanup();
-}
-
-static void logStat(int finish)
-{
-   /* 
-    * Only call sendEventMessage if msgHandle to smd was successfully initialized.
-    */
-   if (msgHandle != NULL)
-   {
-#ifdef BRCM_OMCI
-      if (option_mask32 & OPT_i)
-         sendOmciEventMessage(finish);
-      else
-#endif
-         sendEventMessage(finish,hostname);
-   }
-}
-#endif  /* BRCM_CMS_BUILD */
-// brcm end
-
 static void print_stats_and_exit(int junk) NORETURN;
 static void print_stats_and_exit(int junk UNUSED_PARAM)
 {
 	signal(SIGINT, SIG_IGN);
-
-#ifdef BRCM_CMS_BUILD
-	// call logStat before ntransmitted is wiped out below
-	logStat(PING_FINISHED);
-#endif
 
 	printf("\n--- %s ping statistics ---\n", hostname);
 	printf("%lu packets transmitted, ", ntransmitted);
@@ -516,11 +325,6 @@ static void print_stats_and_exit(int junk UNUSED_PARAM)
 			tavg / 1000, tavg % 1000,
 			tmax / 1000, tmax % 1000);
 	}
-
-#ifdef BRCM_CMS_BUILD
-        cmsCleanup();
-#endif
-
 	/* if condition is true, exit with 1 -- 'failure' */
 	exit(nreceived == 0 || (deadline && nreceived < pingcount));
 }
@@ -534,44 +338,9 @@ static void sendping_tail(void (*sp)(int), const void *pkt, int size_pkt)
 
 	/* sizeof(pingaddr) can be larger than real sa size, but I think
 	 * it doesn't matter */
-//BRCM: fix network unreachable, ping exit in xsendto
-#if 0
 	sz = xsendto(pingsock, pkt, size_pkt, &pingaddr.sa, sizeof(pingaddr));
-#else
-    //copy from xsendto
-	sz = sendto(pingsock, pkt, size_pkt, 0, &pingaddr.sa, sizeof(pingaddr));
-	if (sz < 0) {
-#if defined(BRCM_CMS_BUILD)
-#ifdef BRCM_OMCI
-        if (option_mask32 & OPT_i)
-        {
-            //clear icmpReply, omcipmd sends out test timeout
-            memset(omciMsg.msg.icmpReply, 0, sizeof(omciMsg.msg.icmpReply));
-        }
-#endif
-        logStat(PING_ERROR);
-        cmsCleanup();
-#endif
-		if (ENABLE_FEATURE_CLEAN_UP)
-			close(pingsock);
-		bb_perror_msg_and_die("sendto");
-	}
-
-#endif
-	if (sz != size_pkt) {
-#if defined(BRCM_CMS_BUILD)
-#ifdef BRCM_OMCI
-        if (option_mask32 & OPT_i)
-        {
-            //clear icmpReply, omcipmd sends out test timeout
-            memset(omciMsg.msg.icmpReply, 0, sizeof(omciMsg.msg.icmpReply));
-        }
-#endif
-        logStat(PING_ERROR);
-        cmsCleanup();
-#endif
+	if (sz != size_pkt)
 		bb_error_msg_and_die(bb_msg_write_error);
-    }
 
 	if (pingcount == 0 || deadline || ntransmitted < pingcount) {
 		/* Didn't send all pings yet - schedule next in 1s */
@@ -625,7 +394,7 @@ static void sendping4(int junk UNUSED_PARAM)
 #if ENABLE_PING6
 static void sendping6(int junk UNUSED_PARAM)
 {
-	struct icmp6_hdr *pkt = G.snd_packet;
+	struct icmp6_hdr *pkt = alloca(datalen + sizeof(struct icmp6_hdr) + 4);
 
 	//memset(pkt, 0, datalen + sizeof(struct icmp6_hdr) + 4);
 	pkt->icmp6_type = ICMP6_ECHO_REQUEST;
@@ -691,7 +460,7 @@ static const char *icmp6_type_name(int id)
 }
 #endif
 
-static void unpack_tail(int sz, uint32_t *tp, uint32_t *seq UNUSED_PARAM,
+static void unpack_tail(int sz, uint32_t *tp,
 		const char *from_str,
 		uint16_t recv_seq, int ttl)
 {
@@ -719,20 +488,6 @@ static void unpack_tail(int sz, uint32_t *tp, uint32_t *seq UNUSED_PARAM,
 		dupmsg += 7;
 	}
 
-// brcm begin
-#ifdef BRCM_CMS_BUILD
-#ifdef BRCM_OMCI
-   if (msgHandle != NULL)
-   {
-       if (recv_seq < pingcount) {
-           omciMsg.msg.responseTime[recv_seq] = (triptime < 1000) ? 1 : (triptime/1000);
-       }
-   }
-#endif
-       logStat(PING_IN_PROGRESS);
-#endif /* endif */
-// brcm end
-
 	if (option_mask32 & OPT_QUIET)
 		return;
 
@@ -759,43 +514,7 @@ static void unpack4(char *buf, int sz, struct sockaddr_in *from)
 	sz -= hlen;
 	icmppkt = (struct icmp *) (buf + hlen);
 	if (icmppkt->icmp_id != myid)
-    {
-#if defined(BRCM_CMS_BUILD) && defined(BRCM_OMCI)
-	    if (icmppkt->icmp_type == ICMP_DEST_UNREACH || 
-            icmppkt->icmp_type == ICMP_SOURCE_QUENCH ||
-            icmppkt->icmp_type == ICMP_TIME_EXCEEDED)
-        {
-            struct iphdr *iphdr_in;
-    	    struct icmp *icmppkt_in;
-            int hlen_in;
-
-            //icmp header len is 4, and 4 bytes unsed
-            //then ori ip header and icmp header
-            iphdr_in = (struct iphdr *) (buf + hlen + 8);
-	        hlen_in = iphdr_in->ihl << 2;
-            //now sz = sz - hlen, sz must >= 4(outter icmp header) + 4(unused of icmp) 
-            // + hlen_in + 6(inner icmp header)
-            if (sz < (4 + 4 + hlen_in + 6))
-                return;
-
-            icmppkt_in = (struct icmp *) (buf + hlen + 4 + 4 + hlen_in);
-    	    if (icmppkt_in->icmp_id != myid)
-                return;
-
-            if (option_mask32 & OPT_i)
-            {
-                memcpy(omciMsg.msg.icmpReply, &buf[hlen], sizeof(omciMsg.msg.icmpReply));
-                logStat(PING_ERROR);
-                cmsCleanup();
-                bb_error_msg_and_die("Warning: Got ICMP %d (%s)",
-                icmppkt->icmp_type, icmp_type_name (icmppkt->icmp_type));
-            }
-
-        }
-        else
-#endif
-		    return;				/* not our ping */
-    }
+		return;				/* not our ping */
 
 	if (icmppkt->icmp_type == ICMP_ECHOREPLY) {
 		uint16_t recv_seq = ntohs(icmppkt->icmp_seq);
@@ -803,23 +522,11 @@ static void unpack4(char *buf, int sz, struct sockaddr_in *from)
 
 		if (sz >= ICMP_MINLEN + sizeof(uint32_t))
 			tp = (uint32_t *) icmppkt->icmp_data;
-
-		unpack_tail(sz, tp, (uint32_t *)&icmppkt->icmp_seq,
+		unpack_tail(sz, tp,
 			inet_ntoa(*(struct in_addr *) &from->sin_addr.s_addr),
 			recv_seq, iphdr->ttl);
 	} else if (icmppkt->icmp_type != ICMP_ECHO) {
-#if defined(BRCM_CMS_BUILD) && defined(BRCM_OMCI)
-                if (option_mask32 & OPT_i)
-                {
-                   memcpy(omciMsg.msg.icmpReply, &buf[hlen], sizeof(omciMsg.msg.icmpReply));
-                   logStat(PING_ERROR);
-                   cmsCleanup();
-                   bb_error_msg_and_die("Warning: Got ICMP %d (%s)",
-                   icmppkt->icmp_type, icmp_type_name (icmppkt->icmp_type));
-                }
-                else
-#endif
-		   bb_error_msg("warning: got ICMP %d (%s)",
+		bb_error_msg("warning: got ICMP %d (%s)",
 				icmppkt->icmp_type,
 				icmp_type_name(icmppkt->icmp_type));
 	}
@@ -844,7 +551,7 @@ static void unpack6(char *packet, int sz, /*struct sockaddr_in6 *from,*/ int hop
 
 		if (sz >= sizeof(struct icmp6_hdr) + sizeof(uint32_t))
 			tp = (uint32_t *) &icmppkt->icmp6_data8[4];
-		unpack_tail(sz, tp, NULL, 
+		unpack_tail(sz, tp,
 			inet_ntop(AF_INET6, &pingaddr.sin6.sin6_addr,
 					buf, sizeof(buf)),
 			recv_seq, hoplimit);
@@ -975,7 +682,7 @@ static void ping6(len_and_sockaddr *lsa)
 
 		c = recvmsg(pingsock, &msg, 0);
 		if (c < 0) {
-			     if (errno != EINTR)
+			if (errno != EINTR)
 				bb_perror_msg("recvfrom");
 			continue;
 		}
@@ -1030,7 +737,7 @@ static int common_ping_main(int opt, char **argv)
 
 	/* exactly one argument needed; -v and -q don't mix; -c NUM, -w NUM, -W NUM */
 	opt_complementary = "=1:q--v:v--q:c+:w+:W+";
-	opt |= getopt32(argv, OPT_STRING, &pingcount, &str_s, &deadline, &timeout, &str_I, &str_t, &str_i);
+	opt |= getopt32(argv, OPT_STRING, &pingcount, &str_s, &deadline, &timeout, &str_I);
 	if (opt & OPT_s)
 		datalen = xatou16(str_s); // -s
 	if (opt & OPT_I) { // -I
@@ -1041,26 +748,6 @@ static int common_ping_main(int opt, char **argv)
 			str_I = NULL; /* don't try to bind to device later */
 		}
 	}
-
-#ifdef BRCM_CMS_BUILD
-	if (option_mask32 & OPT_t)
-		requesterId = xatou16(str_t); // -t
-
-#ifdef BRCM_OMCI
-	if (option_mask32 & OPT_i)
-    {
-		tcID = xatou16(str_i); // -i
-        memset(&omciMsg, 0, sizeof(OmciPingDataMsgBody));
-    }
-#endif
-    cmsLog_init(EID_PING);
-    cmsLog_setLevel(DEFAULT_LOG_LEVEL);
-    if (option_mask32 & OPT_m)
-        cmsMsg_init(EID_PING, &msgHandle);
-
-    cmsLog_debug("starting ping argv %s",*argv);
-#endif
-
 	myid = (uint16_t) getpid();
 	hostname = argv[optind];
 #if ENABLE_PING6

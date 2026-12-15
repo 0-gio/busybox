@@ -69,35 +69,6 @@ CFLAGS += $(call cc-option,-Os,)
 endif
 endif
 
-# brcm begin
-CFLAGS += -I$(BUILD_DIR)/userspace/public/include -I$(BUILD_DIR)/userspace/public/include/$(OALDIR)
-CFLAGS += -DTFTPD $(CMS_COMPILE_FLAGS) $(CMS_INCLUDE_PATHS)
-CFLAGS += $(CMS_LOG_FLAGS)
-CFLAGS += -I$(TOOLCHAIN)/include
-CFLAGS += $(BRCM_WERROR_CFLAGS)
-LDFLAGS += -Wl,-L$(TOOLCHAIN)/lib
-LDFLAGS += -Wl,-L$(TOOLCHAIN)/mips-linux/lib -L$(INSTALL_DIR)/lib/public
-
-LDLIBS +=  cms_msg cms_util cms_boardctl resolv 
-
-ifneq ($(strip $(DESKTOP_LINUX)),)
-CFLAGS += -DDESKTOP_LINUX 
-# On Fedora 7, these ICMP6 symbols are not defined, so define them in the Makefile
-# so we don't have to change the .c file.
-CFLAGS += -DICMP6_MEMBERSHIP_QUERY=130 -DICMP6_MEMBERSHIP_REPORT=131 -DICMP6_MEMBERSHIP_REDUCTION=132
-LDLIBS += rt
-endif
-
-ifeq ($(strip $(CONFIG_FEATURE_WGET_HTTPS)),y)
-CFLAGS += -I$(BUILD_DIR)/userspace/public/libs/openssl/include
-LDLIBS += ssl crypto gcc_s
-endif
-
-ifeq ($(strip $(BUILD_SNMP_CHINA_TELECOM_CPE_MIB)),y)
-	CFLAGS += -DCPE_DSL_MIB
-endif
-# brcm end
-
 # If arch/$(ARCH)/Makefile did not override it (with, say, -fPIC)...
 ARCH_FPIC ?= -fpic
 ARCH_FPIE ?= -fpie

@@ -239,12 +239,6 @@
 #include "libbb.h"
 #include "inet_common.h"
 
-#ifdef BRCM_CMS_BUILD
-#include "cms_msg.h"
-#include "cms_util.h"
-#include "cms_log.h"
-#endif
-
 #ifndef IPPROTO_ICMP
 # define IPPROTO_ICMP 1
 #endif
@@ -253,7 +247,7 @@
 #endif
 
 
-#define OPT_STRING "FIlnrdvxt:i:m:p:q:s:w:z:f:T:R:M" \
+#define OPT_STRING "FIlnrdvxt:i:m:p:q:s:w:z:f:" \
 		    IF_FEATURE_TRACEROUTE_SOURCE_ROUTE("g:") \
 		    "4" IF_TRACEROUTE6("6")
 enum {
@@ -274,12 +268,9 @@ enum {
 	OPT_WAITTIME     = (1 << 14),   /* w */
 	OPT_PAUSE_MS     = (1 << 15),   /* z */
 	OPT_FIRST_TTL    = (1 << 16),   /* f */
-    OPT_T            = (1 << 17),   /* BRCM, T omci test TCID */
-    OPT_R            = (1 << 18),   /* BRCM, R requester id  */
-    OPT_M            = (1 << 19),   /* BRCM, M create msg handler */
-	OPT_SOURCE_ROUTE = (1 << 20) * ENABLE_FEATURE_TRACEROUTE_SOURCE_ROUTE, /* g */
-	OPT_IPV4         = (1 << (20+ENABLE_FEATURE_TRACEROUTE_SOURCE_ROUTE)),   /* 4 */
-	OPT_IPV6         = (1 << (21+ENABLE_FEATURE_TRACEROUTE_SOURCE_ROUTE)) * ENABLE_TRACEROUTE6, /* 6 */
+	OPT_SOURCE_ROUTE = (1 << 17) * ENABLE_FEATURE_TRACEROUTE_SOURCE_ROUTE, /* g */
+	OPT_IPV4         = (1 << (17+ENABLE_FEATURE_TRACEROUTE_SOURCE_ROUTE)),   /* 4 */
+	OPT_IPV6         = (1 << (18+ENABLE_FEATURE_TRACEROUTE_SOURCE_ROUTE)) * ENABLE_TRACEROUTE6, /* 6 */
 };
 #define verbose (option_mask32 & OPT_VERBOSE)
 
@@ -326,8 +317,6 @@ struct globals {
 	/* loose source route gateway list (including room for final destination) */
 	uint32_t gwlist[NGATEWAYS + 1];
 #endif
-	char *str_T;  // brcm
-	char *str_R;  // brcm
 };
 
 #define G (*ptr_to_globals)
@@ -344,8 +333,6 @@ struct globals {
 #endif
 #define recv_pkt  (G.recv_pkt )
 #define gwlist    (G.gwlist   )
-#define str_T     (G.str_T       )  // brcm
-#define str_R     (G.str_R       )  // brcm
 #define INIT_G() do { \
 	SET_PTR_TO_GLOBALS(xzalloc(sizeof(G))); \
 	port = 32768 + 666; \
@@ -354,106 +341,6 @@ struct globals {
 
 #define outicmp ((struct icmp *)(outip + 1))
 #define outudp  ((struct udphdr *)(outip + 1))
-
-
-// brcm begin
-#ifdef BRCM_CMS_BUILD
-
-#define TRACERT_IN_PROGRESS  0
-#define TRACERT_FINISHED      1
-#define TRACERT_ERROR        2  /* traceroute process exits on error */
-#define TRACERT_UNKNOWN_HOST 3  /* traceroute unable to resolve host name */
-
-#ifdef BRCM_OMCI
-static UINT16 tcID = 0;
-static OmciTracertDataMsgBody omciMsg;
-unsigned char icmpReply[30];
-#endif
-static void *msgHandle=NULL;
-static CmsEntityId requesterId=0;
-static int hops = 0;
-#endif  /* BRCM_CMS_BUILD */
-// brcm end
-
-
-// brcm begin
-#ifdef BRCM_CMS_BUILD
-/* this is call to send message back to SMD to relay to interested party about the
- * statistic of the most recent completed or stopped PING test */
-
-#ifdef BRCM_OMCI
-static void sendOmciEventMessage(int finish)
-{
-   char buf[sizeof(CmsMsgHeader) + sizeof(OmciTracertDataMsgBody)]={0};
-   CmsMsgHeader *msg=(CmsMsgHeader *) buf;
-   OmciTracertDataMsgBody *tracertBody = (OmciTracertDataMsgBody*) (msg+1);
-   CmsRet ret;
-
-   if (finish == TRACERT_IN_PROGRESS)
-      return;
-
-   cmsLog_debug("finish %d", finish);
-
-   msg->type = CMS_MSG_TRACERT_STATE_CHANGED;
-   msg->src = EID_TRACERT;
-   msg->dst = EID_OMCIPMD;
-   msg->flags_event = 1;
-   msg->dataLength = sizeof(OmciTracertDataMsgBody);
-
-   omciMsg.tcid = tcID;
-   if ((finish == TRACERT_FINISHED && hops > 0) || hops > 0)
-   {
-       omciMsg.result = 2; /* time exceeded */
-       if (hops < sizeof(omciMsg.msg.neighbour)/sizeof(UINT32))
-           omciMsg.hops = hops;
-       else
-           omciMsg.hops = sizeof(omciMsg.msg.neighbour)/sizeof(UINT32);
-   }
-   else if (finish == TRACERT_ERROR)
-   {
-      omciMsg.result = 3; /* unexpected icmp reponse */
-   }
-   else //hops == 0
-   {
-      omciMsg.result = 0; /* no response */
-   }
-   memcpy(tracertBody, &omciMsg, sizeof(omciMsg));
-
-   if ((ret = cmsMsg_send(msgHandle, msg)) != CMSRET_SUCCESS)
-   {
-      cmsLog_error("could not send out CMS_MSG_TRACERT_STATE_CHANGED to OMCIPMD, ret=%d", ret);
-   }
-   else
-   {
-      cmsLog_notice("sent out CMS_MSG_TRACERT_STATE_CHANGED (finish=%d) to OMCIPMD", finish);
-   }
-}
-#endif
-
-static void cmsCleanup(void)
-{
-   if (option_mask32 & OPT_M)
-   {
-      cmsMsg_cleanup(&msgHandle);
-   }
-   cmsLog_cleanup();
-}
-
-static void logStat(int finish)
-{
-   /* 
-    * Only call sendEventMessage if msgHandle to smd was successfully initialized.
-    */
-   if (msgHandle != NULL)
-   {
-#ifdef BRCM_OMCI
-      if (option_mask32 & OPT_T)
-         sendOmciEventMessage(finish);
-#endif
-   }
-}
-#endif  /* BRCM_CMS_BUILD */
-// brcm end
 
 
 /* libbb candidate? tftp uses this idiom too */
@@ -666,12 +553,6 @@ packet4_ok(int read_len, const struct sockaddr_in *from, int seq)
 	}
 	read_len -= hlen;
 	icp = (struct icmp *)(recv_pkt + hlen);
-#ifdef BRCM_OMCI
-    memset(icmpReply, 0, sizeof(icmpReply));
-    memcpy(icmpReply, (unsigned char *)icp, 
-        read_len > sizeof(icmpReply) ? sizeof(icmpReply) : read_len);
-#endif
-
 	type = icp->icmp_type;
 	code = icp->icmp_code;
 	/* Path MTU Discovery (RFC1191) */
@@ -876,13 +757,6 @@ print(int read_len, const struct sockaddr *from, const struct sockaddr *to)
 		printf(" %d bytes to %s", read_len, ina);
 		free(ina);
 	}
-#ifdef BRCM_OMCI
-    if (hops < sizeof(omciMsg.msg.neighbour)/sizeof(UINT32))
-    {
-        omciMsg.msg.neighbour[hops] = (unsigned int)(((struct sockaddr_in*)from)->sin_addr.s_addr);
-    }
-    hops++;
-#endif
 }
 
 static void
@@ -938,27 +812,11 @@ common_traceroute_main(int op, char **argv)
 	op |= getopt32(argv, OPT_STRING
 		, &tos_str, &device, &max_ttl_str, &port_str, &nprobes_str
 		, &source, &waittime_str, &pausemsecs_str, &first_ttl_str
-        , &str_T, &str_R /* BRCM */
 #if ENABLE_FEATURE_TRACEROUTE_SOURCE_ROUTE
 		, &source_route_list
 #endif
 	);
 	argv += optind;
-
-#ifdef BRCM_CMS_BUILD
-	if (option_mask32 & OPT_R)
-		requesterId = xatou16(str_R); // -R
-
-#ifdef BRCM_OMCI
-	if (option_mask32 & OPT_T)
-    {
-		tcID = xatou16(str_T); // -T
-        memset(&omciMsg, 0, sizeof(OmciTracertDataMsgBody));
-    }
-#endif
-    cmsLog_debug("starting traceroute argv %s",*argv);
-#endif
-
 
 #if 0 /* IGNORED */
 	if (op & OPT_IP_CHKSUM)
@@ -1181,15 +1039,6 @@ common_traceroute_main(int op, char **argv)
 	}
 #endif
 
-/* trace used fixed fd 3 and 4 for send and receive socket */
-/* msgHandle must be init after tracert socket open */ 
-#ifdef BRCM_CMS_BUILD
-    cmsLog_init(EID_TRACERT);
-    cmsLog_setLevel(DEFAULT_LOG_LEVEL);
-    if (option_mask32 & OPT_M)
-        cmsMsg_init(EID_TRACERT, &msgHandle);
-#endif
-
 	/* Revert to non-privileged user after opening sockets */
 	xsetgid(getgid());
 	xsetuid(getuid());
@@ -1339,36 +1188,9 @@ common_traceroute_main(int op, char **argv)
 		if (got_there
 		 || (unreachable > 0 && unreachable >= nprobes - 1)
 		) {
-#ifdef BRCM_OMCI
-            if (unreachable > 0 && unreachable >= nprobes - 1 && hops <= 1)
-            {
-                //if hops <= 1, and unreachable, send content of icmp packet
-                hops = 0;
-                memcpy(omciMsg.msg.icmpReply, icmpReply, sizeof(icmpReply));
-                logStat(TRACERT_ERROR);
-                cmsCleanup();
-                return 0;
-            }
-            else
-                break;
-#else
 			break;
-#endif
 		}
-
-// brcm begin
-#ifdef BRCM_CMS_BUILD
-        logStat(TRACERT_IN_PROGRESS);
-#endif /* endif */
-// brcm end
-
 	}
-// brcm begin
-#ifdef BRCM_CMS_BUILD
-    logStat(TRACERT_FINISHED);
-    cmsCleanup();
-#endif
-// brcm end
 
 	return 0;
 }

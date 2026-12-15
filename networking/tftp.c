@@ -19,14 +19,6 @@
  * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 #include "libbb.h"
-#include "inet_common.h"
-#include <net/if.h>
-
-// brcm begin
-#include "cms_util.h"
-#include "cms_msg.h"
-// brcm end
-
 
 #if ENABLE_FEATURE_TFTP_GET || ENABLE_FEATURE_TFTP_PUT
 
@@ -111,167 +103,6 @@ struct BUG_G_too_big {
 
 #define error_pkt_reason (error_pkt[3])
 #define error_pkt_str    (error_pkt + 4)
-
-// brcm begin
-// use some globals to reduce the messiness of change the original tftp function.
-char *glbImagePtr = NULL;
-int glbUploadSize = 0;
-int brcm_tftp = 0;
-char *glbCurPtr = NULL;
-char glbUploadType = 'i';
-static void *msgHandle=NULL;
-/* 
- * connIfName is the linux interface name that our socket is going out of.
- * We need this information when doing image downloads because we might
- * want to kill all unneeded WAN services to free up memory.
- */
-char connIfName[CMS_IFNAME_LENGTH]={0};
-
-
-static int myRead(char *outBuf, int inLen)
-{
-   int readLen = 0;
-   static int xmlCfgLen = 0;
-   static int offset = 0;
-   static CmsMsgHeader *responseMsg=NULL;
-   CmsMsgHeader requestMsg = EMPTY_MSG_HEADER;
-   char *cfgStart;
-   CmsRet ret;
-   
-   
-   if (responseMsg == NULL) 
-   {
-      cmsLog_debug("first time, get config file from smd");
-      /*
-       * This is the first time that we were called.
-       * Send a message to smd to request a copy of the config file.
-       */
-      requestMsg.src = EID_TFTP;
-      requestMsg.dst = EID_SMD;
-      requestMsg.type = CMS_MSG_GET_CONFIG_FILE;
-      requestMsg.flags_request = 1;
-      
-      if ((ret = cmsMsg_send(msgHandle, &requestMsg)) != CMSRET_SUCCESS)
-      {
-         cmsLog_error("could not send GET_CONFIG_FILE msg to smd.");
-         return -1;
-      }
-
-      if ((ret = cmsMsg_receive(msgHandle, &responseMsg)) != CMSRET_SUCCESS)
-      {
-         cmsLog_error("could not receive GET_CONFIG_FILE msg from smd.");
-         CMSMEM_FREE_BUF_AND_NULL_PTR(responseMsg);
-         return -1;
-      }      
-
-      xmlCfgLen = (int) responseMsg->dataLength;
-      cmsLog_debug("got config buffer len=%u", xmlCfgLen);
-   }
-
-   /* config data starts immediately after the header */
-   cfgStart = (char *) (responseMsg + 1);
-   
-   if (xmlCfgLen <= inLen)
-      readLen = xmlCfgLen;
-   else
-      readLen = inLen;
-
-   memcpy(outBuf, (cfgStart + offset), readLen);
-
-   xmlCfgLen -= readLen;
-   offset += readLen;
-   glbUploadSize += readLen;
-
-   if (xmlCfgLen == 0)
-   {
-      /* done copying all the config data out, free the message */
-      CMSMEM_FREE_BUF_AND_NULL_PTR(responseMsg);
-      offset = 0;
-      cmsLog_debug("send out entire config buf, free msg");
-   }
-
-   return readLen;
-}
-
-
-static int myWrite(char *inBuf, int inBufLen)
-{
-   static SINT32 allocSize = 0;
-   
-   if (glbCurPtr == NULL) 
-   {
-      if (inBufLen < TFTP_BLKSIZE_DEFAULT)   // not enough data for a valid first packet and exit
-         return -1;   
-
-      // Allocate maximum flash image size + possible broadcom header TAG.
-      // (Don't bother getting the length from the broadcom TAG, we don't
-      // get a TAG if it is a whole image anyways.)
-      // The Linux kernel will not assign physical pages to the buffer
-      // until we write to it, so it is OK if we allocate a little more
-      // than we really need.
-      allocSize = cmsImg_getImageFlashSize() + cmsImg_getBroadcomImageTagSize();
-      bb_error_msg("Allocating %d bytes for flash image.\n", allocSize);
-      if ((glbCurPtr = (char *) malloc(allocSize)) == NULL)
-      {
-         bb_error_msg("Not enough memory error.  Could not allocate %u bytes.", allocSize);   
-         return -1;
-      }
-      bb_error_msg("Memory allocated\n");
-      glbImagePtr = glbCurPtr;
-   }
-
-   // copy the data from the current packet into our buffer
-   if (glbUploadSize + inBufLen < allocSize)
-   {
-      memcpy(glbCurPtr, inBuf, inBufLen);
-      glbCurPtr += inBufLen;
-      glbUploadSize += inBufLen;
-   }
-   else
-   {
-       bb_error_msg("Image could not fit into %u byte buffer.\n", allocSize);
-       return -1;
-   }
-
-   return inBufLen;
-}
-
-
-//-- from igmp
-#include <bits/socket.h>
-#include <sys/uio.h>
-#include <sys/ioctl.h>
-#define MAXCTRLSIZE						\
-	(sizeof(struct cmsghdr) + sizeof(struct sockaddr_in) +	\
-	sizeof(struct cmsghdr) + sizeof(int) + 32)
-
-#ifdef not_used
-/*
- * Interesting, tftp uses a different method for getting the 
- * linux interface name. See also cmsImg_saveIfNameFromSocket().
- * Sean says tftp is a client, so it needs to use this method.
- * In all other upload methods, the modem is the server, so the method
- * in cmsImg_saveIfNameFromSocket() is used.
- */
-static char *myif_indextoname(int sockfd,unsigned int ifindex,char *ifname)
-{
-	struct ifreq ifr;
-	int status;
-
-	memset(&ifr,0,sizeof(struct ifreq));
- 	ifr.ifr_ifindex = ifindex;
-	
-	status = ioctl(sockfd,SIOCGIFNAME,&ifr);
-	
-	if (status < 0) {
-		//bb_error_msg("ifindex %d has no device \n",ifindex);
-		return NULL;
-	}
-	else
-		return strncpy(ifname,ifr.ifr_name,IFNAMSIZ);
-}
-#endif
-// brcm end
 
 #if ENABLE_FEATURE_TFTP_PROGRESS_BAR
 /* SIGALRM logic nicked from the wget applet */
@@ -397,7 +228,7 @@ static int tftp_protocol(
 	uint16_t opcode;
 	uint16_t block_nr;
 	uint16_t recv_blk;
-	int open_mode, local_fd = -1; // brcm
+	int open_mode, local_fd;
 	int retries, waittime_ms;
 	int io_bufsize = blksize + 4;
 	char *cp;
@@ -438,7 +269,7 @@ static int tftp_protocol(
 		open_mode = O_RDONLY;
 	} else {
 		open_mode = O_WRONLY | O_TRUNC | O_CREAT;
-#if !ENABLE_BRCMTFTPD
+#if ENABLE_TFTPD
 		if ((option_mask32 & (TFTPD_OPT+TFTPD_OPT_c)) == TFTPD_OPT) {
 			/* tftpd without -c */
 			open_mode = O_WRONLY | O_TRUNC;
@@ -505,22 +336,9 @@ static int tftp_protocol(
 
 	} else { /* tftp */
 		/* Open file (must be after changing user) */
-		if ( !brcm_tftp ) {
-			local_fd = CMD_GET(option_mask32) ? STDOUT_FILENO : STDIN_FILENO;
-			if (NOT_LONE_DASH(local_file))
-				local_fd = xopen(local_file, open_mode);
-		} else {
-			/* need to send in the connection interface name to smd */
-			if (glbUploadType == 'i')
-			{
-			   /*
-			    * There is a big image coming.  tftp is about to malloc a big buffer
-			    * and start filling it.  Notify smd so it can do killAllApps or
-			    * something to make memory available on the modem.
-			    */
-			   cmsImg_sendLoadStartingMsg(msgHandle, connIfName);
-			}
-		}
+		local_fd = CMD_GET(option_mask32) ? STDOUT_FILENO : STDIN_FILENO;
+		if (NOT_LONE_DASH(local_file))
+			local_fd = xopen(local_file, open_mode);
 /* Removing #if, or using if() statement instead of #if may lead to
  * "warning: null argument where non-null required": */
 #if ENABLE_TFTP
@@ -613,11 +431,7 @@ static int tftp_protocol(
 		opcode = TFTP_ACK;
 		if (CMD_PUT(option_mask32)) {
 			opcode = TFTP_DATA;
-			if( brcm_tftp ) {
- 				len = myRead(cp, blksize);
-			} else {
-	  			len = full_read(local_fd, cp, blksize);
-			}
+			len = full_read(local_fd, cp, blksize);
 			if (len < 0) {
 				goto send_read_err_pkt;
 			}
@@ -780,14 +594,7 @@ static int tftp_protocol(
 
 		if (CMD_GET(option_mask32) && (opcode == TFTP_DATA)) {
 			if (recv_blk == block_nr) {
-// brcm				int sz = full_write(local_fd, &rbuf[4], len - 4);
-				int sz; 
-				if ( local_fd != -1 ) {
-					sz=write(local_fd, &rbuf[4], len - 4);
-					glbUploadSize += sz;
-				}else{
-					sz=myWrite(&rbuf[4], len - 4);
-				}
+				int sz = full_write(local_fd, &rbuf[4], len - 4);
 				if (sz != len - 4) {
 					strcpy((char*)error_pkt_str, bb_msg_write_error);
 					error_pkt_reason = ERR_WRITE;
@@ -861,24 +668,11 @@ int tftp_main(int argc UNUSED_PARAM, char **argv)
 	const char *blksize_str = TFTP_BLKSIZE_DEFAULT_STR;
 	int blksize;
 # endif
-// brcm begin
-	const char *brcm_remote_file = NULL;
-	const char *upload_type = NULL; 
-	const char *brcm_loglevel = NULL;
-	CmsLogLevel logLevel=DEFAULT_LOG_LEVEL;
-	SINT32 logLevelNum;
-	CmsRet ret;
-// brcm end
 	int result;
 	int port;
 	IF_GETPUT(int opt;)
 
 	INIT_G();
-
-// brcm begin
-    cmsLog_init(EID_TFTP);
-    cmsLog_setLevel(logLevel);
-// brcm end
 
 	/* -p or -g is mandatory, and they are mutually exclusive */
 	opt_complementary = "" IF_FEATURE_TFTP_GET("g:") IF_FEATURE_TFTP_PUT("p:")
@@ -886,8 +680,8 @@ int tftp_main(int argc UNUSED_PARAM, char **argv)
 
 	IF_GETPUT(opt =) getopt32(argv,
 			IF_FEATURE_TFTP_GET("g") IF_FEATURE_TFTP_PUT("p")
-				"l:r:f:t:v" IF_FEATURE_TFTP_BLOCKSIZE("b:"),
-			&local_file, &remote_file, &brcm_remote_file, &upload_type, &brcm_loglevel
+				"l:r:" IF_FEATURE_TFTP_BLOCKSIZE("b:"),
+			&local_file, &remote_file
 			IF_FEATURE_TFTP_BLOCKSIZE(, &blksize_str));
 	argv += optind;
 
@@ -901,25 +695,6 @@ int tftp_main(int argc UNUSED_PARAM, char **argv)
 	}
 # endif
 
-// brcm begin
-	if ( upload_type && brcm_remote_file ) {
-		brcm_tftp = 1;
-		glbUploadType = upload_type[0];
-		remote_file = brcm_remote_file;
-	}
-	if (brcm_loglevel) {
-		logLevelNum = xatoul_range(brcm_loglevel, 0, 7);
-		if (logLevelNum == 0) {
-			logLevel = LOG_LEVEL_ERR;
-		} else if (logLevelNum == 1) {
-			logLevel = LOG_LEVEL_NOTICE;
-		} else {
-			logLevel = LOG_LEVEL_DEBUG;
-		}
-		cmsLog_setLevel(logLevel);
-	}
-// brcm end
- 
 	if (remote_file) {
 		if (!local_file) {
 			const char *slash = strrchr(remote_file, '/');
@@ -928,7 +703,6 @@ int tftp_main(int argc UNUSED_PARAM, char **argv)
 	} else {
 		remote_file = local_file;
 	}
-
 
 	/* Error if filename or host is not known */
 	if (!remote_file || !argv[0])
@@ -946,77 +720,23 @@ int tftp_main(int argc UNUSED_PARAM, char **argv)
 # if ENABLE_FEATURE_TFTP_PROGRESS_BAR
 	G.file = remote_file;
 # endif
-// brcm begin
-	/* We need to establish a comm link with smd. */
-	if ((ret = cmsMsg_init(EID_TFTP, &msgHandle)) != CMSRET_SUCCESS)
-	{
-		bb_error_msg("failed to open comm link with smd, tftp failed.");
-		return 0;
-	}
-
-	if( brcm_tftp ) {
-   	   result = tftp_protocol(
+	result = tftp_protocol(
 		NULL /*our_lsa*/, peer_lsa,
 		local_file, remote_file
 		IF_FEATURE_TFTP_BLOCKSIZE(, 1 /* want_transfer_size */)
 		IF_FEATURE_TFTP_BLOCKSIZE(, blksize)
-	   	);
-	   if ( glbUploadType == 'f' ) {
-		cmsLog_debug("sending config to remote file %s", remote_file);
-		if (result == 0) {		
-			bb_error_msg("backed up config file to %s (%d bytes)\n", remote_file, glbUploadSize);
-		} else {
-			bb_error_msg("Could not back up config file.\n");
-		}
-	   } else {
-	      if ( result == EXIT_SUCCESS ) {
-		bb_error_msg("Got image via tftp, total image size: %d\n", glbUploadSize);
-		
-		/*
-		 * cmsImsg_writeImage will determine the image format and write
-		 * to flash.  If successful, the system will do a sysMipsSoftReset
-		 * immediately.  So we will not return from this function call.
-		 * (But on the desktop, this call does return, so we still have to check the
-		 * return value.)
-		 */
-		if ((ret = cmsImg_writeImage(glbImagePtr, glbUploadSize, msgHandle)) != CMSRET_SUCCESS)
-		{
-		   bb_error_msg("Tftp Image failed: Illegal image.\n");
-		}
-		/*
-		 * If we get here, the image download has failed.  Tell smd to go back
-		 * to normal operation.
-		 */
-		if (glbImagePtr)
-		{
-		   free(glbImagePtr);
-		}
-		
-		if (glbUploadType == 'i')
-		{
-		   cmsImg_sendLoadDoneMsg(msgHandle);
-		}
-	      }
-	   }
-	} else {
-// brcm end
-		result = tftp_protocol(
-			NULL /*our_lsa*/, peer_lsa,
-			local_file, remote_file
-			IF_FEATURE_TFTP_BLOCKSIZE(, 1 /* want_transfer_size */)
-			IF_FEATURE_TFTP_BLOCKSIZE(, blksize)
-		);
-		tftp_progress_done();
-		if (result != EXIT_SUCCESS && NOT_LONE_DASH(local_file) && CMD_GET(opt)) {
-			unlink(local_file);
-		}
-        }
+	);
+	tftp_progress_done();
+
+	if (result != EXIT_SUCCESS && NOT_LONE_DASH(local_file) && CMD_GET(opt)) {
+		unlink(local_file);
+	}
 	return result;
 }
 
 #endif /* ENABLE_TFTP */
 
-#if !ENABLE_BRCMTFTPD
+#if ENABLE_TFTPD
 int tftpd_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int tftpd_main(int argc UNUSED_PARAM, char **argv)
 {

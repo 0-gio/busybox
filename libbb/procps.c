@@ -52,31 +52,6 @@ static int get_cached(cache_t *cp, unsigned id)
 }
 #endif
 
-// brcm begin
-static void bcmHidePassword(char *command) {
-   char *ptr = NULL;
-   char * begin, *end;
-   int len = 0;
-
-   /* pppd -i .....  -p password */
-   if ((ptr = strstr(command,"pppd")) != NULL) {
-     if (!strstr(ptr, "-p")) 
-        return;
-     begin = strstr(ptr,"-p") + 3;
-     end = strchr(begin,' ');
-     if (end == NULL) 
-       len = strlen(begin);
-     else 
-       len = end - begin;
-     while (len > 0) {
-       *begin = '*';
-       begin++; len--;
-     }
-   }
-
-}
-// brcm end
-
 static char* get_cached(cache_t *cp, long id,
 			char* FAST_FUNC x2x_utoa(long id))
 {
@@ -355,12 +330,7 @@ procps_status_t* FAST_FUNC procps_scan(procps_status_t* sp, int flags)
 			cp = skip_fields(cp, 6); /* tpgid, flags, min_flt, cmin_flt, maj_flt, cmaj_flt */
 			sp->utime = fast_strtoul_10(&cp);
 			sp->stime = fast_strtoul_10(&cp);
-#ifdef BRCM_CMS_BUILD
-			cp = skip_fields(cp, 2); /* cutime, cstime */
-			sp->priority = (int) fast_strtol_10(&cp);
-#else
 			cp = skip_fields(cp, 3); /* cutime, cstime, priority */
-#endif
 			tasknice = fast_strtol_10(&cp);
 			cp = skip_fields(cp, 2); /* timeout, it_real_value */
 			sp->start_time = fast_strtoul_10(&cp);
@@ -375,10 +345,6 @@ procps_status_t* FAST_FUNC procps_scan(procps_status_t* sp, int flags)
 			cp = skip_fields(cp, 14);
 //FIXME: is it safe to assume this field exists?
 			sp->last_seen_on_cpu = fast_strtoul_10(&cp);
-#ifdef BRCM_CMS_BUILD
-			cp = skip_fields(cp, 1);
-			sp->sched_policy = (int) fast_strtol_10(&cp);
-#endif
 # endif
 #endif /* end of !ENABLE_FEATURE_TOP_SMP_PROCESS */
 
@@ -386,17 +352,6 @@ procps_status_t* FAST_FUNC procps_scan(procps_status_t* sp, int flags)
 			sp->niceness = tasknice;
 #endif
 
-#ifdef BRCM_CMS_BUILD
-			{
-				// see taskset.c
-				cpu_set_t mask;
-				sp->cpu_affinity = 0;
-				if (sched_getaffinity(pid, sizeof(mask), &mask) >= 0) {
-					if (CPU_ISSET(0, &mask)) sp->cpu_affinity |= 1;
-					if (CPU_ISSET(1, &mask)) sp->cpu_affinity |= 2;
-				}
-			}
-#endif
 			if (sp->vsz == 0 && sp->state[0] != 'Z')
 				sp->state[1] = 'W';
 			else
@@ -556,17 +511,6 @@ void FAST_FUNC read_cmdline(char *buf, int col, unsigned pid, const char *comm)
 			if ((unsigned char)(buf[sz]) < ' ')
 				buf[sz] = ' ';
 		} while (--sz >= 0);
-
-		// brcm begin
-		if ( strncmp(comm,"pppd",4)==0) 
-			bcmHidePassword(buf);
-
-		if ( strncmp(buf, "vodsl", 5) == 0 || 
-			strncmp(buf, "dectd", 5) == 0 )
-		{
-			strncpy(buf, comm, col);
-		}
-		// brcm end
 	} else {
 		snprintf(buf, col, "[%s]", comm);
 	}
