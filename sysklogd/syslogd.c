@@ -12,6 +12,107 @@
  *
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
+//config:config SYSLOGD
+//config:	bool "syslogd"
+//config:	default y
+//config:	help
+//config:	  The syslogd utility is used to record logs of all the
+//config:	  significant events that occur on a system. Every
+//config:	  message that is logged records the date and time of the
+//config:	  event, and will generally also record the name of the
+//config:	  application that generated the message. When used in
+//config:	  conjunction with klogd, messages from the Linux kernel
+//config:	  can also be recorded. This is terribly useful,
+//config:	  especially for finding what happened when something goes
+//config:	  wrong. And something almost always will go wrong if
+//config:	  you wait long enough....
+//config:
+//config:config FEATURE_ROTATE_LOGFILE
+//config:	bool "Rotate message files"
+//config:	default y
+//config:	depends on SYSLOGD
+//config:	help
+//config:	  This enables syslogd to rotate the message files
+//config:	  on his own. No need to use an external rotate script.
+//config:
+//config:config FEATURE_REMOTE_LOG
+//config:	bool "Remote Log support"
+//config:	default y
+//config:	depends on SYSLOGD
+//config:	help
+//config:	  When you enable this feature, the syslogd utility can
+//config:	  be used to send system log messages to another system
+//config:	  connected via a network. This allows the remote
+//config:	  machine to log all the system messages, which can be
+//config:	  terribly useful for reducing the number of serial
+//config:	  cables you use. It can also be a very good security
+//config:	  measure to prevent system logs from being tampered with
+//config:	  by an intruder.
+//config:
+//config:config FEATURE_SYSLOGD_DUP
+//config:	bool "Support -D (drop dups) option"
+//config:	default y
+//config:	depends on SYSLOGD
+//config:	help
+//config:	  Option -D instructs syslogd to drop consecutive messages
+//config:	  which are totally the same.
+//config:
+//config:config FEATURE_SYSLOGD_CFG
+//config:	bool "Support syslog.conf"
+//config:	default y
+//config:	depends on SYSLOGD
+//config:	help
+//config:	  Supports restricted syslogd config. See docs/syslog.conf.txt
+//config:
+//config:config FEATURE_SYSLOGD_READ_BUFFER_SIZE
+//config:	int "Read buffer size in bytes"
+//config:	default 256
+//config:	range 256 20000
+//config:	depends on SYSLOGD
+//config:	help
+//config:	  This option sets the size of the syslog read buffer.
+//config:	  Actual memory usage increases around five times the
+//config:	  change done here.
+//config:
+//config:config FEATURE_IPC_SYSLOG
+//config:	bool "Circular Buffer support"
+//config:	default y
+//config:	depends on SYSLOGD
+//config:	help
+//config:	  When you enable this feature, the syslogd utility will
+//config:	  use a circular buffer to record system log messages.
+//config:	  When the buffer is filled it will continue to overwrite
+//config:	  the oldest messages. This can be very useful for
+//config:	  systems with little or no permanent storage, since
+//config:	  otherwise system logs can eventually fill up your
+//config:	  entire filesystem, which may cause your system to
+//config:	  break badly.
+//config:
+//config:config FEATURE_IPC_SYSLOG_BUFFER_SIZE
+//config:	int "Circular buffer size in Kbytes (minimum 4KB)"
+//config:	default 16
+//config:	range 4 2147483647
+//config:	depends on FEATURE_IPC_SYSLOG
+//config:	help
+//config:	  This option sets the size of the circular buffer
+//config:	  used to record system log messages.
+//config:
+//config:config FEATURE_KMSG_SYSLOG
+//config:	bool "Linux kernel printk buffer support"
+//config:	default y
+//config:	depends on SYSLOGD
+//config:	select PLATFORM_LINUX
+//config:	help
+//config:	  When you enable this feature, the syslogd utility will
+//config:	  write system log message to the Linux kernel's printk buffer.
+//config:	  This can be used as a smaller alternative to the syslogd IPC
+//config:	  support, as klogd and logread aren't needed.
+//config:
+//config:	  NOTICE: Syslog facilities in log entries needs kernel 3.5+.
+
+//applet:IF_SYSLOGD(APPLET(syslogd, BB_DIR_SBIN, BB_SUID_DROP))
+
+//kbuild:lib-$(CONFIG_SYSLOGD) += syslogd_and_logger.o
 
 //usage:#define syslogd_trivial_usage
 //usage:       "[OPTIONS]"
@@ -32,13 +133,14 @@
 //usage:	IF_FEATURE_KMSG_SYSLOG(
 //usage:     "\n	-K		Log to kernel printk buffer (use dmesg to read it)"
 //usage:	)
-//usage:     "\n	-O FILE		Log to FILE (default:/var/log/messages, stdout if -)"
+//usage:     "\n	-O FILE		Log to FILE (default: /var/log/messages, stdout if -)"
 //usage:	IF_FEATURE_ROTATE_LOGFILE(
 //usage:     "\n	-s SIZE		Max size (KB) before rotation (default:200KB, 0=off)"
 //usage:     "\n	-b N		N rotated logs to keep (default:1, max=99, 0=purge)"
 //usage:	)
 //usage:     "\n	-l N		Log only messages more urgent than prio N (1-8)"
 //usage:     "\n	-S		Smaller output"
+//usage:     "\n	-H NAME		Use NAME as hostname"
 //usage:	IF_FEATURE_SYSLOGD_DUP(
 //usage:     "\n	-D		Drop duplicates"
 //usage:	)
@@ -67,6 +169,7 @@
 
 #if ENABLE_FEATURE_REMOTE_LOG
 #include <netinet/in.h>
+#include <resolv.h>
 #endif
 
 #if ENABLE_FEATURE_IPC_SYSLOG
@@ -77,6 +180,7 @@
 
 
 #define DEBUG 0
+#define ENABLE_FEATURE_REMOTE_HOSTNAME ENABLE_FEATURE_REMOTE_LOG
 
 /* MARK code is not very useful, is bloat, and broken:
  * can deadlock if alarmed to make MARK while writing to IPC buffer
@@ -168,6 +272,9 @@ struct globals {
 #endif
 	/* localhost's name. We print only first 64 chars */
 	char *hostname;
+#if ENABLE_FEATURE_REMOTE_HOSTNAME
+	int hostname_len;
+#endif
 
 	/* We recv into recvbuf... */
 	char recvbuf[MAX_READ * (1 + ENABLE_FEATURE_SYSLOGD_DUP)];
@@ -215,6 +322,7 @@ enum {
 	OPTBIT_outfile, // -O
 	OPTBIT_loglevel, // -l
 	OPTBIT_small, // -S
+	OPTBIT_hostname, // -H
 	IF_FEATURE_ROTATE_LOGFILE(OPTBIT_filesize   ,)	// -s
 	IF_FEATURE_ROTATE_LOGFILE(OPTBIT_rotatecnt  ,)	// -b
 	IF_FEATURE_REMOTE_LOG(    OPTBIT_remotelog  ,)	// -R
@@ -229,6 +337,7 @@ enum {
 	OPT_outfile     = 1 << OPTBIT_outfile ,
 	OPT_loglevel    = 1 << OPTBIT_loglevel,
 	OPT_small       = 1 << OPTBIT_small   ,
+	OPT_hostname    = 1 << OPTBIT_hostname,
 	OPT_filesize    = IF_FEATURE_ROTATE_LOGFILE((1 << OPTBIT_filesize   )) + 0,
 	OPT_rotatecnt   = IF_FEATURE_ROTATE_LOGFILE((1 << OPTBIT_rotatecnt  )) + 0,
 	OPT_remotelog   = IF_FEATURE_REMOTE_LOG(    (1 << OPTBIT_remotelog  )) + 0,
@@ -237,9 +346,8 @@ enum {
 	OPT_dup         = IF_FEATURE_SYSLOGD_DUP(   (1 << OPTBIT_dup        )) + 0,
 	OPT_cfg         = IF_FEATURE_SYSLOGD_CFG(   (1 << OPTBIT_cfg        )) + 0,
 	OPT_kmsg        = IF_FEATURE_KMSG_SYSLOG(   (1 << OPTBIT_kmsg       )) + 0,
-
 };
-#define OPTION_STR "m:nO:l:S" \
+#define OPTION_STR "m:nO:l:SH:" \
 	IF_FEATURE_ROTATE_LOGFILE("s:" ) \
 	IF_FEATURE_ROTATE_LOGFILE("b:" ) \
 	IF_FEATURE_REMOTE_LOG(    "R:" ) \
@@ -253,7 +361,7 @@ enum {
 	IF_FEATURE_ROTATE_LOGFILE(,*opt_b) \
 	IF_FEATURE_IPC_SYSLOG(    ,*opt_C = NULL) \
 	IF_FEATURE_SYSLOGD_CFG(   ,*opt_f = NULL)
-#define OPTION_PARAM &opt_m, &(G.logFile.path), &opt_l \
+#define OPTION_PARAM &opt_m, &(G.logFile.path), &opt_l, &(G.hostname) \
 	IF_FEATURE_ROTATE_LOGFILE(,&opt_s) \
 	IF_FEATURE_ROTATE_LOGFILE(,&opt_b) \
 	IF_FEATURE_REMOTE_LOG(    ,&remoteAddrList) \
@@ -649,12 +757,22 @@ static void log_locally(time_t now, char *msg, logFile_t *log_file)
 			int i = strlen(log_file->path) + 3 + 1;
 			char oldFile[i];
 			char newFile[i];
+#if 1 /* ASUS legacy */
+			i = G.logFileRotate;
+#else
 			i = G.logFileRotate - 1;
+#endif 
 			/* rename: f.8 -> f.9; f.7 -> f.8; ... */
 			while (1) {
+#if 1 /* ASUS legacy */
+				sprintf(newFile, "%s-%d", log_file->path, i);
+				if (i == 1) break;
+				sprintf(oldFile, "%s-%d", log_file->path, --i);
+#else
 				sprintf(newFile, "%s.%d", log_file->path, i);
 				if (i == 0) break;
 				sprintf(oldFile, "%s.%d", log_file->path, --i);
+#endif
 				/* ignore errors - file might be missing */
 				rename(oldFile, newFile);
 			}
@@ -836,11 +954,6 @@ static NOINLINE int create_socket(void)
 	int sock_fd;
 	char *dev_log_name;
 
-#if ENABLE_FEATURE_SYSTEMD
-	if (sd_listen_fds() == 1)
-		return SD_LISTEN_FDS_START;
-#endif
-
 	memset(&sunx, 0, sizeof(sunx));
 	sunx.sun_family = AF_UNIX;
 
@@ -862,6 +975,17 @@ static NOINLINE int create_socket(void)
 }
 
 #if ENABLE_FEATURE_REMOTE_LOG
+static void reset_dns_wait(int sig UNUSED_PARAM)
+{
+	llist_t *item;
+	unsigned last = monotonic_sec() - DNS_WAIT_SEC - 1;
+
+	for (item = G.remoteHosts; item != NULL; item = item->link) {
+		remoteHost_t *rh = (remoteHost_t *)item->data;
+		rh->last_dns_resolve = last;
+	}
+}
+
 static int try_to_resolve_remote(remoteHost_t *rh)
 {
 	if (!rh->remoteAddr) {
@@ -871,18 +995,109 @@ static int try_to_resolve_remote(remoteHost_t *rh)
 		if ((now - rh->last_dns_resolve) < DNS_WAIT_SEC)
 			return -1;
 		rh->last_dns_resolve = now;
+#if !defined(__UCLIBC__) || UCLIBC_VERSION < KERNEL_VERSION(0, 9, 31)
+		res_init();
+#endif
 		rh->remoteAddr = host2sockaddr(rh->remoteHostname, 514);
 		if (!rh->remoteAddr)
 			return -1;
+
+		if (option_mask32 & OPT_locallog) {
+			char *addr = xmalloc_sockaddr2dotted(&(rh->remoteAddr->u.sa));
+			sprintf(G.parsebuf, "syslogd: using server %s", addr);
+			free(addr);
+			timestamp_and_log_internal(G.parsebuf);
+		}
 	}
 	return xsocket(rh->remoteAddr->u.sa.sa_family, SOCK_DGRAM, 0);
 }
+
+#if ENABLE_FEATURE_REMOTE_HOSTNAME
+static void split_and_log_remote(char *tmpbuf, int len)
+{
+	struct iovec iov[6];
+	struct msghdr msg = { .msg_iov = iov };
+	char *p, *buf = tmpbuf;
+	char timebuf[26], *timestamp = NULL;
+	llist_t *item;
+	time_t now;
+
+	for (tmpbuf += len; buf < tmpbuf; buf += len + 1) {
+		int i = 0;
+
+		iov[i].iov_base = buf;
+		len = strnlen(buf, tmpbuf - buf);
+
+		if (*buf == '<' && (p = buf + strspn(buf + 1, "0123456789")) > buf && p[1] == '>') {
+			p += 2;
+			/* Jan 18 00:11:22 msg... */
+			/* 01234567890123456 */
+			if (len - (p - buf) >= 16
+			 && p[3] == ' ' && p[6] == ' '
+			 && p[9] == ':' && p[12] == ':' && p[15] == ' '
+			) {
+				p += 16;
+				iov[i++].iov_len = p - buf;
+			} else {
+				if (!timestamp) {
+					time(&now);
+					timestamp = ctime_r(&now, timebuf) + 4; /* skip day of week */
+				}
+				iov[i++].iov_len = p - buf;
+				iov[i].iov_base = timestamp;
+				iov[i++].iov_len = 16;
+			}
+			iov[i].iov_base = G.hostname;
+			iov[i++].iov_len = G.hostname_len;
+			iov[i].iov_base = (char *)" ";
+			iov[i++].iov_len = 1;
+			iov[i].iov_base = p;
+			iov[i++].iov_len = len - iov[0].iov_len;
+		} else
+			iov[i++].iov_len = len;
+
+		/* Stock syslogd sends it '\n'-terminated
+		 * over network, mimic that */
+		iov[i].iov_base = (char *)"\n";
+		iov[i++].iov_len = 1;
+		msg.msg_iovlen = i;
+
+		for (item = G.remoteHosts; item != NULL; item = item->link) {
+			remoteHost_t *rh = (remoteHost_t *)item->data;
+
+			if (rh->remoteFD == -1) {
+				rh->remoteFD = try_to_resolve_remote(rh);
+				if (rh->remoteFD == -1)
+					continue;
+			}
+
+			/* Send message to remote logger.
+			 * On some errors, close and set remoteFD to -1
+			 * so that DNS resolution is retried.
+			 */
+			msg.msg_name = &(rh->remoteAddr->u.sa);
+			msg.msg_namelen = rh->remoteAddr->len;
+			if (sendmsg(rh->remoteFD, &msg, MSG_DONTWAIT | MSG_NOSIGNAL) == -1) {
+				switch (errno) {
+				case ECONNRESET:
+				case ENOTCONN: /* paranoia */
+				case EPIPE:
+					close(rh->remoteFD);
+					rh->remoteFD = -1;
+					free(rh->remoteAddr);
+					rh->remoteAddr = NULL;
+				}
+			}
+		}
+	}
+}
+#endif
 #endif
 
 static void do_syslogd(void) NORETURN;
 static void do_syslogd(void)
 {
-#if ENABLE_FEATURE_REMOTE_LOG
+#if ENABLE_FEATURE_REMOTE_LOG && !ENABLE_FEATURE_REMOTE_HOSTNAME
 	llist_t *item;
 #endif
 #if ENABLE_FEATURE_SYSLOGD_DUP
@@ -897,7 +1112,11 @@ static void do_syslogd(void)
 	signal_no_SA_RESTART_empty_mask(SIGTERM, record_signo);
 	signal_no_SA_RESTART_empty_mask(SIGINT, record_signo);
 	//signal_no_SA_RESTART_empty_mask(SIGQUIT, record_signo);
+#if ENABLE_FEATURE_REMOTE_LOG
+	signal(SIGHUP, reset_dns_wait);
+#else
 	signal(SIGHUP, SIG_IGN);
+#endif
 #ifdef SYSLOGD_MARK
 	signal(SIGALRM, do_mark);
 	alarm(G.markInterval);
@@ -951,7 +1170,12 @@ static void do_syslogd(void)
 				continue;
 		last_sz = sz;
 #endif
-#if ENABLE_FEATURE_REMOTE_LOG
+#if ENABLE_FEATURE_REMOTE_HOSTNAME
+		if (G.remoteHosts) {
+			recvbuf[sz] = '\0'; /* ensure it *is* NUL terminated */
+			split_and_log_remote(recvbuf, sz);
+		}
+#elif ENABLE_FEATURE_REMOTE_LOG
 		/* Stock syslogd sends it '\n'-terminated
 		 * over network, mimic that */
 		recvbuf[sz] = '\n';
@@ -1053,8 +1277,12 @@ int syslogd_main(int argc UNUSED_PARAM, char **argv)
 #endif
 
 	/* Store away localhost's name before the fork */
-	G.hostname = safe_gethostname();
+	if (!(opts & OPT_hostname))
+		G.hostname = safe_gethostname();
 	*strchrnul(G.hostname, '.') = '\0';
+#if ENABLE_FEATURE_REMOTE_HOSTNAME
+	G.hostname_len = strlen(G.hostname);
+#endif
 
 	if (!(opts & OPT_nofork)) {
 		bb_daemonize_or_rexec(DAEMON_CHDIR_ROOT, argv);
