@@ -5,21 +5,15 @@
  *
  * Copyright (C) 2007 Denys Vlasenko <vda.linux@googlemail.com>
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under GPLv2, see file License in this tarball for details.
  */
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
+
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#include <unistd.h>
-
-#undef ARRAY_SIZE
-#define ARRAY_SIZE(x) ((unsigned)(sizeof(x) / sizeof((x)[0])))
 
 #include "../include/autoconf.h"
-#include "../include/applet_metadata.h"
+#include "../include/busybox.h"
 
 struct bb_applet {
 	const char *name;
@@ -80,19 +74,11 @@ int main(int argc, char **argv)
 
 	printf("#define NUM_APPLETS %u\n", NUM_APPLETS);
 	if (NUM_APPLETS == 1) {
-		char *dash_to_underscore, *p;
 		printf("#define SINGLE_APPLET_STR \"%s\"\n", applets[0].name);
-		/* Example: "ether-wake" -> "ether_wake" */
-		p = dash_to_underscore = strdup(applets[0].name);
-		p--;
-		while (*++p)
-			if (*p == '-')
-				*p = '_';
-		printf("#define SINGLE_APPLET_MAIN %s_main\n", dash_to_underscore);
+		printf("#define SINGLE_APPLET_MAIN %s_main\n", applets[0].name);
 	}
 	printf("\n");
 
-	//printf("#ifndef SKIP_definitions\n");
 	printf("const char applet_names[] ALIGN1 = \"\"\n");
 	for (i = 0; i < NUM_APPLETS; i++) {
 		printf("\"%s\" \"\\0\"\n", applets[i].name);
@@ -134,31 +120,10 @@ int main(int argc, char **argv)
 		printf("0x%02x,\n", v);
 		i++;
 	}
-	printf("};\n");
+	printf("};\n\n");
 #endif
-	//printf("#endif /* SKIP_definitions */\n");
-	printf("\n");
+
 	printf("#define MAX_APPLET_NAME_LEN %u\n", MAX_APPLET_NAME_LEN);
-
-	if (argv[2]) {
-		char line_old[80];
-		char line_new[80];
-		FILE *fp;
-
-		line_old[0] = 0;
-		fp = fopen(argv[2], "r");
-		if (fp) {
-			fgets(line_old, sizeof(line_old), fp);
-			fclose(fp);
-		}
-		sprintf(line_new, "#define NUM_APPLETS %u\n", NUM_APPLETS);
-		if (strcmp(line_old, line_new) != 0) {
-			fp = fopen(argv[2], "w");
-			if (!fp)
-				return 1;
-			fputs(line_new, fp);
-		}
-	}
 
 	return 0;
 }

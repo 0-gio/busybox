@@ -6,7 +6,7 @@
  * Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>
  * Copyright (C) 2005-2006 by Rob Landley <rob@landley.net>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 // Design notes: There is no spec for mount.  Remind me to write one.
 //
@@ -16,65 +16,6 @@
 // singlemount() can loop through /etc/filesystems for fstype detection.
 // mount_it_now() does the actual mount.
 //
-
-//usage:#define mount_trivial_usage
-//usage:       "[OPTIONS] [-o OPTS] DEVICE NODE"
-//usage:#define mount_full_usage "\n\n"
-//usage:       "Mount a filesystem. Filesystem autodetection requires /proc.\n"
-//usage:     "\n	-a		Mount all filesystems in fstab"
-//usage:	IF_FEATURE_MOUNT_FAKE(
-//usage:	IF_FEATURE_MTAB_SUPPORT(
-//usage:     "\n	-f		Update /etc/mtab, but don't mount"
-//usage:	)
-//usage:	IF_NOT_FEATURE_MTAB_SUPPORT(
-//usage:     "\n	-f		Dry run"
-//usage:	)
-//usage:	)
-//usage:	IF_FEATURE_MOUNT_HELPERS(
-//usage:     "\n	-i		Don't run mount helper"
-//usage:	)
-//usage:	IF_FEATURE_MTAB_SUPPORT(
-//usage:     "\n	-n		Don't update /etc/mtab"
-//usage:	)
-//usage:     "\n	-r		Read-only mount"
-//usage:     "\n	-w		Read-write mount (default)"
-//usage:     "\n	-t FSTYPE	Filesystem type"
-//usage:     "\n	-O OPT		Mount only filesystems with option OPT (-a only)"
-//usage:     "\n-o OPT:"
-//usage:	IF_FEATURE_MOUNT_LOOP(
-//usage:     "\n	loop		Ignored (loop devices are autodetected)"
-//usage:	)
-//usage:	IF_FEATURE_MOUNT_FLAGS(
-//usage:     "\n	[a]sync		Writes are [a]synchronous"
-//usage:     "\n	[no]atime	Disable/enable updates to inode access times"
-//usage:     "\n	[no]diratime	Disable/enable atime updates to directories"
-//usage:     "\n	[no]relatime	Disable/enable atime updates relative to modification time"
-//usage:     "\n	[no]dev		(Dis)allow use of special device files"
-//usage:     "\n	[no]exec	(Dis)allow use of executable files"
-//usage:     "\n	[no]suid	(Dis)allow set-user-id-root programs"
-//usage:     "\n	[r]shared	Convert [recursively] to a shared subtree"
-//usage:     "\n	[r]slave	Convert [recursively] to a slave subtree"
-//usage:     "\n	[r]private	Convert [recursively] to a private subtree"
-//usage:     "\n	[un]bindable	Make mount point [un]able to be bind mounted"
-//usage:     "\n	[r]bind		Bind a file or directory [recursively] to another location"
-//usage:     "\n	move		Relocate an existing mount point"
-//usage:	)
-//usage:     "\n	remount		Remount a mounted filesystem, changing flags"
-//usage:     "\n	ro/rw		Same as -r/-w"
-//usage:     "\n"
-//usage:     "\nThere are filesystem-specific -o flags."
-//usage:
-//usage:#define mount_example_usage
-//usage:       "$ mount\n"
-//usage:       "/dev/hda3 on / type minix (rw)\n"
-//usage:       "proc on /proc type proc (rw)\n"
-//usage:       "devpts on /dev/pts type devpts (rw)\n"
-//usage:       "$ mount /dev/fd0 /mnt -t msdos -o ro\n"
-//usage:       "$ mount /tmp/diskimage /opt -t ext2 -o loop\n"
-//usage:       "$ mount cd_image.iso mydir\n"
-//usage:#define mount_notes_usage
-//usage:       "Returns 0 for success, number of failed mounts for -a, or errno for one mount."
-
 #include <mntent.h>
 #include <syslog.h>
 #include <sys/mount.h>
@@ -240,7 +181,6 @@ static const int32_t mount_options[] = {
 		/* "relatime"    */ MS_RELATIME,
 		/* "norelatime"  */ ~MS_RELATIME,
 		/* "loud"        */ ~MS_SILENT,
-		/* "rbind"       */ MS_BIND|MS_RECURSIVE,
 
 		// action flags
 		/* "union"       */ MS_UNION,
@@ -252,7 +192,7 @@ static const int32_t mount_options[] = {
 		/* "unbindable"  */ MS_UNBINDABLE,
 		/* "rshared"     */ MS_SHARED|MS_RECURSIVE,
 		/* "rslave"      */ MS_SLAVE|MS_RECURSIVE,
-		/* "rprivate"    */ MS_PRIVATE|MS_RECURSIVE,
+		/* "rprivate"    */ MS_SLAVE|MS_RECURSIVE,
 		/* "runbindable" */ MS_UNBINDABLE|MS_RECURSIVE,
 	)
 
@@ -296,20 +236,19 @@ static const char mount_option_str[] =
 		"relatime\0"
 		"norelatime\0"
 		"loud\0"
-		"rbind\0"
 
 		// action flags
 		"union\0"
 		"bind\0"
 		"move\0"
-		"make-shared\0"
-		"make-slave\0"
-		"make-private\0"
-		"make-unbindable\0"
-		"make-rshared\0"
-		"make-rslave\0"
-		"make-rprivate\0"
-		"make-runbindable\0"
+		"shared\0"
+		"slave\0"
+		"private\0"
+		"unbindable\0"
+		"rshared\0"
+		"rslave\0"
+		"rprivate\0"
+		"runbindable\0"
 	)
 
 	// Always understood.
@@ -328,7 +267,8 @@ struct globals {
 #endif
 	llist_t *fslist;
 	char getmntent_buf[1];
-} FIX_ALIASING;
+
+};
 enum { GETMNTENT_BUFSIZE = COMMON_BUFSIZE - offsetof(struct globals, getmntent_buf) };
 #define G (*(struct globals*)&bb_common_bufsiz1)
 #define nfs_mount_version (G.nfs_mount_version)
@@ -340,61 +280,6 @@ enum { GETMNTENT_BUFSIZE = COMMON_BUFSIZE - offsetof(struct globals, getmntent_b
 #define fslist            (G.fslist           )
 #define getmntent_buf     (G.getmntent_buf    )
 
-#if ENABLE_FEATURE_MTAB_SUPPORT
-/*
- * update_mtab_entry_on_move() is used to update entry in case of mount --move.
- * we are looking for existing entries mnt_dir which is equal to mnt_fsname of
- * input mntent and replace it by new one.
- */
-static void FAST_FUNC update_mtab_entry_on_move(const struct mntent *mp)
-{
-	struct mntent *entries, *m;
-	int i, count;
-	FILE *mountTable;
-
-	mountTable = setmntent(bb_path_mtab_file, "r");
-	if (!mountTable) {
-		bb_perror_msg(bb_path_mtab_file);
-		return;
-	}
-
-	entries = NULL;
-	count = 0;
-	while ((m = getmntent(mountTable)) != NULL) {
-		entries = xrealloc_vector(entries, 3, count);
-		entries[count].mnt_fsname = xstrdup(m->mnt_fsname);
-		entries[count].mnt_dir = xstrdup(m->mnt_dir);
-		entries[count].mnt_type = xstrdup(m->mnt_type);
-		entries[count].mnt_opts = xstrdup(m->mnt_opts);
-		entries[count].mnt_freq = m->mnt_freq;
-		entries[count].mnt_passno = m->mnt_passno;
-		count++;
-	}
-	endmntent(mountTable);
-
-	mountTable = setmntent(bb_path_mtab_file, "w");
-	if (mountTable) {
-		for (i = 0; i < count; i++) {
-			if (strcmp(entries[i].mnt_dir, mp->mnt_fsname) != 0)
-				addmntent(mountTable, &entries[i]);
-			else
-				addmntent(mountTable, mp);
-		}
-		endmntent(mountTable);
-	} else if (errno != EROFS)
-		bb_perror_msg(bb_path_mtab_file);
-
-	if (ENABLE_FEATURE_CLEAN_UP) {
-		for (i = 0; i < count; i++) {
-			free(entries[i].mnt_fsname);
-			free(entries[i].mnt_dir);
-			free(entries[i].mnt_type);
-			free(entries[i].mnt_opts);
-		}
-		free(entries);
-	}
-}
-#endif
 
 #if ENABLE_FEATURE_MOUNT_VERBOSE
 static int verbose_mount(const char *source, const char *target,
@@ -448,7 +333,7 @@ static void append_mount_options(char **oldopts, const char *newopts)
 }
 
 // Use the mount_options list to parse options into flags.
-// Also update list of unrecognized options if unrecognized != NULL
+// Also return list of unrecognized options if unrecognized != NULL
 static long parse_mount_options(char *options, char **unrecognized)
 {
 	long flags = MS_SILENT;
@@ -464,35 +349,25 @@ static long parse_mount_options(char *options, char **unrecognized)
 // FIXME: use hasmntopt()
 		// Find this option in mount_options
 		for (i = 0; i < ARRAY_SIZE(mount_options); i++) {
-			if (strcasecmp(option_str, options) == 0) {
+			if (!strcasecmp(option_str, options)) {
 				long fl = mount_options[i];
-				if (fl < 0)
-					flags &= fl;
-				else
-					flags |= fl;
-				goto found;
+				if (fl < 0) flags &= fl;
+				else flags |= fl;
+				break;
 			}
 			option_str += strlen(option_str) + 1;
 		}
-		// We did not recognize this option.
-		// If "unrecognized" is not NULL, append option there.
-		// Note that we should not append *empty* option -
-		// in this case we want to pass NULL, not "", to "data"
-		// parameter of mount(2) syscall.
-		// This is crucial for filesystems that don't accept
-		// any arbitrary mount options, like cgroup fs:
-		// "mount -t cgroup none /mnt"
-		if (options[0] && unrecognized) {
+		// If unrecognized not NULL, append unrecognized mount options
+		if (unrecognized && i == ARRAY_SIZE(mount_options)) {
 			// Add it to strflags, to pass on to kernel
-			char *p = *unrecognized;
-			unsigned len = p ? strlen(p) : 0;
-			*unrecognized = p = xrealloc(p, len + strlen(options) + 2);
+			i = *unrecognized ? strlen(*unrecognized) : 0;
+			*unrecognized = xrealloc(*unrecognized, i + strlen(options) + 2);
 
 			// Comma separated if it's not the first one
-			if (len) p[len++] = ',';
-			strcpy(p + len, options);
+			if (i) (*unrecognized)[i++] = ',';
+			strcpy((*unrecognized)+i, options);
 		}
- found:
+
 		if (!comma)
 			break;
 		// Advance to next option
@@ -582,7 +457,7 @@ static int mount_it_now(struct mntent *mp, long vfsflags, char *filteropts)
 				args[rc++] = filteropts;
 			}
 			args[rc] = NULL;
-			rc = spawn_and_wait(args);
+			rc = wait4pid(spawn(args));
 			free(args[0]);
 			if (!rc)
 				break;
@@ -612,11 +487,12 @@ static int mount_it_now(struct mntent *mp, long vfsflags, char *filteropts)
 		int i;
 
 		if (!mountTable) {
-			bb_perror_msg(bb_path_mtab_file);
+			bb_error_msg("no %s", bb_path_mtab_file);
 			goto ret;
 		}
 
 		// Add vfs string flags
+
 		for (i = 0; mount_options[i] != MS_REMOUNT; i++) {
 			if (mount_options[i] > 0 && (mount_options[i] & vfsflags))
 				append_mount_options(&(mp->mnt_opts), option_str);
@@ -624,28 +500,24 @@ static int mount_it_now(struct mntent *mp, long vfsflags, char *filteropts)
 		}
 
 		// Remove trailing / (if any) from directory we mounted on
+
 		i = strlen(mp->mnt_dir) - 1;
-		while (i > 0 && mp->mnt_dir[i] == '/')
-			mp->mnt_dir[i--] = '\0';
+		if (i > 0 && mp->mnt_dir[i] == '/') mp->mnt_dir[i] = '\0';
 
 		// Convert to canonical pathnames as needed
+
 		mp->mnt_dir = bb_simplify_path(mp->mnt_dir);
-		fsname = NULL;
+		fsname = 0;
 		if (!mp->mnt_type || !*mp->mnt_type) { // bind mount
 			mp->mnt_fsname = fsname = bb_simplify_path(mp->mnt_fsname);
 			mp->mnt_type = (char*)"bind";
 		}
 		mp->mnt_freq = mp->mnt_passno = 0;
 
-		// Write and close
-#if ENABLE_FEATURE_MTAB_SUPPORT
-		if (vfsflags & MS_MOVE)
-			update_mtab_entry_on_move(mp);
-		else
-#endif
-			addmntent(mountTable, mp);
-		endmntent(mountTable);
+		// Write and close.
 
+		addmntent(mountTable, mp);
+		endmntent(mountTable);
 		if (ENABLE_FEATURE_CLEAN_UP) {
 			free(mp->mnt_dir);
 			free(fsname);
@@ -661,7 +533,7 @@ static int mount_it_now(struct mntent *mp, long vfsflags, char *filteropts)
  * Linux NFS mount
  * Copyright (C) 1993 Rick Sladkey <jrs@world.std.com>
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under GPLv2, see file LICENSE in this tarball for details.
  *
  * Wed Feb  8 12:51:48 1995, biro@yggdrasil.com (Ross Biro): allow all port
  * numbers to be specified on the command line.
@@ -878,15 +750,7 @@ static const uint8_t nfs_err_stat[] = {
 	19, 20, 21, 22, 27, 28,
 	30, 63, 66, 69, 70, 71
 };
-#if ( \
-	EPERM | ENOENT      | EIO      | ENXIO | EACCES| EEXIST | \
-	ENODEV| ENOTDIR     | EISDIR   | EINVAL| EFBIG | ENOSPC | \
-	EROFS | ENAMETOOLONG| ENOTEMPTY| EDQUOT| ESTALE| EREMOTE) < 256
-typedef uint8_t nfs_err_type;
-#else
-typedef uint16_t nfs_err_type;
-#endif
-static const nfs_err_type nfs_err_errnum[] = {
+static const uint8_t nfs_err_errnum[] = {
 	EPERM , ENOENT      , EIO      , ENXIO , EACCES, EEXIST,
 	ENODEV, ENOTDIR     , EISDIR   , EINVAL, EFBIG , ENOSPC,
 	EROFS , ENAMETOOLONG, ENOTEMPTY, EDQUOT, ESTALE, EREMOTE
@@ -904,52 +768,78 @@ static char *nfs_strerror(int status)
 
 static bool_t xdr_fhandle(XDR *xdrs, fhandle objp)
 {
-	return xdr_opaque(xdrs, objp, FHSIZE);
+	if (!xdr_opaque(xdrs, objp, FHSIZE))
+		 return FALSE;
+	return TRUE;
 }
 
 static bool_t xdr_fhstatus(XDR *xdrs, fhstatus *objp)
 {
 	if (!xdr_u_int(xdrs, &objp->fhs_status))
 		 return FALSE;
-	if (objp->fhs_status == 0)
-		return xdr_fhandle(xdrs, objp->fhstatus_u.fhs_fhandle);
+	switch (objp->fhs_status) {
+	case 0:
+		if (!xdr_fhandle(xdrs, objp->fhstatus_u.fhs_fhandle))
+			 return FALSE;
+		break;
+	default:
+		break;
+	}
 	return TRUE;
 }
 
 static bool_t xdr_dirpath(XDR *xdrs, dirpath *objp)
 {
-	return xdr_string(xdrs, objp, MNTPATHLEN);
+	if (!xdr_string(xdrs, objp, MNTPATHLEN))
+		 return FALSE;
+	return TRUE;
 }
 
 static bool_t xdr_fhandle3(XDR *xdrs, fhandle3 *objp)
 {
-	return xdr_bytes(xdrs, (char **)&objp->fhandle3_val,
-			   (unsigned int *) &objp->fhandle3_len,
-			   FHSIZE3);
+	if (!xdr_bytes(xdrs, (char **)&objp->fhandle3_val,
+				(unsigned int *) &objp->fhandle3_len,
+				FHSIZE3)
+	) {
+		 return FALSE;
+	}
+	return TRUE;
 }
 
 static bool_t xdr_mountres3_ok(XDR *xdrs, mountres3_ok *objp)
 {
 	if (!xdr_fhandle3(xdrs, &objp->fhandle))
 		return FALSE;
-	return xdr_array(xdrs, &(objp->auth_flavours.auth_flavours_val),
-			   &(objp->auth_flavours.auth_flavours_len),
-			   ~0,
-			   sizeof(int),
-			   (xdrproc_t) xdr_int);
+	if (!xdr_array(xdrs, &(objp->auth_flavours.auth_flavours_val),
+				&(objp->auth_flavours.auth_flavours_len),
+				~0,
+				sizeof(int),
+				(xdrproc_t) xdr_int)
+	) {
+		return FALSE;
+	}
+	return TRUE;
 }
 
 static bool_t xdr_mountstat3(XDR *xdrs, mountstat3 *objp)
 {
-	return xdr_enum(xdrs, (enum_t *) objp);
+	if (!xdr_enum(xdrs, (enum_t *) objp))
+		 return FALSE;
+	return TRUE;
 }
 
 static bool_t xdr_mountres3(XDR *xdrs, mountres3 *objp)
 {
 	if (!xdr_mountstat3(xdrs, &objp->fhs_status))
 		return FALSE;
-	if (objp->fhs_status == MNT_OK)
-		return xdr_mountres3_ok(xdrs, &objp->mountres3_u.mountinfo);
+	switch (objp->fhs_status) {
+	case MNT_OK:
+		if (!xdr_mountres3_ok(xdrs, &objp->mountres3_u.mountinfo))
+			 return FALSE;
+		break;
+	default:
+		break;
+	}
 	return TRUE;
 }
 
@@ -1017,12 +907,10 @@ get_mountport(struct pmap *pm_mnt,
 			goto next;
 		if (version && version <= 2 && pmap->pml_map.pm_vers > 2)
 			goto next;
-		if (pmap->pml_map.pm_vers > MAX_NFSPROT
-		 || (proto && pm_mnt->pm_prot && pmap->pml_map.pm_prot != proto)
-		 || (port && pmap->pml_map.pm_port != port)
-		) {
+		if (pmap->pml_map.pm_vers > MAX_NFSPROT ||
+		    (proto && pm_mnt->pm_prot && pmap->pml_map.pm_prot != proto) ||
+		    (port && pmap->pml_map.pm_port != port))
 			goto next;
-		}
 		memcpy(pm_mnt, &pmap->pml_map, sizeof(*pm_mnt));
  next:
 		pmap = pmap->pml_next;
@@ -1154,10 +1042,12 @@ static NOINLINE int nfsmount(struct mntent *mp, long vfsflags, char *filteropts)
 			bb_herror_msg("%s", hostname);
 			goto fail;
 		}
-		if (hp->h_length != (int)sizeof(struct in_addr)) {
-			bb_error_msg_and_die("only IPv4 is supported");
+		if ((size_t)hp->h_length > sizeof(struct in_addr)) {
+			bb_error_msg("got bad hp->h_length");
+			hp->h_length = sizeof(struct in_addr);
 		}
-		memcpy(&server_addr.sin_addr, hp->h_addr_list[0], sizeof(struct in_addr));
+		memcpy(&server_addr.sin_addr,
+				hp->h_addr, hp->h_length);
 	}
 
 	memcpy(&mount_server_addr, &server_addr, sizeof(mount_server_addr));
@@ -1194,7 +1084,7 @@ static NOINLINE int nfsmount(struct mntent *mp, long vfsflags, char *filteropts)
 	noac = 0;
 	nordirplus = 0;
 	retry = 10000;		/* 10000 minutes ~ 1 week */
-	tcp = 1;			/* nfs-utils uses tcp per default */
+	tcp = 0;
 
 	mountprog = MOUNTPROG;
 	mountvers = 0;
@@ -1248,12 +1138,9 @@ static NOINLINE int nfsmount(struct mntent *mp, long vfsflags, char *filteropts)
 				continue;
 			case 20: // "addr" - ignore
 				continue;
-			case -1: // unknown
-				if (vfsflags & MS_REMOUNT)
-					continue;
 			}
 
-			val = xatoi_positive(opteq);
+			val = xatoi_u(opteq);
 			switch (idx) {
 			case 0: // "rsize"
 				data.rsize = val;
@@ -1443,11 +1330,13 @@ static NOINLINE int nfsmount(struct mntent *mp, long vfsflags, char *filteropts)
 				bb_herror_msg("%s", mounthost);
 				goto fail;
 			}
-			if (hp->h_length != (int)sizeof(struct in_addr)) {
-				bb_error_msg_and_die("only IPv4 is supported");
+			if ((size_t)hp->h_length > sizeof(struct in_addr)) {
+				bb_error_msg("got bad hp->h_length");
+				hp->h_length = sizeof(struct in_addr);
 			}
 			mount_server_addr.sin_family = AF_INET;
-			memcpy(&mount_server_addr.sin_addr, hp->h_addr_list[0], sizeof(struct in_addr));
+			memcpy(&mount_server_addr.sin_addr,
+						hp->h_addr, hp->h_length);
 		}
 	}
 
@@ -1747,7 +1636,7 @@ static int singlemount(struct mntent *mp, int ignore_busy)
 		}
 		args[n++] = mp->mnt_dir;
 		args[n] = NULL;
-		rc = spawn_and_wait(args);
+		rc = wait4pid(xspawn(args));
 		goto report_error;
 	}
 
@@ -1824,9 +1713,9 @@ static int singlemount(struct mntent *mp, int ignore_busy)
 
 	// If we know the fstype (or don't need to), jump straight
 	// to the actual mount.
-	if (mp->mnt_type || (vfsflags & (MS_REMOUNT | MS_BIND | MS_MOVE))) {
+	if (mp->mnt_type || (vfsflags & (MS_REMOUNT | MS_BIND | MS_MOVE)))
 		rc = mount_it_now(mp, vfsflags, filteropts);
-	} else {
+	else {
 		// Loop through filesystem types until mount succeeds
 		// or we run out
 
@@ -1862,7 +1751,7 @@ static int singlemount(struct mntent *mp, int ignore_busy)
 
 	if (errno == EBUSY && ignore_busy)
 		return 0;
-	if (rc != 0)
+	if (rc < 0)
 		bb_perror_msg("mounting %s on %s failed", mp->mnt_fsname, mp->mnt_dir);
 	return rc;
 }
@@ -2035,7 +1924,7 @@ int mount_main(int argc UNUSED_PARAM, char **argv)
 	}
 	fstab = setmntent(fstabname, "r");
 	if (!fstab)
-		bb_perror_msg_and_die("can't read '%s'", fstabname);
+		bb_perror_msg_and_die("can't read %s", fstabname);
 
 	// Loop through entries until we find what we're looking for
 	memset(mtpair, 0, sizeof(mtpair));

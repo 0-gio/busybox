@@ -6,7 +6,7 @@
  * Copyright (C) 2003 by Arthur van Hoff (avh@strangeberry.com)
  * Copyright (C) 2004 by David Brownell
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
  */
 
 /*
@@ -23,24 +23,14 @@
 // - avoid silent script failures, especially under load...
 // - link status monitoring (restart on link-up; stop on link-down)
 
-//usage:#define zcip_trivial_usage
-//usage:       "[OPTIONS] IFACE SCRIPT"
-//usage:#define zcip_full_usage "\n\n"
-//usage:       "Manage a ZeroConf IPv4 link-local address\n"
-//usage:     "\n	-f		Run in foreground"
-//usage:     "\n	-q		Quit after obtaining address"
-//usage:     "\n	-r 169.254.x.x	Request this address first"
-//usage:     "\n	-v		Verbose"
-//usage:     "\n"
-//usage:     "\nWith no -q, runs continuously monitoring for ARP conflicts,"
-//usage:     "\nexits only on I/O errors (link down etc)"
-
-#include "libbb.h"
 #include <netinet/ether.h>
+#include <net/ethernet.h>
 #include <net/if.h>
 #include <net/if_arp.h>
+#include <linux/if_packet.h>
 #include <linux/sockios.h>
 
+#include "libbb.h"
 #include <syslog.h>
 
 /* We don't need more than 32 bits of the counter */
@@ -87,7 +77,7 @@ enum {
 struct globals {
 	struct sockaddr saddr;
 	struct ether_addr eth_addr;
-} FIX_ALIASING;
+};
 #define G (*(struct globals*)&bb_common_bufsiz1)
 #define saddr    (G.saddr   )
 #define eth_addr (G.eth_addr)
@@ -170,13 +160,13 @@ static int run(char *argv[3], const char *param, struct in_addr *ip)
 	}
 	bb_info_msg(fmt, argv[2], argv[0], addr);
 
-	status = spawn_and_wait(argv + 1);
+	status = wait4pid(spawn(argv + 1));
 	if (status < 0) {
 		bb_perror_msg("%s %s %s" + 3, argv[2], argv[0]);
 		return -errno;
 	}
 	if (status != 0)
-		bb_error_msg("script %s %s failed, exitcode=%d", argv[1], argv[2], status & 0xff);
+		bb_error_msg("script %s %s failed, exitcode=%d", argv[1], argv[2], status);
 	return status;
 }
 

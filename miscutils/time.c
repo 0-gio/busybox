@@ -2,18 +2,12 @@
 /* 'time' utility to display resource usage of processes.
    Copyright (C) 1990, 91, 92, 93, 96 Free Software Foundation, Inc.
 
-   Licensed under GPLv2, see file LICENSE in this source tree.
+   Licensed under GPL version 2, see file LICENSE in this tarball for details.
 */
 /* Originally written by David Keppel <pardo@cs.washington.edu>.
    Heavily modified by David MacKenzie <djm@gnu.ai.mit.edu>.
    Heavily modified for busybox by Erik Andersen <andersen@codepoet.org>
 */
-
-//usage:#define time_trivial_usage
-//usage:       "[-v] PROG ARGS"
-//usage:#define time_full_usage "\n\n"
-//usage:       "Run PROG, display resource usage when it exits\n"
-//usage:     "\n	-v	Verbose"
 
 #include "libbb.h"
 
@@ -373,15 +367,20 @@ static void summarize(const char *fmt, char **command, resource_t *resp)
    Put the statistics in *RESP.  */
 static void run_command(char *const *cmd, resource_t *resp)
 {
-	pid_t pid;
+	pid_t pid;			/* Pid of child.  */
 	void (*interrupt_signal)(int);
 	void (*quit_signal)(int);
 
 	resp->elapsed_ms = monotonic_ms();
-	pid = xvfork();
-	if (pid == 0) {
-		/* Child */
-		BB_EXECVP_or_die((char**)cmd);
+	pid = vfork();		/* Run CMD as child process.  */
+	if (pid < 0)
+		bb_perror_msg_and_die("fork");
+	if (pid == 0) {	/* If child.  */
+		/* Don't cast execvp arguments; that causes errors on some systems,
+		   versus merely warnings if the cast is left off.  */
+		BB_EXECVP(cmd[0], cmd);
+		xfunc_error_retval = (errno == ENOENT ? 127 : 126);
+		bb_error_msg_and_die("can't run %s", cmd[0]);
 	}
 
 	/* Have signals kill the child but not self (if possible).  */

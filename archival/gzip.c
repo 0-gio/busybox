@@ -13,7 +13,7 @@
  * files as well as stdin/stdout, and to generally behave itself wrt
  * command line handling.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 /* big objects in bss:
@@ -39,23 +39,8 @@ gzip: bogus: No such file or directory
 aa:      85.1% -- replaced with aa.gz
 */
 
-//usage:#define gzip_trivial_usage
-//usage:       "[-cfd] [FILE]..."
-//usage:#define gzip_full_usage "\n\n"
-//usage:       "Compress FILEs (or stdin)\n"
-//usage:     "\n	-d	Decompress"
-//usage:     "\n	-c	Write to stdout"
-//usage:     "\n	-f	Force"
-//usage:
-//usage:#define gzip_example_usage
-//usage:       "$ ls -la /tmp/busybox*\n"
-//usage:       "-rw-rw-r--    1 andersen andersen  1761280 Apr 14 17:47 /tmp/busybox.tar\n"
-//usage:       "$ gzip /tmp/busybox.tar\n"
-//usage:       "$ ls -la /tmp/busybox*\n"
-//usage:       "-rw-rw-r--    1 andersen andersen   554058 Apr 14 17:49 /tmp/busybox.tar.gz\n"
-
 #include "libbb.h"
-#include "archive.h"
+#include "unarchive.h"
 
 
 /* ===========================================================================
@@ -83,7 +68,7 @@ aa:      85.1% -- replaced with aa.gz
  */
 #define SMALL_MEM
 
-#ifndef INBUFSIZ
+#ifndef	INBUFSIZ
 #  ifdef SMALL_MEM
 #    define INBUFSIZ  0x2000	/* input buffer size */
 #  else
@@ -91,7 +76,7 @@ aa:      85.1% -- replaced with aa.gz
 #  endif
 #endif
 
-#ifndef OUTBUFSIZ
+#ifndef	OUTBUFSIZ
 #  ifdef SMALL_MEM
 #    define OUTBUFSIZ   8192	/* output buffer size */
 #  else
@@ -355,7 +340,7 @@ struct globals {
 	ulg bits_sent;			/* bit length of the compressed data */
 #endif
 
-	/*uint32_t *crc_32_tab;*/
+	uint32_t *crc_32_tab;
 	uint32_t crc;	/* shift register contents */
 };
 
@@ -408,9 +393,15 @@ static void put_32bit(ulg n)
  * pointer, then initialize the crc shift register contents instead.
  * Return the current crc in either case.
  */
-static void updcrc(uch * s, unsigned n)
+static uint32_t updcrc(uch * s, unsigned n)
 {
-	G1.crc = crc32_block_endian0(G1.crc, s, n, global_crc32_table /*G1.crc_32_tab*/);
+	uint32_t c = G1.crc;
+	while (n) {
+		c = G1.crc_32_tab[(uch)(c ^ *s++)] ^ (c >> 8);
+		n--;
+	}
+	G1.crc = c;
+	return c;
 }
 
 
@@ -629,12 +620,10 @@ static int longest_match(IPos cur_match)
 		/* Skip to next match if the match length cannot increase
 		 * or if the match length is less than 2:
 		 */
-		if (match[best_len] != scan_end
-		 || match[best_len - 1] != scan_end1
-		 || *match != *scan || *++match != scan[1]
-		) {
+		if (match[best_len] != scan_end ||
+			match[best_len - 1] != scan_end1 ||
+			*match != *scan || *++match != scan[1])
 			continue;
-		}
 
 		/* The check at best_len-1 can be removed because it will be made
 		 * again later. (This heuristic is not always a win.)
@@ -685,7 +674,7 @@ static void check_match(IPos start, IPos match, int length)
 	if (verbose > 1) {
 		bb_error_msg("\\[%d,%d]", start - match, length);
 		do {
-			bb_putchar_stderr(G1.window[start++]);
+			fputc(G1.window[start++], stderr);
 		} while (--length != 0);
 	}
 }
@@ -973,7 +962,7 @@ static void compress_block(ct_data * ltree, ct_data * dtree);
 #else
 #  define SEND_CODE(c, tree) \
 { \
-	if (verbose > 1) bb_error_msg("\ncd %3d ", (c)); \
+	if (verbose > 1) bb_error_msg("\ncd %3d ",(c)); \
 	send_bits(tree[c].Code, tree[c].Len); \
 }
 #endif
@@ -1673,7 +1662,7 @@ static ulg flush_block(char *buf, ulg stored_len, int eof)
 
 /* ===========================================================================
  * Update a hash value with the given input byte
- * IN  assertion: all calls to UPDATE_HASH are made with consecutive
+ * IN  assertion: all calls to to UPDATE_HASH are made with consecutive
  *    input characters, so that a running hash key can be computed from the
  *    previous key instead of complete recalculation each time.
  */
@@ -1704,7 +1693,7 @@ static ulg flush_block(char *buf, ulg stored_len, int eof)
 /* Insert string s in the dictionary and set match_head to the previous head
  * of the hash chain (the most recent string with same hash key). Return
  * the previous length of the hash chain.
- * IN  assertion: all calls to INSERT_STRING are made with consecutive
+ * IN  assertion: all calls to to INSERT_STRING are made with consecutive
  *    input characters and the first MIN_MATCH bytes of s are valid
  *    (except for the last MIN_MATCH-1 bytes of the input file). */
 #define INSERT_STRING(s, match_head) \
@@ -2007,7 +1996,13 @@ static void zip(ulg time_stamp)
 
 /* ======================================================================== */
 static
-IF_DESKTOP(long long) int FAST_FUNC pack_gzip(unpack_info_t *info UNUSED_PARAM)
+char* make_new_name_gzip(char *filename)
+{
+	return xasprintf("%s.gz", filename);
+}
+
+static
+IF_DESKTOP(long long) int pack_gzip(unpack_info_t *info UNUSED_PARAM)
 {
 	struct stat s;
 
@@ -2066,7 +2061,7 @@ static const char gzip_longopts[] ALIGN1 =
 #endif
 
 /*
- * Linux kernel build uses gzip -d -n. We accept and ignore -n.
+ * Linux kernel build uses gzip -d -n. We accept and ignore it.
  * Man page says:
  * -n --no-name
  * gzip: do not save the original file name and time stamp.
@@ -2113,8 +2108,8 @@ int gzip_main(int argc UNUSED_PARAM, char **argv)
 	ALLOC(uch, G1.window, 2L * WSIZE);
 	ALLOC(ush, G1.prev, 1L << BITS);
 
-	/* Initialize the CRC32 table */
-	global_crc32_table = crc32_filltable(NULL, 0);
+	/* Initialise the CRC32 table */
+	G1.crc_32_tab = crc32_filltable(NULL, 0);
 
-	return bbunpack(argv, pack_gzip, append_ext, "gz");
+	return bbunpack(argv, make_new_name_gzip, pack_gzip);
 }

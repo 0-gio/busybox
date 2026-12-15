@@ -4,17 +4,8 @@
  *
  * Copyright (C) 1995, 1996 by Bruce Perens <bruce@pixar.com>.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
-
-//usage:#define pwd_trivial_usage
-//usage:       ""
-//usage:#define pwd_full_usage "\n\n"
-//usage:       "Print the full filename of the current working directory"
-//usage:
-//usage:#define pwd_example_usage
-//usage:       "$ pwd\n"
-//usage:       "/root\n"
 
 #include "libbb.h"
 

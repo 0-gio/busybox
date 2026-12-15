@@ -2,7 +2,7 @@
 /*
  * Copyright (C) 2008 Michele Sanges <michele.sanges@gmail.com>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  *
  * Usage:
  * - use kernel option 'vga=xxx' or otherwise enable framebuffer device.
@@ -21,23 +21,15 @@
  *   "exit" (or just close fifo) - well you guessed it.
  */
 
-//usage:#define fbsplash_trivial_usage
-//usage:       "-s IMGFILE [-c] [-d DEV] [-i INIFILE] [-f CMD]"
-//usage:#define fbsplash_full_usage "\n\n"
-//usage:       "	-s	Image"
-//usage:     "\n	-c	Hide cursor"
-//usage:     "\n	-d	Framebuffer device (default /dev/fb0)"
-//usage:     "\n	-i	Config file (var=value):"
-//usage:     "\n			BAR_LEFT,BAR_TOP,BAR_WIDTH,BAR_HEIGHT"
-//usage:     "\n			BAR_R,BAR_G,BAR_B"
-//usage:     "\n	-f	Control pipe (else exit after drawing image)"
-//usage:     "\n			commands: 'NN' (% for progress bar) or 'exit'"
-
 #include "libbb.h"
 #include <linux/fb.h>
 
 /* If you want logging messages on /tmp/fbsplash.log... */
 #define DEBUG 0
+
+#define BYTES_PER_PIXEL 2
+
+typedef unsigned short DATA;
 
 struct globals {
 #if DEBUG
@@ -49,7 +41,6 @@ struct globals {
 	const char *image_filename;
 	struct fb_var_screeninfo scr_var;
 	struct fb_fix_screeninfo scr_fix;
-	unsigned bytes_per_pixel;
 };
 #define G (*ptr_to_globals)
 #define INIT_G() do { \
@@ -76,7 +67,7 @@ struct globals {
 
 
 /**
- * Open and initialize the framebuffer device
+ *	Open and initialize the framebuffer device
  * \param *strfb_device pointer to framebuffer device
  */
 static void fb_open(const char *strfb_device)
@@ -87,98 +78,59 @@ static void fb_open(const char *strfb_device)
 	xioctl(fbfd, FBIOGET_VSCREENINFO, &G.scr_var);
 	xioctl(fbfd, FBIOGET_FSCREENINFO, &G.scr_fix);
 
-	if (G.scr_var.bits_per_pixel < 16 || G.scr_var.bits_per_pixel > 32)
-		bb_error_msg_and_die("unsupported %u bpp", (int)G.scr_var.bits_per_pixel);
-	G.bytes_per_pixel = (G.scr_var.bits_per_pixel + 7) >> 3;
+	if (G.scr_var.bits_per_pixel != 16)
+		bb_error_msg_and_die("only 16 bpp is supported");
 
 	// map the device in memory
 	G.addr = mmap(NULL,
-			G.scr_var.xres * G.scr_var.yres * G.bytes_per_pixel,
+			G.scr_var.xres * G.scr_var.yres
+			* BYTES_PER_PIXEL /*(G.scr_var.bits_per_pixel / 8)*/ ,
 			PROT_WRITE, MAP_SHARED, fbfd, 0);
 	if (G.addr == MAP_FAILED)
 		bb_perror_msg_and_die("mmap");
-
-	// point to the start of the visible screen
-	G.addr += G.scr_var.yoffset * G.scr_fix.line_length + G.scr_var.xoffset * G.bytes_per_pixel;
 	close(fbfd);
 }
 
 
 /**
- * Return pixel value of the passed RGB color
- */
-static unsigned fb_pixel_value(unsigned r, unsigned g, unsigned b)
-{
-	if (G.bytes_per_pixel == 2) {
-		r >>= 3;  // 5-bit red
-		g >>= 2;  // 6-bit green
-		b >>= 3;  // 5-bit blue
-		return b + (g << 5) + (r << (5+6));
-	}
-	// RGB 888
-	return b + (g << 8) + (r << 16);
-}
-
-/**
- * Draw pixel on framebuffer
- */
-static void fb_write_pixel(unsigned char *addr, unsigned pixel)
-{
-	switch (G.bytes_per_pixel) {
-	case 2:
-		*(uint16_t *)addr = pixel;
-		break;
-	case 4:
-		*(uint32_t *)addr = pixel;
-		break;
-	default: // 24 bits per pixel
-		addr[0] = pixel;
-		addr[1] = pixel >> 8;
-		addr[2] = pixel >> 16;
-	}
-}
-
-
-/**
- * Draw hollow rectangle on framebuffer
+ *	Draw hollow rectangle on framebuffer
  */
 static void fb_drawrectangle(void)
 {
 	int cnt;
-	unsigned thispix;
-	unsigned char *ptr1, *ptr2;
+	DATA thispix;
+	DATA *ptr1, *ptr2;
 	unsigned char nred = G.nbar_colr/2;
 	unsigned char ngreen =  G.nbar_colg/2;
 	unsigned char nblue = G.nbar_colb/2;
 
-	thispix = fb_pixel_value(nred, ngreen, nblue);
+	nred   >>= 3;  // 5-bit red
+	ngreen >>= 2;  // 6-bit green
+	nblue  >>= 3;  // 5-bit blue
+	thispix = nblue + (ngreen << 5) + (nred << (5+6));
 
 	// horizontal lines
-	ptr1 = G.addr + (G.nbar_posy * G.scr_var.xres + G.nbar_posx) * G.bytes_per_pixel;
-	ptr2 = G.addr + ((G.nbar_posy + G.nbar_height - 1) * G.scr_var.xres + G.nbar_posx) * G.bytes_per_pixel;
+	ptr1 = (DATA*)(G.addr + (G.nbar_posy * G.scr_var.xres + G.nbar_posx) * BYTES_PER_PIXEL);
+	ptr2 = (DATA*)(G.addr + ((G.nbar_posy + G.nbar_height - 1) * G.scr_var.xres + G.nbar_posx) * BYTES_PER_PIXEL);
 	cnt = G.nbar_width - 1;
 	do {
-		fb_write_pixel(ptr1, thispix);
-		fb_write_pixel(ptr2, thispix);
-		ptr1 += G.bytes_per_pixel;
-		ptr2 += G.bytes_per_pixel;
+		*ptr1++ = thispix;
+		*ptr2++ = thispix;
 	} while (--cnt >= 0);
 
 	// vertical lines
-	ptr1 = G.addr + (G.nbar_posy * G.scr_var.xres + G.nbar_posx) * G.bytes_per_pixel;
-	ptr2 = G.addr + (G.nbar_posy * G.scr_var.xres + G.nbar_posx + G.nbar_width - 1) * G.bytes_per_pixel;
-	cnt = G.nbar_height - 1;
+	ptr1 = (DATA*)(G.addr + (G.nbar_posy * G.scr_var.xres + G.nbar_posx) * BYTES_PER_PIXEL);
+	ptr2 = (DATA*)(G.addr + (G.nbar_posy * G.scr_var.xres + G.nbar_posx + G.nbar_width - 1) * BYTES_PER_PIXEL);
+	cnt = G.nbar_height - 1 /* HUH?!  G.nbar_posy + G.nbar_height - 1 - G.nbar_posy*/;
 	do {
-		fb_write_pixel(ptr1, thispix);
-		fb_write_pixel(ptr2, thispix);
-		ptr1 += G.scr_var.xres * G.bytes_per_pixel;
-		ptr2 += G.scr_var.xres * G.bytes_per_pixel;
+		*ptr1 = thispix; ptr1 += G.scr_var.xres;
+		*ptr2 = thispix; ptr2 += G.scr_var.xres;
 	} while (--cnt >= 0);
 }
 
 
 /**
- * Draw filled rectangle on framebuffer
+ *	Draw filled rectangle on framebuffer
  * \param nx1pos,ny1pos upper left position
  * \param nx2pos,ny2pos down right position
  * \param nred,ngreen,nblue rgb color
@@ -187,19 +139,21 @@ static void fb_drawfullrectangle(int nx1pos, int ny1pos, int nx2pos, int ny2pos,
 	unsigned char nred, unsigned char ngreen, unsigned char nblue)
 {
 	int cnt1, cnt2, nypos;
-	unsigned thispix;
-	unsigned char *ptr;
+	DATA thispix;
+	DATA *ptr;
 
-	thispix = fb_pixel_value(nred, ngreen, nblue);
+	nred   >>= 3;  // 5-bit red
+	ngreen >>= 2;  // 6-bit green
+	nblue  >>= 3;  // 5-bit blue
+	thispix = nblue + (ngreen << 5) + (nred << (5+6));
 
 	cnt1 = ny2pos - ny1pos;
 	nypos = ny1pos;
 	do {
-		ptr = G.addr + (nypos * G.scr_var.xres + nx1pos) * G.bytes_per_pixel;
+		ptr = (DATA*)(G.addr + (nypos * G.scr_var.xres + nx1pos) * BYTES_PER_PIXEL);
 		cnt2 = nx2pos - nx1pos;
 		do {
-			fb_write_pixel(ptr, thispix);
-			ptr += G.bytes_per_pixel;
+			*ptr++ = thispix;
 		} while (--cnt2 >= 0);
 
 		nypos++;
@@ -208,7 +162,7 @@ static void fb_drawfullrectangle(int nx1pos, int ny1pos, int nx2pos, int ny2pos,
 
 
 /**
- * Draw a progress bar on framebuffer
+ *	Draw a progress bar on framebuffer
  * \param percent percentage of loading
  */
 static void fb_drawprogressbar(unsigned percent)
@@ -258,92 +212,96 @@ static void fb_drawprogressbar(unsigned percent)
 
 
 /**
- * Draw image from PPM file
+ *	Draw image from PPM file
  */
 static void fb_drawimage(void)
 {
+	char *head, *ptr;
 	FILE *theme_file;
-	char *read_ptr;
 	unsigned char *pixline;
 	unsigned i, j, width, height, line_size;
 
-	if (LONE_DASH(G.image_filename)) {
+	if (LONE_DASH(G.image_filename))
 		theme_file = stdin;
-	} else {
+	else {
 		int fd = open_zipped(G.image_filename);
 		if (fd < 0)
 			bb_simple_perror_msg_and_die(G.image_filename);
 		theme_file = xfdopen_for_read(fd);
 	}
+	head = xmalloc(256);
 
-	/* Parse ppm header:
-	 * - Magic: two characters "P6".
+	/* parse ppm header
+	 * - A ppm image’s magic number is the two characters "P6".
 	 * - Whitespace (blanks, TABs, CRs, LFs).
 	 * - A width, formatted as ASCII characters in decimal.
 	 * - Whitespace.
-	 * - A height, ASCII decimal.
+	 * - A height, again in ASCII decimal.
 	 * - Whitespace.
-	 * - The maximum color value, ASCII decimal, in 0..65535
+	 * - The maximum color value (Maxval), again in ASCII decimal. Must be
+	 *   less than 65536.
 	 * - Newline or other single whitespace character.
-	 *   (we support newline only)
 	 * - A raster of Width * Height pixels in triplets of rgb
-	 *   in pure binary by 1 or 2 bytes. (we support only 1 byte)
+	 *   in pure binary by 1 (or not implemented 2) bytes.
 	 */
-#define concat_buf bb_common_bufsiz1
-	read_ptr = concat_buf;
 	while (1) {
-		int w, h, max_color_val;
-		int rem = concat_buf + sizeof(concat_buf) - read_ptr;
-		if (rem < 2
-		 || fgets(read_ptr, rem, theme_file) == NULL
-		) {
+		if (fgets(head, 256, theme_file) == NULL
+			/* do not overrun the buffer */
+			|| strlen(bb_common_bufsiz1) >= sizeof(bb_common_bufsiz1) - 256)
 			bb_error_msg_and_die("bad PPM file '%s'", G.image_filename);
-		}
-		read_ptr = strchrnul(read_ptr, '#');
-		*read_ptr = '\0'; /* ignore #comments */
-		if (sscanf(concat_buf, "P6 %u %u %u", &w, &h, &max_color_val) == 3
-		 && max_color_val <= 255
-		) {
-			width = w; /* w is on stack, width may be in register */
-			height = h;
+
+		ptr = memchr(skip_whitespace(head), '#', 256);
+		if (ptr != NULL)
+			*ptr = 0; /* ignore comments */
+		strcat(bb_common_bufsiz1, head);
+		// width, height, max_color_val
+		if (sscanf(bb_common_bufsiz1, "P6 %u %u %u", &width, &height, &i) == 3
+			&& i <= 255)
 			break;
-		}
+		/* If we do not find a signature throughout the whole file then
+		   we will diagnose this via EOF on read in the head of the loop.  */
 	}
 
+	if (ENABLE_FEATURE_CLEAN_UP)
+		free(head);
+	if (width != G.scr_var.xres || height != G.scr_var.yres)
+		bb_error_msg_and_die("PPM %dx%d does not match screen %dx%d",
+							 width, height, G.scr_var.xres, G.scr_var.yres);
 	line_size = width*3;
-	pixline = xmalloc(line_size);
-
 	if (width > G.scr_var.xres)
 		width = G.scr_var.xres;
 	if (height > G.scr_var.yres)
 		height = G.scr_var.yres;
+
+	pixline = xmalloc(line_size);
 	for (j = 0; j < height; j++) {
-		unsigned char *pixel;
-		unsigned char *src;
+		unsigned char *pixel = pixline;
+		DATA *src = (DATA *)(G.addr + j * G.scr_fix.line_length);
 
 		if (fread(pixline, 1, line_size, theme_file) != line_size)
 			bb_error_msg_and_die("bad PPM file '%s'", G.image_filename);
-		pixel = pixline;
-		src = G.addr + j * G.scr_fix.line_length;
 		for (i = 0; i < width; i++) {
-			unsigned thispix = fb_pixel_value(pixel[0], pixel[1], pixel[2]);
-			fb_write_pixel(src, thispix);
-			src += G.bytes_per_pixel;
+			unsigned thispix;
+			thispix = (((unsigned)pixel[0] << 8) & 0xf800)
+				| (((unsigned)pixel[1] << 3) & 0x07e0)
+				| (((unsigned)pixel[2] >> 3));
+			*src++ = thispix;
 			pixel += 3;
 		}
 	}
-	free(pixline);
+	if (ENABLE_FEATURE_CLEAN_UP)
+		free(pixline);
 	fclose(theme_file);
 }
 
 
 /**
- * Parse configuration file
+ *	Parse configuration file
  * \param *cfg_filename name of the configuration file
  */
 static void init(const char *cfg_filename)
 {
-	static const char param_names[] ALIGN1 =
+	static const char const param_names[] ALIGN1 =
 		"BAR_WIDTH\0" "BAR_HEIGHT\0"
 		"BAR_LEFT\0" "BAR_TOP\0"
 		"BAR_R\0" "BAR_G\0" "BAR_B\0"
@@ -354,8 +312,8 @@ static void init(const char *cfg_filename)
 	char *token[2];
 	parser_t *parser = config_open2(cfg_filename, xfopen_stdin);
 	while (config_read(parser, token, 2, 2, "#=",
-				(PARSE_NORMAL | PARSE_MIN_DIE) & ~(PARSE_TRIM | PARSE_COLLAPSE))) {
-		unsigned val = xatoi_positive(token[1]);
+				    (PARSE_NORMAL | PARSE_MIN_DIE) & ~(PARSE_TRIM | PARSE_COLLAPSE))) {
+		unsigned val = xatoi_u(token[1]);
 		int i = index_in_strings(param_names, token[0]);
 		if (i < 0)
 			bb_error_msg_and_die("syntax error: %s", token[0]);
@@ -403,7 +361,7 @@ int fbsplash_main(int argc UNUSED_PARAM, char **argv)
 
 	if (fifo_filename && bCursorOff) {
 		// hide cursor (BEFORE any fb ops)
-		full_write(STDOUT_FILENO, "\033[?25l", 6);
+		full_write(STDOUT_FILENO, "\x1b" "[?25l", 6);
 	}
 
 	fb_drawimage();
@@ -448,7 +406,7 @@ int fbsplash_main(int argc UNUSED_PARAM, char **argv)
 	}
 
 	if (bCursorOff) // restore cursor
-		full_write(STDOUT_FILENO, "\033[?25h", 6);
+		full_write(STDOUT_FILENO, "\x1b" "[?25h", 6);
 
 	return EXIT_SUCCESS;
 }

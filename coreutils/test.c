@@ -14,67 +14,24 @@
  *     in busybox.
  *     modified by Bernhard Reutner-Fischer to be useable (i.e. a bit less bloaty).
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  *
  * Original copyright notice states:
  *     "This program is in the Public Domain."
  */
-
-//kbuild:lib-$(CONFIG_TEST)      += test.o test_ptr_hack.o
-//kbuild:lib-$(CONFIG_ASH)       += test.o test_ptr_hack.o
-//kbuild:lib-$(CONFIG_HUSH)      += test.o test_ptr_hack.o
-
-//config:config TEST
-//config:	bool "test"
-//config:	default y
-//config:	help
-//config:	  test is used to check file types and compare values,
-//config:	  returning an appropriate exit code. The bash shell
-//config:	  has test built in, ash can build it in optionally.
-//config:
-//config:config FEATURE_TEST_64
-//config:	bool "Extend test to 64 bit"
-//config:	default y
-//config:	depends on TEST || ASH_BUILTIN_TEST || HUSH
-//config:	help
-//config:	  Enable 64-bit support in test.
-
-/* "test --help" does not print help (POSIX compat), only "[ --help" does.
- * We display "<applet> EXPRESSION ]" here (not "<applet> EXPRESSION")
- * Unfortunately, it screws up generated BusyBox.html. TODO. */
-//usage:#define test_trivial_usage
-//usage:       "EXPRESSION ]"
-//usage:#define test_full_usage "\n\n"
-//usage:       "Check file types, compare values etc. Return a 0/1 exit code\n"
-//usage:       "depending on logical value of EXPRESSION"
-//usage:
-//usage:#define test_example_usage
-//usage:       "$ test 1 -eq 2\n"
-//usage:       "$ echo $?\n"
-//usage:       "1\n"
-//usage:       "$ test 1 -eq 1\n"
-//usage:       "$ echo $?\n"
-//usage:       "0\n"
-//usage:       "$ [ -d /etc ]\n"
-//usage:       "$ echo $?\n"
-//usage:       "0\n"
-//usage:       "$ [ -d /junk ]\n"
-//usage:       "$ echo $?\n"
-//usage:       "1\n"
-
 #include "libbb.h"
 #include <setjmp.h>
 
 /* This is a NOFORK applet. Be very careful! */
 
 /* test_main() is called from shells, and we need to be extra careful here.
- * This is true regardless of PREFER_APPLETS and SH_STANDALONE
+ * This is true regardless of PREFER_APPLETS and STANDALONE_SHELL
  * state. */
 
 /* test(1) accepts the following grammar:
-	oexpr   ::= aexpr | aexpr "-o" oexpr ;
-	aexpr   ::= nexpr | nexpr "-a" aexpr ;
-	nexpr   ::= primary | "!" primary
+	oexpr	::= aexpr | aexpr "-o" oexpr ;
+	aexpr	::= nexpr | nexpr "-a" aexpr ;
+	nexpr	::= primary | "!" primary
 	primary ::= unary-operator operand
 		| operand binary-operator operand
 		| operand
@@ -436,7 +393,7 @@ static number_t getn(const char *s)
 	if (errno != 0)
 		syntax(s, "out of range");
 
-	if (p == s || *(skip_whitespace(p)) != '\0')
+	if (*(skip_whitespace(p)))
 		syntax(s, "bad number");
 
 	return r;
@@ -901,10 +858,7 @@ int test_main(int argc, char **argv)
 	res = !oexpr(check_operator(*args));
 
 	if (*args != NULL && *++args != NULL) {
-		/* Examples:
-		 * test 3 -lt 5 6
-		 * test -t 1 2
-		 */
+		/* TODO: example when this happens? */
 		bb_error_msg("%s: unknown operand", *args);
 		res = 2;
 	}

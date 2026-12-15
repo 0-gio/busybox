@@ -10,18 +10,10 @@
  *
  * Copyright (C) 2001 Hewlett-Packard Laboratories
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  *
  * This was originally written for blob and then adapted for busybox.
  */
-
-//usage:#define rx_trivial_usage
-//usage:       "FILE"
-//usage:#define rx_full_usage "\n\n"
-//usage:       "Receive a file using the xmodem protocol"
-//usage:
-//usage:#define rx_example_usage
-//usage:       "$ rx /tmp/foo\n"
 
 #include "libbb.h"
 

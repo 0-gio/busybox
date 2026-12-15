@@ -4,7 +4,7 @@
  *
  * Copyright (C) 2007 Denys Vlasenko
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under GPL version 2, see file LICENSE in this tarball for details.
  */
 #include "libbb.h"
 
@@ -15,9 +15,6 @@ void FAST_FUNC parse_datestr(const char *date_str, struct tm *ptm)
 
 	if (last_colon != NULL) {
 		/* Parse input and assign appropriately to ptm */
-#if ENABLE_DESKTOP
-		const char *endp;
-#endif
 
 		/* HH:MM */
 		if (sscanf(date_str, "%u:%u%c",
@@ -49,17 +46,8 @@ void FAST_FUNC parse_datestr(const char *date_str, struct tm *ptm)
 					&end) >= 5) {
 			ptm->tm_year -= 1900; /* Adjust years */
 			ptm->tm_mon -= 1; /* Adjust month from 1-12 to 0-11 */
-		} else
-#if ENABLE_DESKTOP  /* strptime is BIG: ~1k in uclibc, ~10k in glibc */
-		/* month_name d HH:MM:SS YYYY. Supported by GNU date */
-		if ((endp = strptime(date_str, "%b %d %T %Y", ptm)) != NULL
-		 && *endp == '\0'
-		) {
-			return; /* don't fall through to end == ":" check */
-		} else
-#endif
 //TODO: coreutils 6.9 also accepts "yyyy-mm-dd HH" (no minutes)
-		{
+		} else {
 			bb_error_msg_and_die(bb_msg_invalid_date, date_str);
 		}
 		if (end == ':') {
@@ -68,16 +56,6 @@ void FAST_FUNC parse_datestr(const char *date_str, struct tm *ptm)
 				end = '\0';
 			/* else end != NUL and we error out */
 		}
-	} else if (date_str[0] == '@') {
-		time_t t = bb_strtol(date_str + 1, NULL, 10);
-		if (!errno) {
-			struct tm *lt = localtime(&t);
-			if (lt) {
-				*ptm = *lt;
-				return;
-			}
-		}
-		end = '1';
 	} else {
 		/* Googled the following on an old date manpage:
 		 *
@@ -91,15 +69,8 @@ void FAST_FUNC parse_datestr(const char *date_str, struct tm *ptm)
 		 * .SS  Seconds, a number from 0 to 61 (with leap seconds)
 		 * Everything but the minutes is optional
 		 *
-		 * "touch -t DATETIME" format: [[[[[YY]YY]MM]DD]hh]mm[.ss]
-		 * Some, but not all, Unix "date DATETIME" commands
-		 * move [[YY]YY] past minutes mm field (!).
-		 * Coreutils date does it, and SUS mandates it.
-		 * (date -s DATETIME does not support this format. lovely!)
-		 * In bbox, this format is special-cased in date applet
-		 * (IOW: this function assumes "touch -t" format).
+		 * This coincides with the format of "touch -t TIME"
 		 */
-		unsigned cur_year = ptm->tm_year;
 		int len = strchrnul(date_str, '.') - date_str;
 
 		/* MM[.SS] */
@@ -140,17 +111,6 @@ void FAST_FUNC parse_datestr(const char *date_str, struct tm *ptm)
 					&end) >= 5) {
 			/* Adjust month from 1-12 to 0-11 */
 			ptm->tm_mon -= 1;
-			if ((int)cur_year >= 50) { /* >= 1950 */
-				/* Adjust year: */
-				/* 1. Put it in the current century */
-				ptm->tm_year += (cur_year / 100) * 100;
-				/* 2. If too far in the past, +100 years */
-				if (ptm->tm_year < cur_year - 50)
-					ptm->tm_year += 100;
-				/* 3. If too far in the future, -100 years */
-				if (ptm->tm_year > cur_year + 50)
-					ptm->tm_year -= 100;
-			}
 		} else
 		/* ccyymmddHHMM[.SS] */
 		if (len == 12 && sscanf(date_str, "%4u%2u%2u%2u%2u%c",

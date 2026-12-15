@@ -6,8 +6,6 @@
 *.o.*
 *.a
 *.s
-Kbuild
-Config.in
 
 #
 # Never ignore these
@@ -18,7 +16,6 @@ Config.in
 # Normal output
 #
 /busybox
-/busybox_old
 /busybox_unstripped*
 
 #
