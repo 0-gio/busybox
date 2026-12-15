@@ -12,16 +12,13 @@
 //usage:     "\n	-d	Set password to ''"
 //usage:     "\n	-l	Lock (disable) account"
 //usage:     "\n	-u	Unlock (enable) account"
+//usage:     "\n	-s	Single (enable) password"
 
 #include "libbb.h"
 #include <syslog.h>
+#include <sys/resource.h> /* setrlimit */
 
-static void nuke_str(char *str)
-{
-	if (str) memset(str, 0, strlen(str));
-}
-
-static char* new_password(const struct passwd *pw, uid_t myuid, const char *algo)
+static char* new_password(const struct passwd *pw, uid_t myuid, const char *algo, int single)
 {
 	char salt[MAX_PW_SALT_LEN];
 	char *orig = (char*)"";
@@ -56,13 +53,15 @@ static char* new_password(const struct passwd *pw, uid_t myuid, const char *algo
 	) {
 		goto err_ret; /* non-root is not allowed to have weak passwd */
 	}
-
-	cp = bb_ask_stdin("Retype password: ");
-	if (!cp)
-		goto err_ret;
-	if (strcmp(cp, newp) != 0) {
-		puts("Passwords don't match");
-		goto err_ret;
+	if(single != 1)
+	{
+		cp = bb_ask_stdin("Retype password: ");
+		if (!cp)
+			goto err_ret;
+		if (strcmp(cp, newp) != 0) {
+			puts("Passwords don't match");
+			goto err_ret;
+		}
 	}
 
 	crypt_make_pw_salt(salt, algo);
@@ -90,11 +89,12 @@ int passwd_main(int argc UNUSED_PARAM, char **argv)
 		OPT_lock   = (1 << 1), /* -l - lock account */
 		OPT_unlock = (1 << 2), /* -u - unlock account */
 		OPT_delete = (1 << 3), /* -d - delete password */
+		OPT_single = (1 << 4), /* -s - single password */
 		OPT_lud    = OPT_lock | OPT_unlock | OPT_delete,
 	};
 	unsigned opt;
 	int rc;
-	const char *opt_a = "d"; /* des */
+	const char *opt_a = CONFIG_FEATURE_DEFAULT_PASSWD_ALGO;
 	const char *filename;
 	char *myname;
 	char *name;
@@ -111,7 +111,7 @@ int passwd_main(int argc UNUSED_PARAM, char **argv)
 
 	logmode = LOGMODE_BOTH;
 	openlog(applet_name, 0, LOG_AUTH);
-	opt = getopt32(argv, "a:lud", &opt_a);
+	opt = getopt32(argv, "a:luds", &opt_a);
 	//argc -= optind;
 	argv += optind;
 
@@ -165,7 +165,10 @@ int passwd_main(int argc UNUSED_PARAM, char **argv)
 					"locked password for %s", name);
 		}
 		printf("Changing password for %s\n", name);
-		newp = new_password(pw, myuid, opt_a);
+		if(opt & OPT_single)
+			newp = new_password(pw, myuid, opt_a, 1);
+		else
+			newp = new_password(pw, myuid, opt_a, 0);
 		if (!newp) {
 			logmode = LOGMODE_STDIO;
 			bb_error_msg_and_die("password for %s is unchanged", name);

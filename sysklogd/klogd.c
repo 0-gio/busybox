@@ -113,6 +113,50 @@ static void klogd_close(void)
 
 #endif
 
+static void check_send_result(char *info)
+{
+	int send_success=0;
+	FILE *syslog_result_info;
+	char info_line[256];
+	int need_be_check=0;	
+
+	/* now only 3 type log_info send_to_syslog error sometimes
+	.so if the info not include the above 3 type log. It should 
+	be return directly*/
+	
+	if(strstr(info, "site blocked") != NULL || strstr(info, "site allowed") != NULL || strstr(info, "service blocked") || strstr(info, "LAN access from remote"))
+		need_be_check=1;
+	else
+		return;	
+
+	syslog_result_info = fopen("/tmp/log/log_message", "r");
+	if (syslog_result_info == NULL)
+		return; 									// syslogd error . klogd needn't check the info.
+
+	if (need_be_check == 1)
+		sleep(1);  									//waiting syslogd write the info.
+		
+	while(fgets(info_line,sizeof(info_line),syslog_result_info) && need_be_check==1 )
+	{
+		if(strstr(info_line, info) != NULL)
+		{
+			send_success=1;
+			break;
+		}
+	}
+	
+	fclose(syslog_result_info);
+	if(send_success !=1 && need_be_check == 1 )
+	{
+		klogd_close();
+		closelog();
+		klogd_open();
+		openlog("kernel", 0, LOG_KERN);
+		syslog(4,"%s",info);								// resend_the_log_info	
+		system("touch /tmp/log_resend");
+	}
+}
+
 #define log_buffer bb_common_bufsiz1
 enum {
 	KLOGD_LOGBUF_SIZE = sizeof(log_buffer),
@@ -195,6 +239,8 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 
 	syslog(LOG_NOTICE, "klogd started: %s", bb_banner);
 
+	write_pidfile(CONFIG_PID_FILE_PATH "/klogd.pid");
+
 	used = 0;
 	while (!bb_got_signal) {
 		int n;
@@ -238,17 +284,17 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 			priority = LOG_INFO;
 			if (*start == '<') {
 				start++;
-				if (*start) {
-					/* kernel never generates multi-digit prios */
-					priority = (*start - '0');
-					start++;
-				}
+				if (*start)
+					priority = strtoul(start, &start, 10);
 				if (*start == '>')
 					start++;
 			}
 			/* Log (only non-empty lines) */
 			if (*start)
+			{
 				syslog(priority, "%s", start);
+				check_send_result(start);
+			}
 
 			if (!newline)
 				break;
@@ -258,6 +304,7 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 
 	klogd_close();
 	syslog(LOG_NOTICE, "klogd: exiting");
+	remove_pidfile(CONFIG_PID_FILE_PATH "/klogd.pid");
 	if (bb_got_signal)
 		kill_myself_with_sig(bb_got_signal);
 	return EXIT_FAILURE;

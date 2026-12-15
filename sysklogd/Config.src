@@ -83,6 +83,30 @@ config FEATURE_IPC_SYSLOG
 	  entire filesystem, which may cause your system to
 	  break badly.
 
+config FEATURE_TIMEZONE_LOG
+	bool "Timezone Log support"
+	default y
+	depends on SYSLOGD
+	help
+	  When you enable this feature, the syslogd utility will
+	  stamp each log message by the time with Timezone. 
+
+config FEATURE_VENDOR_FORMAT_LOG
+	bool "Specific Vendor Format Log"
+	default n
+	depends on SYSLOGD
+	help
+	  When you enable this feature, the syslogd utility will
+	  format the log message according to vendor required. 
+
+config FEATURE_INSIGHT_LOG
+	bool "Insight Log"
+	default n
+	depends on SYSLOGD
+	help
+	  When you enable this feature, the syslogd utility will
+	  accept the insight log.
+
 config FEATURE_IPC_SYSLOG_BUFFER_SIZE
 	int "Circular buffer size in Kbytes (minimum 4KB)"
 	default 16
@@ -113,6 +137,19 @@ config FEATURE_LOGREAD_REDUCED_LOCKING
 	  from circular buffer, minimizing semaphore
 	  contention at some minor memory expense.
 
+config FEATURE_KMSG_SYSLOG
+	bool "Linux kernel printk buffer support"
+	default y
+	depends on SYSLOGD
+	select PLATFORM_LINUX
+	help
+	  When you enable this feature, the syslogd utility will
+	  write system log message to the Linux kernel's printk buffer.
+	  This can be used as a smaller alternative to the syslogd IPC
+	  support, as klogd and logread aren't needed.
+
+	  NOTICE: Syslog facilities in log entries needs kernel 3.5+.
+
 config KLOGD
 	bool "klogd"
 	default y
@@ -122,6 +159,9 @@ config KLOGD
 	  out to the 'syslogd' utility so they can be logged. If
 	  you wish to record the messages produced by the kernel,
 	  you should enable this option.
+
+comment "klogd should not be used together with syslog to kernel printk buffer"
+	depends on KLOGD && FEATURE_KMSG_SYSLOG
 
 config FEATURE_KLOGD_KLOGCTL
 	bool "Use the klogctl() interface"
