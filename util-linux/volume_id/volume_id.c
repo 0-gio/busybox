@@ -88,23 +88,22 @@ static const probe_fptr raid2[] = {
 #endif
 };
 
-/* signature in the first block, only small buffer needed */
-static const probe_fptr fs1[] = {
+/* fill buffer with maximum */
+static const probe_fptr fs[] = {
+#if ENABLE_FEATURE_VOLUMEID_LINUXSWAP
+	volume_id_probe_linux_swap,
+#endif
 #if ENABLE_FEATURE_VOLUMEID_FAT
 	volume_id_probe_vfat,
+#endif
+#if ENABLE_FEATURE_VOLUMEID_EXFAT
+	volume_id_probe_exfat,
 #endif
 #if ENABLE_FEATURE_VOLUMEID_MAC
 	volume_id_probe_mac_partition_map,
 #endif
 #if ENABLE_FEATURE_VOLUMEID_XFS
 	volume_id_probe_xfs,
-#endif
-};
-
-/* fill buffer with maximum */
-static const probe_fptr fs2[] = {
-#if ENABLE_FEATURE_VOLUMEID_LINUXSWAP
-	volume_id_probe_linux_swap,
 #endif
 #if ENABLE_FEATURE_VOLUMEID_EXT
 	volume_id_probe_ext,
@@ -174,19 +173,11 @@ int FAST_FUNC volume_id_probe_all(struct volume_id *id, /*uint64_t off,*/ uint64
 			goto ret;
 	}
 
-	/* signature in the first block, only small buffer needed */
-	for (i = 0; i < ARRAY_SIZE(fs1); i++) {
-		if (fs1[i](id /*,off*/) == 0)
-			goto ret;
-		if (id->error)
-			goto ret;
-	}
-
 	/* fill buffer with maximum */
 	volume_id_get_buffer(id, 0, SB_BUFFER_SIZE);
 
-	for (i = 0; i < ARRAY_SIZE(fs2); i++) {
-		if (fs2[i](id /*,off*/) == 0)
+	for (i = 0; i < ARRAY_SIZE(fs); i++) {
+		if (fs[i](id /*,off*/) == 0)
 			goto ret;
 		if (id->error)
 			goto ret;

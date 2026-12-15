@@ -29,6 +29,31 @@
  * Licensed under GPLv2 or later, see file License in this tarball for details.
  */
 
+//usage:#define e2fsck_trivial_usage
+//usage:       "[-panyrcdfvstDFSV] [-b superblock] [-B blocksize] "
+//usage:       "[-I inode_buffer_blocks] [-P process_inode_size] "
+//usage:       "[-l|-L bad_blocks_file] [-C fd] [-j external_journal] "
+//usage:       "[-E extended-options] device"
+//usage:
+//usage:#define e2fsck_full_usage "\n\n"
+//usage:       "Check ext2/ext3 file system\n"
+//usage:     "\nOptions:"
+//usage:     "\n	-p		Automatic repair (no questions)"
+//usage:     "\n	-n		Make no changes to the filesystem"
+//usage:     "\n	-y		Assume 'yes' to all questions"
+//usage:     "\n	-c		Check for bad blocks and add them to the badblock list"
+//usage:     "\n	-f		Force checking even if filesystem is marked clean"
+//usage:     "\n	-v		Verbose"
+//usage:     "\n	-b superblock	Use alternative superblock"
+//usage:     "\n	-B blocksize	Force blocksize when looking for superblock"
+//usage:     "\n	-j journal	Set location of the external journal"
+//usage:     "\n	-l file		Add to badblocks list"
+//usage:     "\n	-L file		Set badblocks list"
+//usage:
+//applet:IF_E2FSCK(APPLET(e2fsck, _BB_DIR_SBIN, _BB_SUID_DROP))
+//applet:IF_E2FSCK(APPLET_ODDNAME(fsck.ext2, e2fsck, _BB_DIR_SBIN, _BB_SUID_DROP, e2fsck))
+//applet:IF_E2FSCK(APPLET_ODDNAME(fsck.ext3, e2fsck, _BB_DIR_SBIN, _BB_SUID_DROP, e2fsck))
+
 #include "e2fsck.h"	/*Put all of our defines here to clean things up*/
 
 #define _(x) x
@@ -41,7 +66,7 @@
 static void e2fsck_pass1_dupblocks(e2fsck_t ctx, char *block_buf);
 
 /* pass1.c */
-static void e2fsck_use_inode_shortcuts(e2fsck_t ctx, int bool);
+static void e2fsck_use_inode_shortcuts(e2fsck_t ctx, int fl_bool);
 
 /* pass2.c */
 static int e2fsck_process_bad_inode(e2fsck_t ctx, ext2_ino_t dir,
@@ -326,6 +351,7 @@ static void free_nodes(dict_t *dict, dnode_t *node, dnode_t *nil)
 	dict->dict_freenode(node);
 }
 
+#if 0
 /*
  * Verify that the tree contains the given node. This is done by
  * traversing all of the nodes and comparing their pointers to the
@@ -342,7 +368,7 @@ static int verify_dict_has_node(dnode_t *nil, dnode_t *root, dnode_t *node)
 	}
 	return 0;
 }
-
+#endif
 
 /*
  * Select a different set of node allocator routines.
@@ -996,8 +1022,6 @@ static void e2fsck_free_context(e2fsck_t ctx)
 		return;
 
 	e2fsck_reset_context(ctx);
-	if (ctx->blkid)
-		blkid_put_cache(ctx->blkid);
 
 	ext2fs_free_mem(&ctx);
 }
@@ -1642,11 +1666,10 @@ static errcode_t e2fsck_get_journal(e2fsck_t ctx, journal_t **ret_journal)
 		if (!ctx->journal_name) {
 			char uuid[37];
 
-			uuid_unparse(sb->s_journal_uuid, uuid);
-			ctx->journal_name = blkid_get_devname(ctx->blkid,
-							      "UUID", uuid);
+			unparse_uuid(sb->s_journal_uuid, uuid);
+			ctx->journal_name = get_devname_from_uuid(uuid);
 			if (!ctx->journal_name)
-				ctx->journal_name = blkid_devno_to_devname(sb->s_journal_dev);
+				ctx->journal_name = get_devname_from_device(sb->s_journal_dev);
 		}
 		journal_name = ctx->journal_name;
 
@@ -1871,7 +1894,7 @@ static void e2fsck_journal_reset_super(e2fsck_t ctx, journal_superblock_t *jsb,
 {
 	char *p;
 	union {
-		uuid_t uuid;
+		__u8  uuid[16];
 		__u32 val[4];
 	} u;
 	__u32 new_seq = 0;
@@ -1901,7 +1924,7 @@ static void e2fsck_journal_reset_super(e2fsck_t ctx, journal_superblock_t *jsb,
 	 * This avoids the need to zero the whole journal (slow to do,
 	 * and risky when we are just recovering the filesystem).
 	 */
-	uuid_generate(u.uuid);
+	generate_uuid(u.uuid);
 	for (i = 0; i < 4; i ++)
 		new_seq ^= u.val[i];
 	jsb->s_sequence = htonl(new_seq);
@@ -2145,9 +2168,8 @@ static int e2fsck_run_ext3_journal(e2fsck_t ctx)
 			     &ctx->fs);
 
 	if (retval) {
-		bb_error_msg(_("while trying to re-open %s"),
+		bb_error_msg_and_die(_("while trying to re-open %s"),
 			ctx->device_name);
-		bb_error_msg_and_die(0);
 	}
 	ctx->fs->priv_data = ctx;
 
@@ -2540,7 +2562,7 @@ static void expand_inode_expression(char ch,
 		if (do_gmt == -1) {
 			time_str = getenv("TZ");
 			if (!time_str)
-				time_str = "";
+				time_str = (char *)"";
 			do_gmt = !strcmp(time_str, "GMT");
 		}
 		t = inode->i_mtime;
@@ -4409,7 +4431,7 @@ static int process_bad_block(ext2_filsys fs FSCK_ATTR((unused)),
  * out, so we can try to allocate new block(s) to replace the bad
  * blocks.
  */
-static void handle_fs_bad_blocks(e2fsck_t ctx)
+static void handle_fs_bad_blocks(e2fsck_t ctx EXT2FS_ATTR((unused)))
 {
 	printf("Bad blocks detected on your filesystem\n"
 		"You should get your data off as the device will soon die\n");
@@ -4547,11 +4569,11 @@ static errcode_t pass1_check_directory(ext2_filsys fs, ext2_ino_t ino)
 	return 0;
 }
 
-void e2fsck_use_inode_shortcuts(e2fsck_t ctx, int bool)
+void e2fsck_use_inode_shortcuts(e2fsck_t ctx, int fl_bool)
 {
 	ext2_filsys fs = ctx->fs;
 
-	if (bool) {
+	if (fl_bool) {
 		fs->get_blocks = pass1_get_blocks;
 		fs->check_directory = pass1_check_directory;
 		fs->read_inode = pass1_read_inode;
@@ -11884,7 +11906,7 @@ static void check_super_block(e2fsck_t ctx)
 	 */
 	if (!(ctx->options & E2F_OPT_READONLY) && uuid_is_null(sb->s_uuid)) {
 		if (fix_problem(ctx, PR_0_ADD_UUID, &pctx)) {
-			uuid_generate(sb->s_uuid);
+			generate_uuid(sb->s_uuid);
 			ext2fs_mark_super_dirty(fs);
 			fs->flags &= ~EXT2_FLAG_MASTER_SB_ONLY;
 		}
@@ -12183,11 +12205,10 @@ static void swap_filesys(e2fsck_t ctx)
  */
 
 
-void *e2fsck_allocate_memory(e2fsck_t ctx, unsigned int size,
-			     const char *description)
+void *e2fsck_allocate_memory(e2fsck_t ctx EXT2FS_ATTR((unused)), unsigned int size,
+			     const char *description EXT2FS_ATTR((unused)))
 {
 	void *ret;
-	char buf[256];
 
 	ret = xzalloc(size);
 	return ret;
@@ -12314,18 +12335,16 @@ void e2fsck_read_bitmaps(e2fsck_t ctx)
 	errcode_t       retval;
 
 	if (ctx->invalid_bitmaps) {
-		bb_error_msg(_("e2fsck_read_bitmaps: illegal bitmap block(s) for %s"),
+		bb_error_msg_and_die(_("e2fsck_read_bitmaps: illegal bitmap block(s) for %s"),
 			ctx->device_name);
-		bb_error_msg_and_die(0);
 	}
 
 	ehandler_operation(_("reading inode and block bitmaps"));
 	retval = ext2fs_read_bitmaps(fs);
 	ehandler_operation(0);
 	if (retval) {
-		bb_error_msg(_("while retrying to read bitmaps for %s"),
+		bb_error_msg_and_die(_("while retrying to read bitmaps for %s"),
 			ctx->device_name);
-		bb_error_msg_and_die(0);
 	}
 }
 
@@ -12339,9 +12358,8 @@ static void e2fsck_write_bitmaps(e2fsck_t ctx)
 		retval = ext2fs_write_block_bitmap(fs);
 		ehandler_operation(0);
 		if (retval) {
-			bb_error_msg(_("while retrying to write block bitmaps for %s"),
+			bb_error_msg_and_die(_("while retrying to write block bitmaps for %s"),
 				ctx->device_name);
-			bb_error_msg_and_die(0);
 		}
 	}
 
@@ -12350,9 +12368,8 @@ static void e2fsck_write_bitmaps(e2fsck_t ctx)
 		retval = ext2fs_write_inode_bitmap(fs);
 		ehandler_operation(0);
 		if (retval) {
-			bb_error_msg(_("while retrying to write inode bitmaps for %s"),
+			bb_error_msg_and_die(_("while retrying to write inode bitmaps for %s"),
 				ctx->device_name);
-			bb_error_msg_and_die(0);
 		}
 	}
 }
@@ -12381,8 +12398,7 @@ void e2fsck_read_inode(e2fsck_t ctx, unsigned long ino,
 
 	retval = ext2fs_read_inode(ctx->fs, ino, inode);
 	if (retval) {
-		bb_error_msg(_("while reading inode %ld in %s"), ino, proc);
-		bb_error_msg_and_die(0);
+		bb_error_msg_and_die(_("while reading inode %ld in %s"), ino, proc);
 	}
 }
 
@@ -12394,8 +12410,7 @@ extern void e2fsck_write_inode_full(e2fsck_t ctx, unsigned long ino,
 
 	retval = ext2fs_write_inode_full(ctx->fs, ino, inode, bufsize);
 	if (retval) {
-		bb_error_msg(_("while writing inode %ld in %s"), ino, proc);
-		bb_error_msg_and_die(0);
+		bb_error_msg_and_die(_("while writing inode %ld in %s"), ino, proc);
 	}
 }
 
@@ -12406,8 +12421,7 @@ extern void e2fsck_write_inode(e2fsck_t ctx, unsigned long ino,
 
 	retval = ext2fs_write_inode(ctx->fs, ino, inode);
 	if (retval) {
-		bb_error_msg(_("while writing inode %ld in %s"), ino, proc);
-		bb_error_msg_and_die(0);
+		bb_error_msg_and_die(_("while writing inode %ld in %s"), ino, proc);
 	}
 }
 
@@ -12695,7 +12709,8 @@ static void check_if_skip(e2fsck_t ctx)
 		if (batt && (fs->super->s_mnt_count <
 			     (unsigned) fs->super->s_max_mnt_count*2))
 			reason = 0;
-	} else if (fs->super->s_checkinterval &&
+	} else if (!(ctx->options & E2F_OPT_PREEN) &&
+		   fs->super->s_checkinterval &&
 		   ((now - fs->super->s_lastcheck) >=
 		    fs->super->s_checkinterval)) {
 		reason = _(" has gone %u days without being checked");
@@ -12989,7 +13004,6 @@ static errcode_t PRS(int argc, char **argv, e2fsck_t *ret_ctx)
 	}
 	memset(bar, '=', sizeof(bar)-1);
 	memset(spaces, ' ', sizeof(spaces)-1);
-	blkid_get_cache(&ctx->blkid, NULL);
 
 	if (argc && *argv)
 		ctx->program_name = *argv;
@@ -13111,10 +13125,10 @@ static errcode_t PRS(int argc, char **argv, e2fsck_t *ret_ctx)
 	ctx->io_options = strchr(argv[optind], '?');
 	if (ctx->io_options)
 		*ctx->io_options++ = 0;
-	ctx->filesystem_name = blkid_get_devname(ctx->blkid, argv[optind], 0);
-	if (!ctx->filesystem_name) {
-		bb_error_msg(_("Unable to resolve '%s'"), argv[optind]);
-		bb_error_msg_and_die(0);
+	ctx->filesystem_name = argv[optind];
+	if (resolve_mount_spec(&ctx->filesystem_name) < 0 ||
+	    !ctx->filesystem_name) {
+		bb_error_msg_and_die(_("Unable to resolve '%s'"), argv[optind]);
 	}
 	if (extended_opts)
 		parse_extended_opts(ctx, extended_opts);
@@ -13122,14 +13136,12 @@ static errcode_t PRS(int argc, char **argv, e2fsck_t *ret_ctx)
 	if (flush) {
 		fd = open(ctx->filesystem_name, O_RDONLY, 0);
 		if (fd < 0) {
-			bb_error_msg(_("while opening %s for flushing"),
+			bb_error_msg_and_die(_("while opening %s for flushing"),
 				ctx->filesystem_name);
-			bb_error_msg_and_die(0);
 		}
 		if ((retval = ext2fs_sync_device(fd, 1))) {
-			bb_error_msg(_("while trying to flush %s"),
+			bb_error_msg_and_die(_("while trying to flush %s"),
 				ctx->filesystem_name);
-			bb_error_msg_and_die(0);
 		}
 		close(fd);
 	}
@@ -13165,7 +13177,7 @@ static errcode_t PRS(int argc, char **argv, e2fsck_t *ret_ctx)
 static const char my_ver_string[] = E2FSPROGS_VERSION;
 static const char my_ver_date[] = E2FSPROGS_DATE;
 
-int e2fsck_main (int argc, char **argv);
+int e2fsck_main (int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int e2fsck_main (int argc, char **argv)
 {
 	errcode_t       retval;
@@ -13313,9 +13325,8 @@ restart:
 	 */
 	retval = e2fsck_check_ext3_journal(ctx);
 	if (retval) {
-		bb_error_msg(_("while checking ext3 journal for %s"),
+		bb_error_msg_and_die(_("while checking ext3 journal for %s"),
 			ctx->device_name);
-		bb_error_msg_and_die(0);
 	}
 
 	/*
@@ -13336,14 +13347,12 @@ restart:
 				 * happen, unless the hardware or
 				 * device driver is being bogus.
 				 */
-				bb_error_msg(_("can't set superblock flags on %s"), ctx->device_name);
-				bb_error_msg_and_die(0);
+				bb_error_msg_and_die(_("can't set superblock flags on %s"), ctx->device_name);
 			}
 			retval = e2fsck_run_ext3_journal(ctx);
 			if (retval) {
-				bb_error_msg(_("while recovering ext3 journal of %s"),
+				bb_error_msg_and_die(_("while recovering ext3 journal of %s"),
 					ctx->device_name);
-				bb_error_msg_and_die(0);
 			}
 			ext2fs_close(ctx->fs);
 			ctx->fs = 0;
@@ -13450,8 +13459,7 @@ restart:
 		printf(_("Restarting e2fsck from the beginning...\n"));
 		retval = e2fsck_reset_context(ctx);
 		if (retval) {
-			bb_error_msg(_("while resetting context"));
-			bb_error_msg_and_die(0);
+			bb_error_msg_and_die(_("while resetting context"));
 		}
 		ext2fs_close(fs);
 		goto restart;
@@ -13503,8 +13511,10 @@ restart:
 
 	ext2fs_close(fs);
 	ctx->fs = NULL;
-	free(ctx->filesystem_name);
-	free(ctx->journal_name);
+	if (ENABLE_FEATURE_CLEAN_UP) {
+		free(ctx->filesystem_name);
+		free(ctx->journal_name);
+	}
 	e2fsck_free_context(ctx);
 
 	return exit_value;

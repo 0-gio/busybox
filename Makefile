@@ -1,6 +1,8 @@
+include ../.config
+
 VERSION = 1
 PATCHLEVEL = 17
-SUBLEVEL = 2
+SUBLEVEL = 4
 EXTRAVERSION =
 NAME = Unnamed
 
@@ -64,7 +66,6 @@ ifdef M
     KBUILD_EXTMOD := $(M)
   endif
 endif
-
 
 # kbuild supports saving output files in a separate directory.
 # To locate output files in a separate directory two syntaxes are supported.
@@ -469,7 +470,9 @@ libs-y		:= \
 		coreutils/ \
 		coreutils/libcoreutils/ \
 		debianutils/ \
-		e2fsprogs/ \
+		e2fsprogs/old_e2fsprogs/ \
+		e2fsprogs/old_e2fsprogs/e2p/ \
+		e2fsprogs/old_e2fsprogs/ext2fs/ \
 		editors/ \
 		findutils/ \
 		init/ \
@@ -609,7 +612,7 @@ quiet_cmd_busybox__ ?= LINK    $@
       "$(LDFLAGS) $(EXTRA_LDFLAGS)" \
       "$(core-y)" \
       "$(libs-y)" \
-      "$(LDLIBS)"
+      "$(LDLIBS) $(EXTRA_LDLIBS)"
 
 # Generate System.map
 quiet_cmd_sysmap = SYSMAP
