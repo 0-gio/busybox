@@ -20,9 +20,7 @@
 #include <linux/if_ether.h>
 #endif
 
-#if !ENABLE_WERROR
-#warning de-bloat
-#endif
+#ifdef UNUSED
 /* Before re-enabling this, please (1) conditionalize exotic protocols
  * on CONFIG_something, and (2) decouple strings and numbers
  * (use llproto_ids[] = n,n,n..; and llproto_names[] = "loop\0" "pup\0" ...;)
@@ -98,11 +96,13 @@ __PF(ECONET,econet)
 #undef __PF
 
 
-const char* FAST_FUNC ll_proto_n2a(unsigned short id, char *buf, int len)
+const char *ll_proto_n2a(unsigned short id, char *buf, int len)
 {
-	unsigned i;
+	int i;
+
 	id = ntohs(id);
-	for (i = 0; i < ARRAY_SIZE(llproto_names); i++) {
+
+	for (i=0; i < ARRAY_SIZE(llproto_names); i++) {
 		 if (llproto_names[i].id == id)
 			return llproto_names[i].name;
 	}
@@ -110,20 +110,19 @@ const char* FAST_FUNC ll_proto_n2a(unsigned short id, char *buf, int len)
 	return buf;
 }
 
-int FAST_FUNC ll_proto_a2n(unsigned short *id, char *buf)
+int ll_proto_a2n(unsigned short *id, char *buf)
 {
-	unsigned i;
-	for (i = 0; i < ARRAY_SIZE(llproto_names); i++) {
+	int i;
+	for (i=0; i < ARRAY_SIZE(llproto_names); i++) {
 		 if (strcasecmp(llproto_names[i].name, buf) == 0) {
-			 i = llproto_names[i].id;
-			 goto good;
+			 *id = htons(llproto_names[i].id);
+			 return 0;
 		 }
 	}
-	i = bb_strtou(buf, NULL, 0);
-	if (errno || i > 0xffff)
+	if (get_u16(id, buf, 0))
 		return -1;
- good:
-	*id = htons(i);
+	*id = htons(*id);
 	return 0;
 }
 
+#endif /* UNUSED */

@@ -27,22 +27,19 @@ struct idxmap {
 	char           name[16];
 };
 
-static struct idxmap **idxmap; /* treat as *idxmap[16] */
+static struct idxmap *idxmap[16];
 
 static struct idxmap *find_by_index(int idx)
 {
 	struct idxmap *im;
 
-	if (idxmap)
-		for (im = idxmap[idx & 0xF]; im; im = im->next)
-			if (im->index == idx)
-				return im;
+	for (im = idxmap[idx & 0xF]; im; im = im->next)
+		if (im->index == idx)
+			return im;
 	return NULL;
 }
 
-int FAST_FUNC ll_remember_index(const struct sockaddr_nl *who UNUSED_PARAM,
-		struct nlmsghdr *n,
-		void *arg UNUSED_PARAM)
+int ll_remember_index(struct sockaddr_nl *who, struct nlmsghdr *n, void *arg)
 {
 	int h;
 	struct ifinfomsg *ifi = NLMSG_DATA(n);
@@ -60,10 +57,8 @@ int FAST_FUNC ll_remember_index(const struct sockaddr_nl *who UNUSED_PARAM,
 	if (tb[IFLA_IFNAME] == NULL)
 		return 0;
 
-	if (!idxmap)
-		idxmap = xzalloc(sizeof(idxmap[0]) * 16);
-
 	h = ifi->ifi_index & 0xF;
+
 	for (imp = &idxmap[h]; (im = *imp) != NULL; imp = &im->next)
 		if (im->index == ifi->ifi_index)
 			goto found;
@@ -78,7 +73,7 @@ int FAST_FUNC ll_remember_index(const struct sockaddr_nl *who UNUSED_PARAM,
 	if (tb[IFLA_ADDRESS]) {
 		int alen;
 		im->alen = alen = RTA_PAYLOAD(tb[IFLA_ADDRESS]);
-		if (alen > (int)sizeof(im->addr))
+		if (alen > sizeof(im->addr))
 			alen = sizeof(im->addr);
 		memcpy(im->addr, RTA_DATA(tb[IFLA_ADDRESS]), alen);
 	} else {
@@ -89,7 +84,7 @@ int FAST_FUNC ll_remember_index(const struct sockaddr_nl *who UNUSED_PARAM,
 	return 0;
 }
 
-const char FAST_FUNC *ll_idx_n2a(int idx, char *buf)
+const char *ll_idx_n2a(int idx, char *buf)
 {
 	struct idxmap *im;
 
@@ -103,7 +98,7 @@ const char FAST_FUNC *ll_idx_n2a(int idx, char *buf)
 }
 
 
-const char FAST_FUNC *ll_index_to_name(int idx)
+const char *ll_index_to_name(int idx)
 {
 	static char nbuf[16];
 
@@ -124,7 +119,7 @@ int ll_index_to_type(int idx)
 }
 #endif
 
-unsigned FAST_FUNC ll_index_to_flags(int idx)
+unsigned ll_index_to_flags(int idx)
 {
 	struct idxmap *im;
 
@@ -136,7 +131,7 @@ unsigned FAST_FUNC ll_index_to_flags(int idx)
 	return 0;
 }
 
-int FAST_FUNC xll_name_to_index(const char *name)
+int xll_name_to_index(const char *const name)
 {
 	int ret = 0;
 	int sock_fd;
@@ -155,15 +150,13 @@ int FAST_FUNC xll_name_to_index(const char *name)
 		ret = icache;
 		goto out;
 	}
-	if (idxmap) {
-		for (i = 0; i < 16; i++) {
-			for (im = idxmap[i]; im; im = im->next) {
-				if (strcmp(im->name, name) == 0) {
-					icache = im->index;
-					strcpy(ncache, name);
-					ret = im->index;
-					goto out;
-				}
+	for (i = 0; i < 16; i++) {
+		for (im = idxmap[i]; im; im = im->next) {
+			if (strcmp(im->name, name) == 0) {
+				icache = im->index;
+				strcpy(ncache, name);
+				ret = im->index;
+				goto out;
 			}
 		}
 	}
@@ -177,11 +170,11 @@ int FAST_FUNC xll_name_to_index(const char *name)
 #endif
 
 	sock_fd = socket(AF_INET, SOCK_DGRAM, 0);
-	if (sock_fd >= 0) {
+	if (sock_fd) {
 		struct ifreq ifr;
 		int tmp;
 
-		strncpy_IFNAMSIZ(ifr.ifr_name, name);
+		strncpy(ifr.ifr_name, name, IFNAMSIZ);
 		ifr.ifr_ifindex = -1;
 		tmp = ioctl(sock_fd, SIOCGIFINDEX, &ifr);
 		close(sock_fd);
@@ -193,13 +186,13 @@ int FAST_FUNC xll_name_to_index(const char *name)
 	}
 /* out:*/
 	if (ret <= 0)
-		bb_error_msg_and_die("can't find device '%s'", name);
+		bb_error_msg_and_die("cannot find device \"%s\"", name);
 	return ret;
 }
 
-int FAST_FUNC ll_init_map(struct rtnl_handle *rth)
+int ll_init_map(struct rtnl_handle *rth)
 {
 	xrtnl_wilddump_request(rth, AF_UNSPEC, RTM_GETLINK);
-	xrtnl_dump_filter(rth, ll_remember_index, NULL);
+	xrtnl_dump_filter(rth, ll_remember_index, &idxmap);
 	return 0;
 }

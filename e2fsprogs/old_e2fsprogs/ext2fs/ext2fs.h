@@ -9,8 +9,9 @@
  * License.
  * %End-Header%
  */
-#ifndef EXT2FS_EXT2FS_H
-#define EXT2FS_EXT2FS_H 1
+
+#ifndef _EXT2FS_EXT2FS_H
+#define _EXT2FS_EXT2FS_H
 
 
 #define EXT2FS_ATTR(x)
@@ -919,4 +920,4 @@ extern blk_t ext2fs_inode_data_blocks(ext2_filsys fs,
 }
 #endif
 
-#endif
+#endif /* _EXT2FS_EXT2FS_H */

@@ -7,6 +7,7 @@
  * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
+#include <termios.h>
 #include "libbb.h"
 
 struct speed_map {
@@ -51,14 +52,11 @@ static const struct speed_map speeds[] = {
 #ifdef B460800
 	{B460800, 460800/256 + 0x8000U},
 #endif
-#ifdef B921600
-	{B921600, 921600/256 + 0x8000U},
-#endif
 };
 
 enum { NUM_SPEEDS = ARRAY_SIZE(speeds) };
 
-unsigned FAST_FUNC tty_baud_to_value(speed_t speed)
+unsigned int tty_baud_to_value(speed_t speed)
 {
 	int i = 0;
 
@@ -74,7 +72,7 @@ unsigned FAST_FUNC tty_baud_to_value(speed_t speed)
 	return 0;
 }
 
-speed_t FAST_FUNC tty_value_to_baud(unsigned int value)
+speed_t tty_value_to_baud(unsigned int value)
 {
 	int i = 0;
 
@@ -96,7 +94,7 @@ int main(void)
 	unsigned long v;
 	speed_t s;
 
-	for (v = 0 ; v < 1000000; v++) {
+	for (v = 0 ; v < 500000; v++) {
 		s = tty_value_to_baud(v);
 		if (s == (speed_t) -1) {
 			continue;

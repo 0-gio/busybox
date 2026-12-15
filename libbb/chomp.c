@@ -10,7 +10,7 @@
 
 #include "libbb.h"
 
-void FAST_FUNC chomp(char *s)
+void chomp(char *s)
 {
 	char *lc = last_char_is(s, '\n');
 

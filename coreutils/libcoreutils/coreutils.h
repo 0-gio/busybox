@@ -4,17 +4,13 @@
  */
 
 #ifndef COREUTILS_H
-#define COREUTILS_H 1
-
-PUSH_AND_SET_FUNCTION_VISIBILITY_TO_HIDDEN
+#define COREUTILS_H		1
 
 typedef int (*stat_func)(const char *fn, struct stat *ps);
 
-int cp_mv_stat2(const char *fn, struct stat *fn_stat, stat_func sf) FAST_FUNC;
-int cp_mv_stat(const char *fn, struct stat *fn_stat) FAST_FUNC;
+int cp_mv_stat2(const char *fn, struct stat *fn_stat, stat_func sf);
+int cp_mv_stat(const char *fn, struct stat *fn_stat);
 
-mode_t getopt_mk_fifo_nod(char **argv) FAST_FUNC;
-
-POP_SAVED_FUNCTION_VISIBILITY
+mode_t getopt_mk_fifo_nod(int argc, char **argv);
 
 #endif
