@@ -4,7 +4,7 @@
  *
  * Copyright (C) 2004, Glenn McGrath
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under the GPL v2, see the file LICENSE in this tarball.
  */
 #include "libbb.h"
 
@@ -86,8 +86,7 @@ int seq_main(int argc, char **argv)
 	v = first;
 	n = 0;
 	while (increment >= 0 ? v <= last : v >= last) {
-		if (printf("%s%0*.*f", sep, width, frac_part, v) < 0)
-			break; /* I/O error, bail out (yes, this really happens) */
+		printf("%s%0*.*f", sep, width, frac_part, v);
 		sep = opt_s;
 		/* v += increment; - would accumulate floating point errors */
 		n++;

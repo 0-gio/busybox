@@ -4,7 +4,7 @@
  *
  * Copyright (C) 2005 by Rob Sullivan <cogito.ergo.cogito@gmail.com>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
  */
 
 /*
@@ -21,22 +21,20 @@
  *   redirected input has been read from stdin
  */
 
-#include <sched.h>  /* sched_yield() */
+#include <sched.h>	/* sched_yield() */
 
 #include "libbb.h"
 #if ENABLE_FEATURE_LESS_REGEXP
 #include "xregex.h"
 #endif
 
-
-#define ESC "\033"
 /* The escape codes for highlighted and normal text */
-#define HIGHLIGHT   ESC"[7m"
-#define NORMAL      ESC"[0m"
-/* The escape code to home and clear to the end of screen */
-#define CLEAR       ESC"[H\033[J"
-/* The escape code to clear to the end of line */
-#define CLEAR_2_EOL ESC"[K"
+#define HIGHLIGHT "\033[7m"
+#define NORMAL "\033[0m"
+/* The escape code to clear the screen */
+#define CLEAR "\033[H\033[J"
+/* The escape code to clear to end of line */
+#define CLEAR_2_EOL "\033[K"
 
 enum {
 /* Absolute max of lines eaten */
@@ -167,12 +165,12 @@ static void set_tty_cooked(void)
    top-left corner of the console */
 static void move_cursor(int line, int row)
 {
-	printf(ESC"[%u;%uH", line, row);
+	printf("\033[%u;%uH", line, row);
 }
 
 static void clear_line(void)
 {
-	printf(ESC"[%u;0H" CLEAR_2_EOL, max_displayed_line + 2);
+	printf("\033[%u;0H" CLEAR_2_EOL, max_displayed_line + 2);
 }
 
 static void print_hilite(const char *str)
@@ -432,7 +430,7 @@ static void read_lines(void)
 					 * immediately */
 					eof_error = 1;
 				} else {
-					print_statusline(bb_msg_read_error);
+					print_statusline("read error");
 				}
 			}
 #if !ENABLE_FEATURE_LESS_REGEXP
@@ -479,7 +477,7 @@ static void m_status_print(void)
 {
 	int percentage;
 
-	if (less_gets_pos >= 0) /* don't touch statusline while input is done! */
+	if (less_gets_pos >= 0)	/* don't touch statusline while input is done! */
 		return;
 
 	clear_line();
@@ -505,7 +503,7 @@ static void status_print(void)
 {
 	const char *p;
 
-	if (less_gets_pos >= 0) /* don't touch statusline while input is done! */
+	if (less_gets_pos >= 0)	/* don't touch statusline while input is done! */
 		return;
 
 	/* Change the status if flags have been set */
@@ -544,7 +542,7 @@ static void cap_cur_fline(int nlines)
 			cur_fline = 0;
 		diff = max_fline - (cur_fline + max_displayed_line) + TILDES;
 		/* As the number of lines requested was too large, we just move
-		 * to the end of the file */
+		to the end of the file */
 		if (diff > 0)
 			cur_fline += diff;
 	}
@@ -556,8 +554,7 @@ static const char controls[] ALIGN1 =
 	"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f"
 	"\x7f\x9b"; /* DEL and infamous Meta-ESC :( */
 static const char ctrlconv[] ALIGN1 =
-	/* why 40 instead of 4a below? - it is a replacement for '\n'.
-	 * '\n' is a former NUL - we subst it with @, not J */
+	/* '\n': it's a former NUL - subst with '@', not 'J' */
 	"\x40\x41\x42\x43\x44\x45\x46\x47\x48\x49\x40\x4b\x4c\x4d\x4e\x4f"
 	"\x50\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5a\x5b\x5c\x5d\x5e\x5f";
 
@@ -857,7 +854,7 @@ static int getch_nowait(void)
 
 	/* We have kbd_fd in O_NONBLOCK mode, read inside read_key()
 	 * would not block even if there is no input available */
-	rd = read_key(kbd_fd, kbd_input, /*timeout off:*/ -2);
+	rd = read_key(kbd_fd, kbd_input);
 	if (rd == -1) {
 		if (errno == EAGAIN) {
 			/* No keyboard input available. Since poll() did return,

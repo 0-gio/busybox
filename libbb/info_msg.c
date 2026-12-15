@@ -4,13 +4,11 @@
  *
  * Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 #include "libbb.h"
-#if ENABLE_FEATURE_SYSLOG
-# include <syslog.h>
-#endif
+#include <syslog.h>
 
 void FAST_FUNC bb_info_msg(const char *s, ...)
 {
@@ -26,10 +24,8 @@ void FAST_FUNC bb_info_msg(const char *s, ...)
 		vprintf(s, p);
 		fputs(msg_eol, stdout);
 	}
-# if ENABLE_FEATURE_SYSLOG
-	if (logmode & LOGMODE_SYSLOG)
+	if (ENABLE_FEATURE_SYSLOG && (logmode & LOGMODE_SYSLOG))
 		vsyslog(LOG_INFO, s, p2);
-# endif
 	va_end(p2);
 	va_end(p);
 #else
@@ -46,10 +42,8 @@ void FAST_FUNC bb_info_msg(const char *s, ...)
 	if (used < 0)
 		return;
 
-# if ENABLE_FEATURE_SYSLOG
-	if (logmode & LOGMODE_SYSLOG)
+	if (ENABLE_FEATURE_SYSLOG && (logmode & LOGMODE_SYSLOG))
 		syslog(LOG_INFO, "%s", msg);
-# endif
 	if (logmode & LOGMODE_STDIO) {
 		fflush_all();
 		/* used = strlen(msg); - must be true already */
