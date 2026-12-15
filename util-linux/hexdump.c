@@ -1,206 +1,142 @@
-/* vi: set sw=4 ts=4: */
 /*
  * hexdump implementation for busybox
  * Based on code from util-linux v 2.11l
  *
  * Copyright (c) 1989
- * The Regents of the University of California.  All rights reserved.
+ *	The Regents of the University of California.  All rights reserved.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
+ * Original copyright notice is retained at the end of this file.
  */
-//config:config HEXDUMP
-//config:	bool "hexdump (8.8 kb)"
-//config:	default y
-//config:	help
-//config:	The hexdump utility is used to display binary data in a readable
-//config:	way that is comparable to the output from most hex editors.
-//config:
-//config:config FEATURE_HEXDUMP_REVERSE
-//config:	bool "Support -R, reverse of 'hexdump -Cv'"
-//config:	default y
-//config:	depends on HEXDUMP
-//config:	help
-//config:	The hexdump utility is used to display binary data in an ascii
-//config:	readable way. This option creates binary data from an ascii input.
-//config:	NB: this option is non-standard. It's unwise to use it in scripts
-//config:	aimed to be portable.
-//config:
-//config:config HD
-//config:	bool "hd (8 kb)"
-//config:	default y
-//config:	help
-//config:	hd is an alias to hexdump -C.
 
-//applet:IF_HEXDUMP(APPLET_NOEXEC(hexdump, hexdump, BB_DIR_USR_BIN, BB_SUID_DROP, hexdump))
-//applet:IF_HD(APPLET_NOEXEC(hd, hexdump, BB_DIR_USR_BIN, BB_SUID_DROP, hd))
-
-//kbuild:lib-$(CONFIG_HEXDUMP) += hexdump.o
-//kbuild:lib-$(CONFIG_HD) += hexdump.o
-
-//usage:#define hexdump_trivial_usage
-//usage:       "[-bcCdefnosvx" IF_FEATURE_HEXDUMP_REVERSE("R") "] [FILE]..."
-//usage:#define hexdump_full_usage "\n\n"
-//usage:       "Display FILEs (or stdin) in a user specified format\n"
-//usage:     "\n	-b		1-byte octal display"
-//usage:     "\n	-c		1-byte character display"
-//usage:     "\n	-d		2-byte decimal display"
-//usage:     "\n	-o		2-byte octal display"
-//usage:     "\n	-x		2-byte hex display"
-//usage:     "\n	-C		hex+ASCII 16 bytes per line"
-//usage:     "\n	-v		Show all (no dup folding)"
-//usage:     "\n	-e FORMAT_STR	Example: '16/1 \"%02x|\"\"\\n\"'"
-//usage:     "\n	-f FORMAT_FILE"
-// exactly the same help text lines in hexdump and xxd:
-//usage:     "\n	-n LENGTH	Show only first LENGTH bytes"
-//usage:     "\n	-s OFFSET	Skip OFFSET bytes"
-//usage:	IF_FEATURE_HEXDUMP_REVERSE(
-//usage:     "\n	-R		Reverse of 'hexdump -Cv'")
-// TODO: NONCOMPAT!!! move -R to xxd -r
-//usage:
-//usage:#define hd_trivial_usage
-//usage:       "FILE..."
-//usage:#define hd_full_usage "\n\n"
-//usage:       "hd is an alias for hexdump -C"
-
-#include "libbb.h"
+#include <getopt.h>
+#include <stdlib.h>
+#include <string.h>
+#include "busybox.h"
 #include "dump.h"
 
-/* This is a NOEXEC applet. Be very careful! */
-
-static void bb_dump_addfile(dumper_t *dumper, char *name)
+static void bb_dump_addfile(char *name)
 {
-	char *p;
+	register char *p;
 	FILE *fp;
 	char *buf;
 
-	fp = xfopen_for_read(name);
-	while ((buf = xmalloc_fgetline(fp)) != NULL) {
-		p = skip_whitespace(buf);
+	fp = bb_xfopen(name, "r");
+
+	while ((buf = bb_get_chomped_line_from_file(fp)) != NULL) {
+		p = (char *) bb_skip_whitespace(buf);
+
 		if (*p && (*p != '#')) {
-			bb_dump_add(dumper, p);
+			bb_dump_add(p);
 		}
 		free(buf);
 	}
 	fclose(fp);
 }
 
-static const char *const add_strings[] = {
-	"\"%07.7_ax \"16/1 \"%03o \"\"\n\"",   /* b */
-	"\"%07.7_ax \"16/1 \"%3_c \"\"\n\"",   /* c */
-	"\"%07.7_ax \"8/2 \"  %05u \"\"\n\"",  /* d */
-	"\"%07.7_ax \"8/2 \" %06o \"\"\n\"",   /* o */
-	"\"%07.7_ax \"8/2 \"   %04x \"\"\n\"", /* x */
+static const char * const add_strings[] = {
+			"\"%07.7_ax \" 16/1 \"%03o \" \"\\n\"",		/* b */
+			"\"%07.7_ax \" 16/1 \"%3_c \" \"\\n\"",		/* c */
+			"\"%07.7_ax \" 8/2 \"  %05u \" \"\\n\"",	/* d */
+			"\"%07.7_ax \" 8/2 \" %06o \" \"\\n\"",		/* o */
+			"\"%07.7_ax \" 8/2 \"   %04x \" \"\\n\"",	/* x */
 };
 
-static const char add_first[] ALIGN1 = "\"%07.7_Ax\n\"";
+static const char add_first[] = "\"%07.7_Ax\n\"";
 
-static const char hexdump_opts[] ALIGN1 = "bcdoxCe:f:n:s:v" IF_FEATURE_HEXDUMP_REVERSE("R");
+static const char hexdump_opts[] = "bcdoxe:f:n:s:v";
 
-int hexdump_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
+static const struct suffix_mult suffixes[] = {
+	{"b",  512 },
+	{"k",  1024 },
+	{"m",  1024*1024 },
+	{NULL, 0 }
+};
+
 int hexdump_main(int argc, char **argv)
 {
-	dumper_t *dumper = alloc_dumper();
+//	register FS *tfs;
 	const char *p;
 	int ch;
-#if ENABLE_FEATURE_HEXDUMP_REVERSE
-	FILE *fp;
-	smallint rdump = 0;
-#endif
 
-	if (ENABLE_HD
-	 && (!ENABLE_HEXDUMP || !applet_name[2])
-	) { /* we are "hd" */
-		ch = 'C';
-		goto hd_applet;
-	}
+	bb_dump_vflag = FIRST;
+	bb_dump_length = -1;
 
-	/* We cannot use getopt32: in hexdump options are cumulative.
-	 * E.g. "hexdump -C -C file" should dump each line twice */
 	while ((ch = getopt(argc, argv, hexdump_opts)) > 0) {
-		p = strchr(hexdump_opts, ch);
-		if (!p)
+		if ((p = strchr(hexdump_opts, ch)) != NULL) {
+			if ((p - hexdump_opts) < 5) {
+				bb_dump_add(add_first);
+				bb_dump_add(add_strings[(int)(p - hexdump_opts)]);
+			} else {
+				/* Sae a little bit of space below by omitting the 'else's. */
+				if (ch == 'e') {
+					bb_dump_add(optarg);
+				} /* else */
+				if (ch == 'f') {
+					bb_dump_addfile(optarg);
+				} /* else */
+				if (ch == 'n') {
+					bb_dump_length = bb_xgetularg10_bnd(optarg, 0, INT_MAX);
+				} /* else */
+				if (ch == 's') {
+					bb_dump_skip = bb_xgetularg_bnd_sfx(optarg, 10, 0, LONG_MAX, suffixes);
+				} /* else */
+				if (ch == 'v') {
+					bb_dump_vflag = ALL;
+				}
+			}
+		} else {
 			bb_show_usage();
-		if ((p - hexdump_opts) < 5) {
-			bb_dump_add(dumper, add_first);
-			bb_dump_add(dumper, add_strings[(int)(p - hexdump_opts)]);
 		}
-		/* Save a little bit of space below by omitting the 'else's. */
-		if (ch == 'C') {
- hd_applet:
-			bb_dump_add(dumper, "\"%08.8_Ax\n\""); // final address line after dump
-			//------------------- "address  "   8 * "xx "    "  "  8 * "xx "
-			bb_dump_add(dumper, "\"%08.8_ax  \"8/1 \"%02x \"\"  \"8/1 \"%02x \"");
-			//------------------- "  |ASCII...........|\n"
-			bb_dump_add(dumper, "\"  |\"16/1 \"%_p\"\"|\n\"");
-		}
-		if (ch == 'e') {
-			bb_dump_add(dumper, optarg);
-		} /* else */
-		if (ch == 'f') {
-			bb_dump_addfile(dumper, optarg);
-		} /* else */
-		if (ch == 'n') {
-			dumper->dump_length = xatoi_positive(optarg);
-		} /* else */
-		if (ch == 's') { /* compat: -s accepts hex numbers too */
-			dumper->dump_skip = xstrtoull_range_sfx(
-				optarg,
-				/*base:*/ 0,
-				/*lo:*/ 0, /*hi:*/ OFF_T_MAX,
-				bkm_suffixes
-			);
-		} /* else */
-		if (ch == 'v') {
-			dumper->dump_vflag = ALL;
-		}
-#if ENABLE_FEATURE_HEXDUMP_REVERSE
-		if (ch == 'R') {
-			rdump = 1;
-		}
-#endif
 	}
 
-	if (!dumper->fshead) {
-		bb_dump_add(dumper, add_first);
-		bb_dump_add(dumper, "\"%07.7_ax \"8/2 \"%04x \"\"\n\"");
+	if (!bb_dump_fshead) {
+		bb_dump_add(add_first);
+		bb_dump_add("\"%07.7_ax \" 8/2 \"%04x \" \"\\n\"");
 	}
 
 	argv += optind;
 
-#if !ENABLE_FEATURE_HEXDUMP_REVERSE
-	return bb_dump_dump(dumper, argv);
-#else
-	if (!rdump) {
-		return bb_dump_dump(dumper, argv);
-	}
-
-	/* -R: reverse of 'hexdump -Cv' */
-	fp = stdin;
-	if (!*argv) {
-		argv--;
-		goto jump_in;
-	}
-
-	do {
-		char *buf;
-		fp = xfopen_for_read(*argv);
- jump_in:
-		while ((buf = xmalloc_fgetline(fp)) != NULL) {
-			p = buf;
-			while (1) {
-				/* skip address or previous byte */
-				while (isxdigit(*p)) p++;
-				while (*p == ' ') p++;
-				/* '|' char will break the line */
-				if (!isxdigit(*p) || sscanf(p, "%x ", &ch) != 1)
-					break;
-				putchar(ch);
-			}
-			free(buf);
-		}
-		fclose(fp);
-	} while (*++argv);
-
-	fflush_stdout_and_exit(EXIT_SUCCESS);
-#endif
+	return(bb_dump_dump(argv));
 }
+/*
+ * Copyright (c) 1989 The Regents of the University of California.
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3. Neither the name of the University nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */

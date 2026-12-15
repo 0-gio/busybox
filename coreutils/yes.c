@@ -4,50 +4,52 @@
  *
  * Copyright (C) 2003  Manuel Novoa III  <mjn3@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
+
+/* BB_AUDIT SUSv3 N/A -- Matches GNU behavior. */
+
 /* Mar 16, 2003      Manuel Novoa III   (mjn3@codepoet.org)
  *
  * Size reductions and removed redundant applet name prefix from error messages.
  */
-//config:config YES
-//config:	bool "yes (956 bytes)"
-//config:	default y
-//config:	help
-//config:	yes is used to repeatedly output a specific string, or
-//config:	the default string 'y'.
 
-//applet:IF_YES(APPLET_NOEXEC(yes, yes, BB_DIR_USR_BIN, BB_SUID_DROP, yes))
-/* was NOFORK, but then yes can't be ^C'ed if run by hush */
+#include <stdio.h>
+#include <stdlib.h>
+#include "busybox.h"
 
-//kbuild:lib-$(CONFIG_YES) += yes.o
-
-/* BB_AUDIT SUSv3 N/A -- Matches GNU behavior. */
-
-//usage:#define yes_trivial_usage
-//usage:       "[STRING]"
-//usage:#define yes_full_usage "\n\n"
-//usage:       "Repeatedly output a line with STRING, or 'y'"
-
-#include "libbb.h"
-
-int yes_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int yes_main(int argc UNUSED_PARAM, char **argv)
+extern int yes_main(int argc, char **argv)
 {
-	char **pp;
+	static const char fmt_str[] = " %s";
+	const char *fmt;
+	char **first_arg;
 
-	argv[0] = (char*)"y";
-	if (argv[1])
+	*argv = "y";
+	if (argc != 1) {
 		++argv;
+	}
 
+	first_arg = argv;
 	do {
-		pp = argv;
-		while (1) {
-			fputs(*pp, stdout);
-			if (!*++pp)
-				break;
-			putchar(' ');
-		}
+		fmt = fmt_str + 1;
+		do {
+			bb_printf(fmt, *argv);
+			fmt = fmt_str;
+		} while (*++argv);
+		argv = first_arg;
 	} while (putchar('\n') != EOF);
 
 	bb_perror_nomsg_and_die();

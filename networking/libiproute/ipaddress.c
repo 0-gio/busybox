@@ -1,60 +1,65 @@
-/* vi: set sw=4 ts=4: */
 /*
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * ipaddress.c		"ip address".
  *
- * Authors: Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
+ *		This program is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
+ *
+ * Authors:	Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
  *
  * Changes:
- * Laszlo Valko <valko@linux.karinthy.hu> 990223: address label must be zero terminated
+ *	Laszlo Valko <valko@linux.karinthy.hu> 990223: address label must be zero terminated
  */
+
+#include <sys/socket.h>
+#include <sys/ioctl.h>
+
 #include <fnmatch.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include <arpa/inet.h>
+
 #include <net/if.h>
 #include <net/if_arp.h>
 
-#include "ip_common.h"  /* #include "libbb.h" is inside */
-#include "common_bufsiz.h"
 #include "rt_names.h"
 #include "utils.h"
 
-#ifndef IFF_LOWER_UP
-/* from linux/if.h */
-#define IFF_LOWER_UP  0x10000  /* driver signals L1 up */
-#endif
+#include "libbb.h"
 
-struct filter_t {
-	char *label;
-	char *flushb;
-	struct rtnl_handle *rth;
+static struct
+{
+	int ifindex;
+	int family;
+	int oneline;
+	int showqueue;
+	inet_prefix pfx;
 	int scope, scopemask;
 	int flags, flagmask;
+	int up;
+	char *label;
+	int flushed;
+	char *flushb;
 	int flushp;
 	int flushe;
-	int ifindex;
-	family_t family;
-	smallint showqueue;
-	smallint oneline;
-	smallint up;
-	smallint flushed;
-	inet_prefix pfx;
-} FIX_ALIASING;
-typedef struct filter_t filter_t;
+	struct rtnl_handle *rth;
+} filter;
 
-#define G_filter (*(filter_t*)bb_common_bufsiz1)
-#define INIT_G() do { setup_common_bufsiz(); } while (0)
-
-static void print_link_flags(unsigned flags, unsigned mdown)
+void print_link_flags(FILE *fp, unsigned flags, unsigned mdown)
 {
-	static const int flag_masks[] = {
-		IFF_LOOPBACK, IFF_BROADCAST, IFF_POINTOPOINT,
-		IFF_MULTICAST, IFF_NOARP, IFF_UP, IFF_LOWER_UP };
-	static const char flag_labels[] ALIGN1 =
-		"LOOPBACK\0""BROADCAST\0""POINTOPOINT\0"
-		"MULTICAST\0""NOARP\0""UP\0""LOWER_UP\0";
-
-	bb_putchar('<');
-	if (flags & IFF_UP && !(flags & IFF_RUNNING))
-		printf("NO-CARRIER,");
+	fprintf(fp, "<");
 	flags &= ~IFF_RUNNING;
+#define _PF(f) if (flags&IFF_##f) { \
+                  flags &= ~IFF_##f ; \
+                  fprintf(fp, #f "%s", flags ? "," : ""); }
+	_PF(LOOPBACK);
+	_PF(BROADCAST);
+	_PF(POINTOPOINT);
+	_PF(MULTICAST);
+	_PF(NOARP);
 #if 0
 	_PF(ALLMULTI);
 	_PF(PROMISC);
@@ -66,12 +71,13 @@ static void print_link_flags(unsigned flags, unsigned mdown)
 	_PF(PORTSEL);
 	_PF(NOTRAILERS);
 #endif
-	flags = print_flags_separated(flag_masks, flag_labels, flags, ",");
-	if (flags)
-		printf("%x", flags);
+	_PF(UP);
+#undef _PF
+        if (flags)
+		fprintf(fp, "%x", flags);
 	if (mdown)
-		printf(",M-DOWN");
-	printf("> ");
+		fprintf(fp, ",M-DOWN");
+	fprintf(fp, "> ");
 }
 
 static void print_queuelen(char *name)
@@ -84,8 +90,9 @@ static void print_queuelen(char *name)
 		return;
 
 	memset(&ifr, 0, sizeof(ifr));
-	strncpy_IFNAMSIZ(ifr.ifr_name, name);
-	if (ioctl_or_warn(s, SIOCGIFTXQLEN, &ifr) < 0) {
+	strcpy(ifr.ifr_name, name);
+	if (ioctl(s, SIOCGIFTXQLEN, &ifr) < 0) {
+		perror("SIOCGIFXQLEN");
 		close(s);
 		return;
 	}
@@ -95,11 +102,13 @@ static void print_queuelen(char *name)
 		printf("qlen %d", ifr.ifr_qlen);
 }
 
-static NOINLINE int print_linkinfo(const struct nlmsghdr *n)
+static int print_linkinfo(struct sockaddr_nl *who, struct nlmsghdr *n, void *arg)
 {
+	FILE *fp = (FILE*)arg;
 	struct ifinfomsg *ifi = NLMSG_DATA(n);
-	struct rtattr *tb[IFLA_MAX+1];
+	struct rtattr * tb[IFLA_MAX+1];
 	int len = n->nlmsg_len;
+	unsigned m_flag = 0;
 
 	if (n->nlmsg_type != RTM_NEWLINK && n->nlmsg_type != RTM_DELLINK)
 		return 0;
@@ -108,113 +117,101 @@ static NOINLINE int print_linkinfo(const struct nlmsghdr *n)
 	if (len < 0)
 		return -1;
 
-	if (G_filter.ifindex && ifi->ifi_index != G_filter.ifindex)
+	if (filter.ifindex && ifi->ifi_index != filter.ifindex)
 		return 0;
-	if (G_filter.up && !(ifi->ifi_flags & IFF_UP))
+	if (filter.up && !(ifi->ifi_flags&IFF_UP))
 		return 0;
 
-	//memset(tb, 0, sizeof(tb)); - parse_rtattr does this
+	memset(tb, 0, sizeof(tb));
 	parse_rtattr(tb, IFLA_MAX, IFLA_RTA(ifi), len);
 	if (tb[IFLA_IFNAME] == NULL) {
 		bb_error_msg("nil ifname");
 		return -1;
 	}
-	if (G_filter.label
-	 && (!G_filter.family || G_filter.family == AF_PACKET)
-	 && fnmatch(G_filter.label, RTA_DATA(tb[IFLA_IFNAME]), 0)
-	) {
+	if (filter.label &&
+	    (!filter.family || filter.family == AF_PACKET) &&
+	    fnmatch(filter.label, RTA_DATA(tb[IFLA_IFNAME]), 0))
 		return 0;
-	}
 
 	if (n->nlmsg_type == RTM_DELLINK)
-		printf("Deleted ");
+		fprintf(fp, "Deleted ");
 
-	printf("%d: %s", ifi->ifi_index,
-		/*tb[IFLA_IFNAME] ? (char*)RTA_DATA(tb[IFLA_IFNAME]) : "<nil>" - we checked tb[IFLA_IFNAME] above*/
-		(char*)RTA_DATA(tb[IFLA_IFNAME])
-	);
+	fprintf(fp, "%d: %s", ifi->ifi_index,
+		tb[IFLA_IFNAME] ? (char*)RTA_DATA(tb[IFLA_IFNAME]) : "<nil>");
 
-	{
-		unsigned m_flag = 0;
-		if (tb[IFLA_LINK]) {
-			int iflink = *(int*)RTA_DATA(tb[IFLA_LINK]);
-			if (iflink == 0)
-				printf("@NONE: ");
-			else {
-				printf("@%s: ", ll_index_to_name(iflink));
-				m_flag = ll_index_to_flags(iflink);
-				m_flag = !(m_flag & IFF_UP);
-			}
-		} else {
-			printf(": ");
+	if (tb[IFLA_LINK]) {
+		SPRINT_BUF(b1);
+		int iflink = *(int*)RTA_DATA(tb[IFLA_LINK]);
+		if (iflink == 0)
+			fprintf(fp, "@NONE: ");
+		else {
+			fprintf(fp, "@%s: ", ll_idx_n2a(iflink, b1));
+			m_flag = ll_index_to_flags(iflink);
+			m_flag = !(m_flag & IFF_UP);
 		}
-		print_link_flags(ifi->ifi_flags, m_flag);
+	} else {
+		fprintf(fp, ": ");
 	}
+	print_link_flags(fp, ifi->ifi_flags, m_flag);
 
 	if (tb[IFLA_MTU])
-		printf("mtu %u ", *(int*)RTA_DATA(tb[IFLA_MTU]));
+		fprintf(fp, "mtu %u ", *(int*)RTA_DATA(tb[IFLA_MTU]));
 	if (tb[IFLA_QDISC])
-		printf("qdisc %s ", (char*)RTA_DATA(tb[IFLA_QDISC]));
+		fprintf(fp, "qdisc %s ", (char*)RTA_DATA(tb[IFLA_QDISC]));
 #ifdef IFLA_MASTER
 	if (tb[IFLA_MASTER]) {
-		printf("master %s ", ll_index_to_name(*(int*)RTA_DATA(tb[IFLA_MASTER])));
+		SPRINT_BUF(b1);
+		fprintf(fp, "master %s ", ll_idx_n2a(*(int*)RTA_DATA(tb[IFLA_MASTER]), b1));
 	}
 #endif
-/* IFLA_OPERSTATE was added to kernel with the same commit as IFF_DORMANT */
-#ifdef IFF_DORMANT
-	if (tb[IFLA_OPERSTATE]) {
-		static const char operstate_labels[] ALIGN1 =
-			"UNKNOWN\0""NOTPRESENT\0""DOWN\0""LOWERLAYERDOWN\0"
-			"TESTING\0""DORMANT\0""UP\0";
-		printf("state %s ", nth_string(operstate_labels,
-					*(uint8_t *)RTA_DATA(tb[IFLA_OPERSTATE])));
-	}
-#endif
-	if (G_filter.showqueue)
+	if (filter.showqueue)
 		print_queuelen((char*)RTA_DATA(tb[IFLA_IFNAME]));
 
-	if (!G_filter.family || G_filter.family == AF_PACKET) {
+	if (!filter.family || filter.family == AF_PACKET) {
 		SPRINT_BUF(b1);
-		printf("%c    link/%s ", _SL_, ll_type_n2a(ifi->ifi_type, b1));
+		fprintf(fp, "%s", _SL_);
+		fprintf(fp, "    link/%s ", ll_type_n2a(ifi->ifi_type, b1, sizeof(b1)));
 
 		if (tb[IFLA_ADDRESS]) {
-			fputs(ll_addr_n2a(RTA_DATA(tb[IFLA_ADDRESS]),
+			fprintf(fp, "%s", ll_addr_n2a(RTA_DATA(tb[IFLA_ADDRESS]),
 						      RTA_PAYLOAD(tb[IFLA_ADDRESS]),
 						      ifi->ifi_type,
-						      b1, sizeof(b1)), stdout);
+						      b1, sizeof(b1)));
 		}
 		if (tb[IFLA_BROADCAST]) {
-			if (ifi->ifi_flags & IFF_POINTOPOINT)
-				printf(" peer ");
+			if (ifi->ifi_flags&IFF_POINTOPOINT)
+				fprintf(fp, " peer ");
 			else
-				printf(" brd ");
-			fputs(ll_addr_n2a(RTA_DATA(tb[IFLA_BROADCAST]),
+				fprintf(fp, " brd ");
+			fprintf(fp, "%s", ll_addr_n2a(RTA_DATA(tb[IFLA_BROADCAST]),
 						      RTA_PAYLOAD(tb[IFLA_BROADCAST]),
 						      ifi->ifi_type,
-						      b1, sizeof(b1)), stdout);
+						      b1, sizeof(b1)));
 		}
 	}
-	bb_putchar('\n');
-	/*fflush_all();*/
+	fprintf(fp, "\n");
+	fflush(fp);
 	return 0;
 }
 
 static int flush_update(void)
 {
-	if (rtnl_send(G_filter.rth, G_filter.flushb, G_filter.flushp) < 0) {
-		bb_perror_msg("can't send flush request");
+	if (rtnl_send(filter.rth, filter.flushb, filter.flushp) < 0) {
+		perror("Failed to send flush request\n");
 		return -1;
 	}
-	G_filter.flushp = 0;
+	filter.flushp = 0;
 	return 0;
 }
 
-static int FAST_FUNC print_addrinfo(const struct sockaddr_nl *who UNUSED_PARAM,
-		struct nlmsghdr *n, void *arg UNUSED_PARAM)
+static int print_addrinfo(struct sockaddr_nl *who, struct nlmsghdr *n, void *arg)
 {
+	FILE *fp = (FILE*)arg;
 	struct ifaddrmsg *ifa = NLMSG_DATA(n);
 	int len = n->nlmsg_len;
-	struct rtattr *rta_tb[IFA_MAX+1];
+	struct rtattr * rta_tb[IFA_MAX+1];
+	char abuf[256];
+	SPRINT_BUF(b1);
 
 	if (n->nlmsg_type != RTM_NEWADDR && n->nlmsg_type != RTM_DELADDR)
 		return 0;
@@ -224,10 +221,10 @@ static int FAST_FUNC print_addrinfo(const struct sockaddr_nl *who UNUSED_PARAM,
 		return -1;
 	}
 
-	if (G_filter.flushb && n->nlmsg_type != RTM_NEWADDR)
+	if (filter.flushb && n->nlmsg_type != RTM_NEWADDR)
 		return 0;
 
-	//memset(rta_tb, 0, sizeof(rta_tb)); - parse_rtattr does this
+	memset(rta_tb, 0, sizeof(rta_tb));
 	parse_rtattr(rta_tb, IFA_MAX, IFA_RTA(ifa), n->nlmsg_len - NLMSG_LENGTH(sizeof(*ifa)));
 
 	if (!rta_tb[IFA_LOCAL])
@@ -235,114 +232,118 @@ static int FAST_FUNC print_addrinfo(const struct sockaddr_nl *who UNUSED_PARAM,
 	if (!rta_tb[IFA_ADDRESS])
 		rta_tb[IFA_ADDRESS] = rta_tb[IFA_LOCAL];
 
-	if (G_filter.ifindex && G_filter.ifindex != ifa->ifa_index)
+	if (filter.ifindex && filter.ifindex != ifa->ifa_index)
 		return 0;
-	if ((G_filter.scope ^ ifa->ifa_scope) & G_filter.scopemask)
+	if ((filter.scope^ifa->ifa_scope)&filter.scopemask)
 		return 0;
-	if ((G_filter.flags ^ ifa->ifa_flags) & G_filter.flagmask)
+	if ((filter.flags^ifa->ifa_flags)&filter.flagmask)
 		return 0;
-	if (G_filter.label) {
+	if (filter.label) {
 		const char *label;
 		if (rta_tb[IFA_LABEL])
 			label = RTA_DATA(rta_tb[IFA_LABEL]);
 		else
-			label = ll_index_to_name(ifa->ifa_index);
-		if (fnmatch(G_filter.label, label, 0) != 0)
+			label = ll_idx_n2a(ifa->ifa_index, b1);
+		if (fnmatch(filter.label, label, 0) != 0)
 			return 0;
 	}
-	if (G_filter.pfx.family) {
+	if (filter.pfx.family) {
 		if (rta_tb[IFA_LOCAL]) {
 			inet_prefix dst;
 			memset(&dst, 0, sizeof(dst));
 			dst.family = ifa->ifa_family;
 			memcpy(&dst.data, RTA_DATA(rta_tb[IFA_LOCAL]), RTA_PAYLOAD(rta_tb[IFA_LOCAL]));
-			if (inet_addr_match(&dst, &G_filter.pfx, G_filter.pfx.bitlen))
+			if (inet_addr_match(&dst, &filter.pfx, filter.pfx.bitlen))
 				return 0;
 		}
 	}
 
-	if (G_filter.flushb) {
+	if (filter.flushb) {
 		struct nlmsghdr *fn;
-		if (NLMSG_ALIGN(G_filter.flushp) + n->nlmsg_len > G_filter.flushe) {
+		if (NLMSG_ALIGN(filter.flushp) + n->nlmsg_len > filter.flushe) {
 			if (flush_update())
 				return -1;
 		}
-		fn = (struct nlmsghdr*)(G_filter.flushb + NLMSG_ALIGN(G_filter.flushp));
+		fn = (struct nlmsghdr*)(filter.flushb + NLMSG_ALIGN(filter.flushp));
 		memcpy(fn, n, n->nlmsg_len);
 		fn->nlmsg_type = RTM_DELADDR;
 		fn->nlmsg_flags = NLM_F_REQUEST;
-		fn->nlmsg_seq = ++G_filter.rth->seq;
-		G_filter.flushp = (((char*)fn) + n->nlmsg_len) - G_filter.flushb;
-		G_filter.flushed = 1;
+		fn->nlmsg_seq = ++filter.rth->seq;
+		filter.flushp = (((char*)fn) + n->nlmsg_len) - filter.flushb;
+		filter.flushed++;
 		return 0;
 	}
 
 	if (n->nlmsg_type == RTM_DELADDR)
-		printf("Deleted ");
+		fprintf(fp, "Deleted ");
 
-	if (G_filter.oneline)
-		printf("%u: %s", ifa->ifa_index, ll_index_to_name(ifa->ifa_index));
+	if (filter.oneline)
+		fprintf(fp, "%u: %s", ifa->ifa_index, ll_index_to_name(ifa->ifa_index));
 	if (ifa->ifa_family == AF_INET)
-		printf("    inet ");
+		fprintf(fp, "    inet ");
 	else if (ifa->ifa_family == AF_INET6)
-		printf("    inet6 ");
+		fprintf(fp, "    inet6 ");
 	else
-		printf("    family %d ", ifa->ifa_family);
+		fprintf(fp, "    family %d ", ifa->ifa_family);
 
 	if (rta_tb[IFA_LOCAL]) {
-		fputs(rt_addr_n2a(ifa->ifa_family, RTA_DATA(rta_tb[IFA_LOCAL])),
-			stdout
-		);
+		fprintf(fp, "%s", rt_addr_n2a(ifa->ifa_family,
+					      RTA_PAYLOAD(rta_tb[IFA_LOCAL]),
+					      RTA_DATA(rta_tb[IFA_LOCAL]),
+					      abuf, sizeof(abuf)));
 
-		if (rta_tb[IFA_ADDRESS] == NULL
-		 || memcmp(RTA_DATA(rta_tb[IFA_ADDRESS]), RTA_DATA(rta_tb[IFA_LOCAL]), 4) == 0
-		) {
-			printf("/%d ", ifa->ifa_prefixlen);
+		if (rta_tb[IFA_ADDRESS] == NULL ||
+		    memcmp(RTA_DATA(rta_tb[IFA_ADDRESS]), RTA_DATA(rta_tb[IFA_LOCAL]), 4) == 0) {
+			fprintf(fp, "/%d ", ifa->ifa_prefixlen);
 		} else {
-			printf(" peer %s/%d ",
-				rt_addr_n2a(ifa->ifa_family, RTA_DATA(rta_tb[IFA_ADDRESS])),
-				ifa->ifa_prefixlen
-			);
+			fprintf(fp, " peer %s/%d ",
+				rt_addr_n2a(ifa->ifa_family,
+					    RTA_PAYLOAD(rta_tb[IFA_ADDRESS]),
+					    RTA_DATA(rta_tb[IFA_ADDRESS]),
+					    abuf, sizeof(abuf)),
+				ifa->ifa_prefixlen);
 		}
 	}
 
 	if (rta_tb[IFA_BROADCAST]) {
-		printf("brd %s ",
+		fprintf(fp, "brd %s ",
 			rt_addr_n2a(ifa->ifa_family,
-				RTA_DATA(rta_tb[IFA_BROADCAST]))
-		);
+				    RTA_PAYLOAD(rta_tb[IFA_BROADCAST]),
+				    RTA_DATA(rta_tb[IFA_BROADCAST]),
+				    abuf, sizeof(abuf)));
 	}
 	if (rta_tb[IFA_ANYCAST]) {
-		printf("any %s ",
+		fprintf(fp, "any %s ",
 			rt_addr_n2a(ifa->ifa_family,
-				RTA_DATA(rta_tb[IFA_ANYCAST]))
-		);
+				    RTA_PAYLOAD(rta_tb[IFA_ANYCAST]),
+				    RTA_DATA(rta_tb[IFA_ANYCAST]),
+				    abuf, sizeof(abuf)));
 	}
-	printf("scope %s ", rtnl_rtscope_n2a(ifa->ifa_scope));
-	if (ifa->ifa_flags & IFA_F_SECONDARY) {
+	fprintf(fp, "scope %s ", rtnl_rtscope_n2a(ifa->ifa_scope, b1, sizeof(b1)));
+	if (ifa->ifa_flags&IFA_F_SECONDARY) {
 		ifa->ifa_flags &= ~IFA_F_SECONDARY;
-		printf("secondary ");
+		fprintf(fp, "secondary ");
 	}
-	if (ifa->ifa_flags & IFA_F_TENTATIVE) {
+	if (ifa->ifa_flags&IFA_F_TENTATIVE) {
 		ifa->ifa_flags &= ~IFA_F_TENTATIVE;
-		printf("tentative ");
+		fprintf(fp, "tentative ");
 	}
-	if (ifa->ifa_flags & IFA_F_DEPRECATED) {
+	if (ifa->ifa_flags&IFA_F_DEPRECATED) {
 		ifa->ifa_flags &= ~IFA_F_DEPRECATED;
-		printf("deprecated ");
+		fprintf(fp, "deprecated ");
 	}
-	if (!(ifa->ifa_flags & IFA_F_PERMANENT)) {
-		printf("dynamic ");
+	if (!(ifa->ifa_flags&IFA_F_PERMANENT)) {
+		fprintf(fp, "dynamic ");
 	} else
 		ifa->ifa_flags &= ~IFA_F_PERMANENT;
 	if (ifa->ifa_flags)
-		printf("flags %02x ", ifa->ifa_flags);
+		fprintf(fp, "flags %02x ", ifa->ifa_flags);
 	if (rta_tb[IFA_LABEL])
-		fputs((char*)RTA_DATA(rta_tb[IFA_LABEL]), stdout);
+		fprintf(fp, "%s", (char*)RTA_DATA(rta_tb[IFA_LABEL]));
 	if (rta_tb[IFA_CACHEINFO]) {
 		struct ifa_cacheinfo *ci = RTA_DATA(rta_tb[IFA_CACHEINFO]);
 		char buf[128];
-		bb_putchar(_SL_);
+		fprintf(fp, "%s", _SL_);
 		if (ci->ifa_valid == 0xFFFFFFFFU)
 			sprintf(buf, "valid_lft forever");
 		else
@@ -351,53 +352,56 @@ static int FAST_FUNC print_addrinfo(const struct sockaddr_nl *who UNUSED_PARAM,
 			sprintf(buf+strlen(buf), " preferred_lft forever");
 		else
 			sprintf(buf+strlen(buf), " preferred_lft %dsec", ci->ifa_prefered);
-		printf("       %s", buf);
+		fprintf(fp, "       %s", buf);
 	}
-	bb_putchar('\n');
-	/*fflush_all();*/
+	fprintf(fp, "\n");
+	fflush(fp);
 	return 0;
 }
 
 
-struct nlmsg_list {
+struct nlmsg_list
+{
 	struct nlmsg_list *next;
-	struct nlmsghdr   h;
+	struct nlmsghdr	  h;
 };
 
-static int print_selected_addrinfo(int ifindex, struct nlmsg_list *ainfo)
+static int print_selected_addrinfo(int ifindex, struct nlmsg_list *ainfo, FILE *fp)
 {
-	for (; ainfo; ainfo = ainfo->next) {
+	for ( ;ainfo ;  ainfo = ainfo->next) {
 		struct nlmsghdr *n = &ainfo->h;
 		struct ifaddrmsg *ifa = NLMSG_DATA(n);
 
 		if (n->nlmsg_type != RTM_NEWADDR)
 			continue;
+
 		if (n->nlmsg_len < NLMSG_LENGTH(sizeof(ifa)))
 			return -1;
-		if (ifa->ifa_index != ifindex
-		 || (G_filter.family && G_filter.family != ifa->ifa_family)
-		) {
+
+		if (ifa->ifa_index != ifindex ||
+		    (filter.family && filter.family != ifa->ifa_family))
 			continue;
-		}
-		print_addrinfo(NULL, n, NULL);
+
+		print_addrinfo(NULL, n, fp);
 	}
 	return 0;
 }
 
 
-static int FAST_FUNC store_nlmsg(const struct sockaddr_nl *who, struct nlmsghdr *n, void *arg)
+static int store_nlmsg(struct sockaddr_nl *who, struct nlmsghdr *n, void *arg)
 {
 	struct nlmsg_list **linfo = (struct nlmsg_list**)arg;
 	struct nlmsg_list *h;
 	struct nlmsg_list **lp;
 
-	h = xzalloc(n->nlmsg_len + sizeof(void*));
+	h = malloc(n->nlmsg_len+sizeof(void*));
+	if (h == NULL)
+		return -1;
 
 	memcpy(&h->h, n, n->nlmsg_len);
-	/*h->next = NULL; - xzalloc did it */
+	h->next = NULL;
 
-	for (lp = linfo; *lp; lp = &(*lp)->next)
-		continue;
+	for (lp = linfo; *lp; lp = &(*lp)->next) /* NOTHING */;
 	*lp = h;
 
 	ll_remember_index(who, n, NULL);
@@ -406,15 +410,13 @@ static int FAST_FUNC store_nlmsg(const struct sockaddr_nl *who, struct nlmsghdr 
 
 static void ipaddr_reset_filter(int _oneline)
 {
-	memset(&G_filter, 0, sizeof(G_filter));
-	G_filter.oneline = _oneline;
+	memset(&filter, 0, sizeof(filter));
+	filter.oneline = _oneline;
 }
 
-/* Return value becomes exitcode. It's okay to not return at all */
-int FAST_FUNC ipaddr_list_or_flush(char **argv, int flush)
+extern int ipaddr_list_or_flush(int argc, char **argv, int flush)
 {
-	static const char option[] ALIGN1 = "to\0""scope\0""up\0""label\0""dev\0";
-
+	const char *option[] = { "to", "scope", "up", "label", "dev", 0 };
 	struct nlmsg_list *linfo = NULL;
 	struct nlmsg_list *ainfo = NULL;
 	struct nlmsg_list *l;
@@ -423,138 +425,175 @@ int FAST_FUNC ipaddr_list_or_flush(char **argv, int flush)
 	int no_link = 0;
 
 	ipaddr_reset_filter(oneline);
-	G_filter.showqueue = 1;
+	filter.showqueue = 1;
 
-	if (G_filter.family == AF_UNSPEC)
-		G_filter.family = preferred_family;
+	if (filter.family == AF_UNSPEC)
+		filter.family = preferred_family;
 
 	if (flush) {
-		if (!*argv) {
-			bb_error_msg_and_die(bb_msg_requires_arg, "flush");
+		if (argc <= 0) {
+			fprintf(stderr, "Flush requires arguments.\n");
+			return -1;
 		}
-		if (G_filter.family == AF_PACKET) {
-			bb_error_msg_and_die("can't flush link addresses");
+		if (filter.family == AF_PACKET) {
+			fprintf(stderr, "Cannot flush link addresses.\n");
+			return -1;
 		}
 	}
 
-	while (*argv) {
-		const smalluint key = index_in_strings(option, *argv);
-		if (key == 0) { /* to */
-			NEXT_ARG();
-			get_prefix(&G_filter.pfx, *argv, G_filter.family);
-			if (G_filter.family == AF_UNSPEC) {
-				G_filter.family = G_filter.pfx.family;
-			}
-		} else if (key == 1) { /* scope */
-			uint32_t scope = 0;
-			NEXT_ARG();
-			G_filter.scopemask = -1;
-			if (rtnl_rtscope_a2n(&scope, *argv)) {
-				if (strcmp(*argv, "all") != 0) {
-					invarg_1_to_2(*argv, "scope");
-				}
-				scope = RT_SCOPE_NOWHERE;
-				G_filter.scopemask = 0;
-			}
-			G_filter.scope = scope;
-		} else if (key == 2) { /* up */
-			G_filter.up = 1;
-		} else if (key == 3) { /* label */
-			NEXT_ARG();
-			G_filter.label = *argv;
-		} else {
-			if (key == 4) /* dev */
+	while (argc > 0) {
+		const unsigned short option_num = compare_string_array(option, *argv);
+		switch (option_num) {
+			case 0: /* to */
 				NEXT_ARG();
-			if (filter_dev)
-				duparg2("dev", *argv);
-			filter_dev = *argv;
+				get_prefix(&filter.pfx, *argv, filter.family);
+				if (filter.family == AF_UNSPEC) {
+					filter.family = filter.pfx.family;
+				}
+				break;
+			case 1: /* scope */
+			{
+				int scope = 0;
+				NEXT_ARG();
+				filter.scopemask = -1;
+				if (rtnl_rtscope_a2n(&scope, *argv)) {
+					if (strcmp(*argv, "all") != 0) {
+						invarg("invalid \"scope\"\n", *argv);
+					}
+					scope = RT_SCOPE_NOWHERE;
+					filter.scopemask = 0;
+				}
+				filter.scope = scope;
+				break;
+			}
+			case 2: /* up */
+				filter.up = 1;
+				break;
+			case 3: /* label */
+				NEXT_ARG();
+				filter.label = *argv;
+				break;
+			case 4: /* dev */
+				NEXT_ARG();
+			default:
+				if (filter_dev) {
+					duparg2("dev", *argv);
+				}
+				filter_dev = *argv;
 		}
 		argv++;
+		argc--;
 	}
 
-	xrtnl_open(&rth);
+	if (rtnl_open(&rth, 0) < 0)
+		exit(1);
 
-	xrtnl_wilddump_request(&rth, preferred_family, RTM_GETLINK);
-	xrtnl_dump_filter(&rth, store_nlmsg, &linfo);
+	if (rtnl_wilddump_request(&rth, preferred_family, RTM_GETLINK) < 0) {
+		bb_perror_msg_and_die("Cannot send dump request");
+	}
+
+	if (rtnl_dump_filter(&rth, store_nlmsg, &linfo, NULL, NULL) < 0) {
+		bb_error_msg_and_die("Dump terminated");
+	}
 
 	if (filter_dev) {
-		G_filter.ifindex = xll_name_to_index(filter_dev);
-	}
-
-	if (flush) {
-		char flushb[4096-512];
-
-		G_filter.flushb = flushb;
-		G_filter.flushp = 0;
-		G_filter.flushe = sizeof(flushb);
-		G_filter.rth = &rth;
-
-		for (;;) {
-			xrtnl_wilddump_request(&rth, G_filter.family, RTM_GETADDR);
-			G_filter.flushed = 0;
-			xrtnl_dump_filter(&rth, print_addrinfo, NULL);
-			if (G_filter.flushed == 0) {
-				return 0;
-			}
-			if (flush_update() < 0) {
-				return 1;
-			}
+		filter.ifindex = ll_name_to_index(filter_dev);
+		if (filter.ifindex <= 0) {
+			bb_error_msg("Device \"%s\" does not exist.", filter_dev);
+			return -1;
 		}
 	}
 
-	if (G_filter.family != AF_PACKET) {
-		xrtnl_wilddump_request(&rth, G_filter.family, RTM_GETADDR);
-		xrtnl_dump_filter(&rth, store_nlmsg, &ainfo);
+	if (flush) {
+		int round = 0;
+		char flushb[4096-512];
+
+		filter.flushb = flushb;
+		filter.flushp = 0;
+		filter.flushe = sizeof(flushb);
+		filter.rth = &rth;
+
+		for (;;) {
+			if (rtnl_wilddump_request(&rth, filter.family, RTM_GETADDR) < 0) {
+				perror("Cannot send dump request");
+				exit(1);
+			}
+			filter.flushed = 0;
+			if (rtnl_dump_filter(&rth, print_addrinfo, stdout, NULL, NULL) < 0) {
+				fprintf(stderr, "Flush terminated\n");
+				exit(1);
+			}
+			if (filter.flushed == 0) {
+#if 0
+				if (round == 0)
+					fprintf(stderr, "Nothing to flush.\n");
+#endif
+				fflush(stdout);
+				return 0;
+			}
+			round++;
+			if (flush_update() < 0)
+				exit(1);
+		}
+	}
+
+	if (filter.family != AF_PACKET) {
+		if (rtnl_wilddump_request(&rth, filter.family, RTM_GETADDR) < 0) {
+			bb_perror_msg_and_die("Cannot send dump request");
+		}
+
+		if (rtnl_dump_filter(&rth, store_nlmsg, &ainfo, NULL, NULL) < 0) {
+			bb_error_msg_and_die("Dump terminated");
+		}
 	}
 
 
-	if (G_filter.family && G_filter.family != AF_PACKET) {
+	if (filter.family && filter.family != AF_PACKET) {
 		struct nlmsg_list **lp;
-		lp = &linfo;
+		lp=&linfo;
 
-		if (G_filter.oneline)
+		if (filter.oneline)
 			no_link = 1;
 
-		while ((l = *lp) != NULL) {
+		while ((l=*lp)!=NULL) {
 			int ok = 0;
 			struct ifinfomsg *ifi = NLMSG_DATA(&l->h);
 			struct nlmsg_list *a;
 
-			for (a = ainfo; a; a = a->next) {
+			for (a=ainfo; a; a=a->next) {
 				struct nlmsghdr *n = &a->h;
 				struct ifaddrmsg *ifa = NLMSG_DATA(n);
 
-				if (ifa->ifa_index != ifi->ifi_index
-				 || (G_filter.family && G_filter.family != ifa->ifa_family)
-				) {
+				if (ifa->ifa_index != ifi->ifi_index ||
+				    (filter.family && filter.family != ifa->ifa_family))
 					continue;
-				}
-				if ((G_filter.scope ^ ifa->ifa_scope) & G_filter.scopemask)
+				if ((filter.scope^ifa->ifa_scope)&filter.scopemask)
 					continue;
-				if ((G_filter.flags ^ ifa->ifa_flags) & G_filter.flagmask)
+				if ((filter.flags^ifa->ifa_flags)&filter.flagmask)
 					continue;
-				if (G_filter.pfx.family || G_filter.label) {
+				if (filter.pfx.family || filter.label) {
 					struct rtattr *tb[IFA_MAX+1];
-					//memset(tb, 0, sizeof(tb)); - parse_rtattr does this
+					memset(tb, 0, sizeof(tb));
 					parse_rtattr(tb, IFA_MAX, IFA_RTA(ifa), IFA_PAYLOAD(n));
 					if (!tb[IFA_LOCAL])
 						tb[IFA_LOCAL] = tb[IFA_ADDRESS];
 
-					if (G_filter.pfx.family && tb[IFA_LOCAL]) {
+					if (filter.pfx.family && tb[IFA_LOCAL]) {
 						inet_prefix dst;
 						memset(&dst, 0, sizeof(dst));
 						dst.family = ifa->ifa_family;
 						memcpy(&dst.data, RTA_DATA(tb[IFA_LOCAL]), RTA_PAYLOAD(tb[IFA_LOCAL]));
-						if (inet_addr_match(&dst, &G_filter.pfx, G_filter.pfx.bitlen))
+						if (inet_addr_match(&dst, &filter.pfx, filter.pfx.bitlen))
 							continue;
 					}
-					if (G_filter.label) {
+					if (filter.label) {
+						SPRINT_BUF(b1);
 						const char *label;
 						if (tb[IFA_LABEL])
 							label = RTA_DATA(tb[IFA_LABEL]);
 						else
-							label = ll_index_to_name(ifa->ifa_index);
-						if (fnmatch(G_filter.label, label, 0) != 0)
+							label = ll_idx_n2a(ifa->ifa_index, b1);
+						if (fnmatch(filter.label, label, 0) != 0)
 							continue;
 					}
 				}
@@ -569,139 +608,152 @@ int FAST_FUNC ipaddr_list_or_flush(char **argv, int flush)
 		}
 	}
 
-	for (l = linfo; l; l = l->next) {
-		if (no_link
-		 || (oneline || print_linkinfo(&l->h) == 0)
-		/* ^^^^^^^^^ "ip -oneline a" does not print link info */
-		) {
+	for (l=linfo; l; l = l->next) {
+		if (no_link || print_linkinfo(NULL, &l->h, stdout) == 0) {
 			struct ifinfomsg *ifi = NLMSG_DATA(&l->h);
-			if (G_filter.family != AF_PACKET)
-				print_selected_addrinfo(ifi->ifi_index, ainfo);
+			if (filter.family != AF_PACKET)
+				print_selected_addrinfo(ifi->ifi_index, ainfo, stdout);
 		}
+		fflush(stdout);
 	}
 
-	return 0;
+	exit(0);
 }
 
 static int default_scope(inet_prefix *lcl)
 {
 	if (lcl->family == AF_INET) {
-		if (lcl->bytelen >= 1 && *(uint8_t*)&lcl->data == 127)
+		if (lcl->bytelen >= 1 && *(__u8*)&lcl->data == 127)
 			return RT_SCOPE_HOST;
 	}
 	return 0;
 }
 
-/* Return value becomes exitcode. It's okay to not return at all */
-static int ipaddr_modify(int cmd, int flags, char **argv)
+static int ipaddr_modify(int cmd, int argc, char **argv)
 {
-	/* If you add stuff here, update ipaddr_full_usage */
-	static const char option[] ALIGN1 =
-		"peer\0""remote\0""broadcast\0""brd\0"
-		"anycast\0""scope\0""dev\0""label\0""local\0";
-#define option_peer      option
-#define option_broadcast (option           + sizeof("peer") + sizeof("remote"))
-#define option_anycast   (option_broadcast + sizeof("broadcast") + sizeof("brd"))
+	const char *option[] = { "peer", "remote", "broadcast", "brd",
+		"anycast", "scope", "dev", "label", "local", 0 };
 	struct rtnl_handle rth;
 	struct {
-		struct nlmsghdr  n;
-		struct ifaddrmsg ifa;
-		char             buf[256];
+		struct nlmsghdr 	n;
+		struct ifaddrmsg 	ifa;
+		char   			buf[256];
 	} req;
-	char *d = NULL;
-	char *l = NULL;
+	char  *d = NULL;
+	char  *l = NULL;
 	inet_prefix lcl;
 	inet_prefix peer;
 	int local_len = 0;
 	int peer_len = 0;
 	int brd_len = 0;
 	int any_len = 0;
-	bool scoped = 0;
+	int scoped = 0;
 
 	memset(&req, 0, sizeof(req));
 
 	req.n.nlmsg_len = NLMSG_LENGTH(sizeof(struct ifaddrmsg));
-	req.n.nlmsg_flags = NLM_F_REQUEST | flags;
+	req.n.nlmsg_flags = NLM_F_REQUEST;
 	req.n.nlmsg_type = cmd;
 	req.ifa.ifa_family = preferred_family;
 
-	while (*argv) {
-		unsigned arg = index_in_strings(option, *argv);
-		/* if search fails, "local" is assumed */
-		if ((int)arg >= 0)
-			NEXT_ARG();
+	while (argc > 0) {
+		const unsigned short option_num = compare_string_array(option, *argv);
+		switch (option_num) {
+			case 0: /* peer */
+			case 1: /* remote */
+				NEXT_ARG();
 
-		if (arg <= 1) { /* peer, remote */
-			if (peer_len) {
-				duparg(option_peer, *argv);
+				if (peer_len) {
+					duparg("peer", *argv);
+				}
+				get_prefix(&peer, *argv, req.ifa.ifa_family);
+				peer_len = peer.bytelen;
+				if (req.ifa.ifa_family == AF_UNSPEC) {
+					req.ifa.ifa_family = peer.family;
+				}
+				addattr_l(&req.n, sizeof(req), IFA_ADDRESS, &peer.data, peer.bytelen);
+				req.ifa.ifa_prefixlen = peer.bitlen;
+				break;
+			case 2: /* broadcast */
+			case 3: /* brd */
+			{
+				inet_prefix addr;
+				NEXT_ARG();
+				if (brd_len) {
+					duparg("broadcast", *argv);
+				}
+				if (strcmp(*argv, "+") == 0) {
+					brd_len = -1;
+				}
+				else if (strcmp(*argv, "-") == 0) {
+					brd_len = -2;
+				} else {
+					get_addr(&addr, *argv, req.ifa.ifa_family);
+					if (req.ifa.ifa_family == AF_UNSPEC)
+						req.ifa.ifa_family = addr.family;
+					addattr_l(&req.n, sizeof(req), IFA_BROADCAST, &addr.data, addr.bytelen);
+					brd_len = addr.bytelen;
+				}
+				break;
 			}
-			get_prefix(&peer, *argv, req.ifa.ifa_family);
-			peer_len = peer.bytelen;
-			if (req.ifa.ifa_family == AF_UNSPEC) {
-				req.ifa.ifa_family = peer.family;
-			}
-			addattr_l(&req.n, sizeof(req), IFA_ADDRESS, &peer.data, peer.bytelen);
-			req.ifa.ifa_prefixlen = peer.bitlen;
-		} else if (arg <= 3) { /* broadcast, brd */
-			inet_prefix addr;
-			if (brd_len) {
-				duparg(option_broadcast, *argv);
-			}
-			if (LONE_CHAR(*argv, '+')) {
-				brd_len = -1;
-			} else if (LONE_DASH(*argv)) {
-				brd_len = -2;
-			} else {
+			case 4: /* anycast */
+			{
+				inet_prefix addr;
+				NEXT_ARG();
+				if (any_len) {
+					duparg("anycast", *argv);
+				}
 				get_addr(&addr, *argv, req.ifa.ifa_family);
-				if (req.ifa.ifa_family == AF_UNSPEC)
+				if (req.ifa.ifa_family == AF_UNSPEC) {
 					req.ifa.ifa_family = addr.family;
-				addattr_l(&req.n, sizeof(req), IFA_BROADCAST, &addr.data, addr.bytelen);
-				brd_len = addr.bytelen;
+				}
+				addattr_l(&req.n, sizeof(req), IFA_ANYCAST, &addr.data, addr.bytelen);
+				any_len = addr.bytelen;
+				break;
 			}
-		} else if (arg == 4) { /* anycast */
-			inet_prefix addr;
-			if (any_len) {
-				duparg(option_anycast, *argv);
+			case 5: /* scope */
+			{
+				int scope = 0;
+				NEXT_ARG();
+				if (rtnl_rtscope_a2n(&scope, *argv)) {
+					invarg(*argv, "invalid scope value.");
+				}
+				req.ifa.ifa_scope = scope;
+				scoped = 1;
+				break;
 			}
-			get_addr(&addr, *argv, req.ifa.ifa_family);
-			if (req.ifa.ifa_family == AF_UNSPEC) {
-				req.ifa.ifa_family = addr.family;
-			}
-			addattr_l(&req.n, sizeof(req), IFA_ANYCAST, &addr.data, addr.bytelen);
-			any_len = addr.bytelen;
-		} else if (arg == 5) { /* scope */
-			uint32_t scope = 0;
-			if (rtnl_rtscope_a2n(&scope, *argv)) {
-				invarg_1_to_2(*argv, "scope");
-			}
-			req.ifa.ifa_scope = scope;
-			scoped = 1;
-		} else if (arg == 6) { /* dev */
-			d = *argv;
-		} else if (arg == 7) { /* label */
-			l = *argv;
-			addattr_l(&req.n, sizeof(req), IFA_LABEL, l, strlen(l) + 1);
-		} else {
-			/* local (specified or assumed) */
-			if (local_len) {
-				duparg2("local", *argv);
-			}
-			get_prefix(&lcl, *argv, req.ifa.ifa_family);
-			if (req.ifa.ifa_family == AF_UNSPEC) {
-				req.ifa.ifa_family = lcl.family;
-			}
-			addattr_l(&req.n, sizeof(req), IFA_LOCAL, &lcl.data, lcl.bytelen);
-			local_len = lcl.bytelen;
+			case 6: /* dev */
+				NEXT_ARG();
+				d = *argv;
+				break;
+			case 7: /* label */
+				NEXT_ARG();
+				l = *argv;
+				addattr_l(&req.n, sizeof(req), IFA_LABEL, l, strlen(l)+1);
+				break;
+			case 8:	/* local */
+				NEXT_ARG();
+			default:
+				if (local_len) {
+					duparg2("local", *argv);
+				}
+				get_prefix(&lcl, *argv, req.ifa.ifa_family);
+				if (req.ifa.ifa_family == AF_UNSPEC) {
+					req.ifa.ifa_family = lcl.family;
+				}
+				addattr_l(&req.n, sizeof(req), IFA_LOCAL, &lcl.data, lcl.bytelen);
+				local_len = lcl.bytelen;
 		}
+		argc--;
 		argv++;
 	}
 
-	if (!d) {
-		/* There was no "dev IFACE", but we need that */
-		bb_error_msg_and_die("need \"dev IFACE\"");
+	if (d == NULL) {
+		bb_error_msg("Not enough information: \"dev\" argument is required.");
+		return -1;
 	}
-	if (l && !is_prefixed_with(l, d)) {
-		bb_error_msg_and_die("\"dev\" (%s) must match \"label\" (%s)", d, l);
+	if (l && matches(d, l) != 0) {
+		bb_error_msg_and_die("\"dev\" (%s) must match \"label\" (%s).", d, l);
 	}
 
 	if (peer_len == 0 && local_len && cmd != RTM_DELADDR) {
@@ -715,11 +767,12 @@ static int ipaddr_modify(int cmd, int flags, char **argv)
 		inet_prefix brd;
 		int i;
 		if (req.ifa.ifa_family != AF_INET) {
-			bb_error_msg_and_die("broadcast can be set only for IPv4 addresses");
+			bb_error_msg("Broadcast can be set only for IPv4 addresses");
+			return -1;
 		}
 		brd = peer;
 		if (brd.bitlen <= 30) {
-			for (i = 31; i >= brd.bitlen; i--) {
+			for (i=31; i>=brd.bitlen; i--) {
 				if (brd_len == -1)
 					brd.data[0] |= htonl(1<<(31-i));
 				else
@@ -732,43 +785,41 @@ static int ipaddr_modify(int cmd, int flags, char **argv)
 	if (!scoped && cmd != RTM_DELADDR)
 		req.ifa.ifa_scope = default_scope(&lcl);
 
-	xrtnl_open(&rth);
+	if (rtnl_open(&rth, 0) < 0)
+		exit(1);
 
 	ll_init_map(&rth);
 
-	req.ifa.ifa_index = xll_name_to_index(d);
+	if ((req.ifa.ifa_index = ll_name_to_index(d)) == 0) {
+		bb_error_msg("Cannot find device \"%s\"", d);
+		return -1;
+	}
 
 	if (rtnl_talk(&rth, &req.n, 0, 0, NULL, NULL, NULL) < 0)
-		return 2;
+		exit(2);
 
-	return 0;
+	exit(0);
 }
 
-/* Return value becomes exitcode. It's okay to not return at all */
-int FAST_FUNC do_ipaddr(char **argv)
+extern int do_ipaddr(int argc, char **argv)
 {
-	static const char commands[] ALIGN1 =
-		/* 0    1         2      3          4         5       6       7      8 */
-		"add\0""change\0""chg\0""replace\0""delete\0""list\0""show\0""lst\0""flush\0";
-	int cmd = 2;
-
-	INIT_G();
+	const char *commands[] = { "add", "delete", "list", "show", "lst", "flush", 0 };
+	unsigned short command_num = 2;
 
 	if (*argv) {
-		cmd = index_in_substrings(commands, *argv);
-		if (cmd < 0)
-			invarg_1_to_2(*argv, applet_name);
-		argv++;
-		if (cmd <= 4) {
-			return ipaddr_modify(
-				/*cmd:*/ cmd == 4 ? RTM_DELADDR : RTM_NEWADDR,
-				/*flags:*/
-					cmd == 0 ? NLM_F_CREATE|NLM_F_EXCL : /* add */
-					cmd == 1 || cmd == 2 ? NLM_F_REPLACE : /* change */
-					cmd == 3 ? NLM_F_CREATE|NLM_F_REPLACE : /* replace */
-					0 /* delete */
-			, argv);
-		}
+		command_num = compare_string_array(commands, *argv);
 	}
-	return ipaddr_list_or_flush(argv, cmd == 8);
+	switch (command_num) {
+		case 0: /* add */
+			return ipaddr_modify(RTM_NEWADDR, argc-1, argv+1);
+		case 1: /* delete */
+			return ipaddr_modify(RTM_DELADDR, argc-1, argv+1);
+		case 2: /* list */
+		case 3: /* show */
+		case 4: /* lst */
+			return ipaddr_list_or_flush(argc-1, argv+1, 0);
+		case 5: /* flush */
+			return ipaddr_list_or_flush(argc-1, argv+1, 1);
+	}
+	bb_error_msg_and_die("Unknown command %s", *argv);
 }

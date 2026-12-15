@@ -5,27 +5,45 @@
  * Copyright (C) many different people.
  * If you wrote this, please acknowledge your work.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307
+ * USA
  */
-#include "libbb.h"
-#include "xregex.h"
 
-char* FAST_FUNC regcomp_or_errmsg(regex_t *preg, const char *regex, int cflags)
+#include <stdio.h>
+#include "libbb.h"
+#include <regex.h>
+
+
+
+void xregcomp(regex_t *preg, const char *regex, int cflags)
 {
-	int ret = regcomp(preg, regex, cflags);
-	if (ret) {
+	int ret;
+	if ((ret = regcomp(preg, regex, cflags)) != 0) {
 		int errmsgsz = regerror(ret, preg, NULL, 0);
 		char *errmsg = xmalloc(errmsgsz);
 		regerror(ret, preg, errmsg, errmsgsz);
-		return errmsg;
+		bb_error_msg_and_die("xregcomp: %s", errmsg);
 	}
-	return NULL;
 }
 
-void FAST_FUNC xregcomp(regex_t *preg, const char *regex, int cflags)
-{
-	char *errmsg = regcomp_or_errmsg(preg, regex, cflags);
-	if (errmsg) {
-		bb_error_msg_and_die("bad regex '%s': %s", regex, errmsg);
-	}
-}
+
+/* END CODE */
+/*
+Local Variables:
+c-file-style: "linux"
+c-basic-offset: 4
+tab-width: 4
+End:
+*/
