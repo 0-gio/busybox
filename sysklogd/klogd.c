@@ -39,46 +39,15 @@
 #include <ctype.h>
 #include <sys/syslog.h>
 #include <sys/klog.h>
-#include <sys/types.h>
-#include <fcntl.h>
 
 #include "busybox.h"
-
-volatile int Console = FALSE;
-
-static void cons_message(char *fmt, ...) __attribute__ ((format(printf, 1, 2)));
-static void cons_message(char *fmt, ...)
-{
-	int fd;
-	va_list arguments;
-
-    /* Always send console messages to /dev/console so people will see them. */
-    if ((fd =
-         device_open("/dev/console",
-                     O_WRONLY | O_NOCTTY | O_NONBLOCK)) >= 0) {
-        va_start(arguments, fmt);
-        vdprintf(fd, fmt, arguments);
-        va_end(arguments);
-        close(fd);
-    } else {
-        fprintf(stderr, "Bummer, can't print: ");
-        va_start(arguments, fmt);
-        vfprintf(stderr, fmt, arguments);
-        fflush(stderr);
-        va_end(arguments);
-    }
-}
 
 static void klogd_signal(int sig)
 {
 	klogctl(7, NULL, 0);
 	klogctl(0, 0, 0);
 	/* logMessage(0, "Kernel log daemon exiting."); */
-    if (Console) {
-        cons_message("Kernel log daemon exiting.\n");
-    } else {
-        syslog(LOG_NOTICE, "Kernel log daemon exiting.");
-    }
+	syslog(LOG_NOTICE, "Kernel log daemon exiting.");
 	exit(EXIT_SUCCESS);
 }
 
@@ -105,11 +74,7 @@ static void doKlogd(const int console_log_level)
 	if (console_log_level != -1)
 		klogctl(8, NULL, console_log_level);
 
-    if (Console) {
-        cons_message("klogd started: " BB_BANNER "\n");
-    } else {
-        syslog(LOG_NOTICE, "klogd started: " BB_BANNER);
-    }
+	syslog(LOG_NOTICE, "klogd started: " BB_BANNER);
 
 	while (1) {
 		/* Use kernel syscalls */
@@ -118,11 +83,7 @@ static void doKlogd(const int console_log_level)
 		if (n < 0) {
 			if (errno == EINTR)
 				continue;
-            if (Console) {
-                cons_message("klogd: Error return from sys_sycall: %d - %m.\n", errno);
-            } else {
-                syslog(LOG_ERR, "klogd: Error return from sys_sycall: %d - %m.\n", errno);
-            }
+			syslog(LOG_ERR, "klogd: Error return from sys_sycall: %d - %m.\n", errno);
 			exit(EXIT_FAILURE);
 		}
 
@@ -143,11 +104,7 @@ static void doKlogd(const int console_log_level)
 			}
 			if (log_buffer[i] == '\n') {
 				log_buffer[i] = '\0';	/* zero terminate this message */
-                if (Console) {
-                    cons_message("%s\n", start);
-                } else {
-                    syslog(priority, "%s", start);
-                }
+				syslog(priority, "%s", start);
 				start = &log_buffer[i + 1];
 				priority = LOG_INFO;
 			}
@@ -156,40 +113,24 @@ static void doKlogd(const int console_log_level)
 	}
 }
 
+#define OPT_LEVEL        1
+#define OPT_FOREGROUND   2
+
 extern int klogd_main(int argc, char **argv)
 {
-	/* no options, no getopt */
-	int opt;
-	int doFork = TRUE;
-	unsigned char console_log_level = -1;
+	unsigned long opt;
+	char *c_arg;
+	int console_log_level = -1;
 
 	/* do normal option parsing */
-	while ((opt = getopt(argc, argv, "c:nC")) > 0) {
-		switch (opt) {
-		case 'c':
-			if ((optarg == NULL) || (optarg[1] != '\0')) {
-				bb_show_usage();
-			}
-			/* Valid levels are between 1 and 8 */
-			console_log_level = *optarg - '1';
-			if (console_log_level > 7) {
-				bb_show_usage();
-			}
-			console_log_level++;
+	opt = bb_getopt_ulflags (argc, argv, "c:n", &c_arg);
 
-			break;
-		case 'n':
-			doFork = FALSE;
-			break;
-        case 'C':
-            Console = TRUE;
-            break;
-		default:
-			bb_show_usage();
-		}
+	if (opt & OPT_LEVEL) {
+		/* Valid levels are between 1 and 8 */
+		console_log_level = bb_xgetlarg(c_arg, 10, 1, 8);
 	}
 
-	if (doFork) {
+	if (!(opt & OPT_FOREGROUND)) {
 #if defined(__uClinux__)
 		vfork_daemon_rexec(0, 1, argc, argv, "-n");
 #else /* __uClinux__ */

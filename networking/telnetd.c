@@ -22,7 +22,7 @@
  *     Set process group corrections, initial busybox port
  */
 
-/*#define DEBUG 1 */
+/* #define DEBUG 1 */
 
 #include <sys/time.h>
 #include <sys/socket.h>
@@ -33,6 +33,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <signal.h>
@@ -83,6 +84,8 @@ struct tsession {
 	char *buf1, *buf2;
 	int rdidx1, wridx1, size1;
 	int rdidx2, wridx2, size2;
+    /*--- State for remove telnet-cmds ---*/
+    enum  {State_NonIAC, State_IAC, State_CmdwithOption, State_SB_Start, State_SB,  State_SB_IAC} state;
 };
 
 /*
@@ -109,7 +112,7 @@ static struct tsession *sessions;
 
 /*
 
-   Remove all IAC's from the buffer pointed to by bf (recieved IACs are ignored
+   Remove all IAC's from the buffer pointed to by bf (received IACs are ignored
    and must be removed so as to not be interpreted by the terminal).  Make an
    uninterrupted string of characters fit for the terminal.  Do this by packing
    all characters meant for the terminal sequentially towards the end of bf.
@@ -127,6 +130,25 @@ static struct tsession *sessions;
 
    CR-LF ->'s CR mapping is also done here, for convenience
 
+   Changed on 24.01.2006:  
+   IAC escape IAC
+   Complete handling of IAC, so that 2- or 3-byte-cmds
+   will removed and also always in area IAC SB until IAC SE,
+   because RFC-854 says:
+   > All TELNET commands consist of at least a two byte sequence:  the
+   >"Interpret as Command" (IAC) escape character followed by the code
+   >for the command.  The commands dealing with option negotiation are
+   >three byte sequences, the third byte being the code for the option
+   >referenced.  This format was chosen so that as more comprehensive use
+   >of the "data space" is made -- by negotiations from the basic NVT, of
+   >course -- collisions of data bytes with reserved command values will
+   >be minimized, all such collisions requiring the inconvenience, and
+   >inefficiency, of "escaping" the data bytes into the stream.  With the
+   >current set-up, only the IAC need be doubled to be sent as data, and
+   >the other 255 codes may be passed transparently.
+
+    Fixme: the actually version do not filter 0xff for send to socket, so echo 
+    of 0xFF can confuse client!
   */
 static char *
 remove_iacs(struct tsession *ts, int *pnum_totty) {
@@ -135,53 +157,89 @@ remove_iacs(struct tsession *ts, int *pnum_totty) {
 	unsigned char *totty = ptr;
 	unsigned char *end = ptr + MIN(BUFSIZE - ts->wridx1, ts->size1);
 	int processed;
-	int num_totty;
+	int num_totty, flag = 0;
 
 	while (ptr < end) {
-		if (*ptr != IAC) {
-			int c = *ptr;
-			*totty++ = *ptr++;
-			/* We now map \r\n ==> \r for pragmatic reasons.
-			 * Many client implementations send \r\n when
-			 * the user hits the CarriageReturn key.
-			 */
-			if (c == '\r' && (*ptr == '\n' || *ptr == 0) && ptr < end)
-				ptr++;
-		}
-		else {
-			/*
-			 * TELOPT_NAWS support!
-			 */
-			if ((ptr+2) >= end) {
-				/* only the beginning of the IAC is in the
-				buffer we were asked to process, we can't
-				process this char. */
-				break;
-			}
-
-			/*
-			 * IAC -> SB -> TELOPT_NAWS -> 4-byte -> IAC -> SE
-			 */
-			else if (ptr[1] == SB && ptr[2] == TELOPT_NAWS) {
-				struct winsize ws;
-				if ((ptr+8) >= end)
-					break; 	/* incomplete, can't process */
-				ws.ws_col = (ptr[3] << 8) | ptr[4];
-				ws.ws_row = (ptr[5] << 8) | ptr[6];
-				(void) ioctl(ts->ptyfd, TIOCSWINSZ, (char *)&ws);
-				ptr += 9;
-			}
-			else {
-				/* skip 3-byte IAC non-SB cmd */
+        switch(ts->state) {
+            case State_NonIAC:
+                if (*ptr != IAC) {
+                    *totty++ = *ptr;
+                     /* We now map \r\n ==> \r for pragmatic reasons.
+                     * Many client implementations send \r\n when
+                     * the user hits the CarriageReturn key.
+                     */
+                    if (*ptr == '\r' && (*(ptr+1) == '\n' || *(ptr+1) == 0) && (ptr+1) < end)
+                        ptr++;
+                    break;
+                }
+                ts->state = State_IAC;
+                break;
+            case State_IAC:
+                switch(*ptr) {
+                    case IAC:
+                        *totty++ = *ptr; /*--- 0xFF for terminal ---*/
+                        ts->state = State_NonIAC;
+                        break;
+                    case DONT:
+                    case DO:
+                    case WONT:
+                    case WILL:
 #ifdef DEBUG
-				fprintf(stderr, "Ignoring IAC %s,%s\n",
-					TELCMD(*(ptr+1)), TELOPT(*(ptr+2)));
+                        fprintf(stderr, "Ignoring IAC %s\n", TELCMD(*ptr));
 #endif
-				ptr += 3;
-			}
-		}
-	}
-
+                        ts->state = State_CmdwithOption;
+                        break;
+                    case SB:
+                        /*--- Subnegation begins, end with SE ---*/
+                        ts->state = State_SB_Start;
+                        break;
+                    default:
+                        /*--- only 2 byte Command -> skip ---*/
+#ifdef DEBUG
+                        fprintf(stderr, "Ignoring IAC %s\n", TELCMD(*ptr));
+#endif
+                        ts->state = State_NonIAC;
+                }
+                break;
+            case State_CmdwithOption:
+                /*--- ignore option ---*/
+                ts->state = State_NonIAC;
+                break;
+            case State_SB_Start:
+                /* TELOPT_NAWS support!  */
+                /* TELOPT_NAWS -> 4-byte */
+                if(*ptr == TELOPT_NAWS) {
+                    struct winsize ws;
+                    if ((ptr+4) >= end) {
+                        flag = 1;
+                        break; 	/* incomplete, can't process */
+                    }
+                    ws.ws_col = (ptr[1] << 8) | ptr[2];
+                    ws.ws_row = (ptr[3] << 8) | ptr[4];
+                    (void) ioctl(ts->ptyfd, TIOCSWINSZ, (char *)&ws);
+                    ptr += 4;
+                }
+                ts->state = State_SB;
+                break;
+            case State_SB:
+                if (*ptr == IAC) {
+                    ts->state = State_SB_IAC;
+                }
+                break;
+            case State_SB_IAC:
+                if (*ptr == SE) {
+                    /*--- SE found ---*/
+                    ts->state = State_NonIAC;
+                    break;
+                }
+                ts->state = State_SB;
+                break;
+        }
+        if(flag) {
+            break;
+        }
+        ptr++;
+    }
 	processed = ptr - ptr0;
 	num_totty = totty - ptr0;
 	/* the difference between processed and num_to tty
@@ -271,7 +329,7 @@ make_new_session(int sockfd)
 
 	ts->rdidx1 = ts->wridx1 = ts->size1 = 0;
 	ts->rdidx2 = ts->wridx2 = ts->size2 = 0;
-
+    ts->state  = State_NonIAC;
 	/* Got a new connection, set up a tty and spawn a shell.  */
 
 	pty = getpty(tty_name);
@@ -390,13 +448,14 @@ telnetd_main(int argc, char **argv)
 #ifndef CONFIG_FEATURE_TELNETD_INETD
 	int on = 1;
 	int portnbr = 23;
+	struct in_addr bind_addr = { .s_addr = 0x0 };
 #endif /* CONFIG_FEATURE_TELNETD_INETD */
 	int c;
 	static const char options[] =
 #ifdef CONFIG_FEATURE_TELNETD_INETD
 		"f:l:";
 #else /* CONFIG_EATURE_TELNETD_INETD */
-		"f:l:p:";
+		"f:l:p:b:";
 #endif /* CONFIG_FEATURE_TELNETD_INETD */
 	int maxlen, w, r;
 
@@ -417,6 +476,10 @@ telnetd_main(int argc, char **argv)
 #ifndef CONFIG_FEATURE_TELNETD_INETD
 			case 'p':
 				portnbr = atoi(optarg);
+				break;
+			case 'b':
+				if (inet_aton(optarg, &bind_addr) == 0)
+					bb_show_usage();
 				break;
 #endif /* CONFIG_FEATURE_TELNETD_INETD */
 			default:
@@ -452,9 +515,11 @@ telnetd_main(int argc, char **argv)
 #ifdef CONFIG_FEATURE_IPV6
 	sa.sin6_family = AF_INET6;
 	sa.sin6_port = htons(portnbr);
+	/* sa.sin6_addr = bind_addr6; */
 #else
 	sa.sin_family = AF_INET;
 	sa.sin_port = htons(portnbr);
+	sa.sin_addr = bind_addr;
 #endif
 
 	if (bind(master_fd, (struct sockaddr *) &sa, sizeof(sa)) < 0) {
