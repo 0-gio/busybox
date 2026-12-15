@@ -4,3 +4,4 @@
 0004-libbb-sockaddr2str-ensure-only-printable-characters-.patch
 0005-nslookup-sanitize-all-printed-strings-with-printable.patch
 0006-avm-telnetd.patch
+0008-TFTP-support-for-Docsis-specification.patch
