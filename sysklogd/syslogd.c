@@ -296,6 +296,7 @@ static void log_locally(time_t now, char *msg)
 	struct flock fl;
 #endif
 	int len = strlen(msg);
+	const char *sav_logFilePath = G.logFilePath;
 
 #if ENABLE_FEATURE_IPC_SYSLOG
 	if ((option_mask32 & OPT_circularlog) && G.shbuf) {
@@ -321,9 +322,16 @@ static void log_locally(time_t now, char *msg)
 		G.logFD = open(G.logFilePath, O_WRONLY | O_CREAT
 					| O_NOCTTY | O_APPEND | O_NONBLOCK,
 					0666);
+		if (G.logFD < 0) {	/* fallback is to initial default. */
+			G.logFilePath = init_data.logFilePath;
+			G.logFD = open(G.logFilePath, O_WRONLY | O_CREAT
+					| O_NOCTTY | O_APPEND | O_NONBLOCK,
+					0666);
+		}
 		if (G.logFD < 0) {
 			/* cannot open logfile? - print to /dev/console then */
 			int fd = device_open(DEV_CONSOLE, O_WRONLY | O_NOCTTY | O_NONBLOCK);
+			G.logFilePath = sav_logFilePath;
 			if (fd < 0)
 				fd = 2; /* then stderr, dammit */
 			full_write(fd, msg, len);
@@ -351,21 +359,14 @@ static void log_locally(time_t now, char *msg)
 
 #if ENABLE_FEATURE_ROTATE_LOGFILE
 	if (G.logFileSize && G.isRegular && G.curFileSize > G.logFileSize) {
-		if (G.logFileRotate) { /* always 0..99 */
+		if (G.logFileRotate) { /* always 0..1 */
 			int i = strlen(G.logFilePath) + 3 + 1;
 			char oldFile[i];
-			char newFile[i];
-			i = G.logFileRotate - 1;
-			/* rename: f.8 -> f.9; f.7 -> f.8; ... */
-			while (1) {
-				sprintf(newFile, "%s.%d", G.logFilePath, i);
-				if (i == 0) break;
-				sprintf(oldFile, "%s.%d", G.logFilePath, --i);
-				/* ignore errors - file might be missing */
-				rename(oldFile, newFile);
-			}
-			/* newFile == "f.0" now */
-			rename(G.logFilePath, newFile);
+
+			sprintf(oldFile, "%s-1", G.logFilePath);
+			unlink(oldFile);
+			rename(G.logFilePath, oldFile);
+
 #ifdef SYSLOGD_WRLOCK
 			fl.l_type = F_UNLCK;
 			fcntl(G.logFD, F_SETLKW, &fl);
@@ -382,6 +383,7 @@ static void log_locally(time_t now, char *msg)
 	fl.l_type = F_UNLCK;
 	fcntl(G.logFD, F_SETLKW, &fl);
 #endif
+	G.logFilePath = sav_logFilePath;
 }
 
 static void parse_fac_prio_20(int pri, char *res20)
@@ -546,7 +548,7 @@ static int try_to_resolve_remote(remoteHost_t *rh)
 		if (!rh->remoteAddr)
 			return -1;
 	}
-	return socket(rh->remoteAddr->u.sa.sa_family, SOCK_DGRAM, 0);
+	return xsocket(rh->remoteAddr->u.sa.sa_family, SOCK_DGRAM, 0);
 }
 #endif
 
@@ -636,11 +638,25 @@ static void do_syslogd(void)
 				if (rh->remoteFD == -1)
 					continue;
 			}
-			/* Send message to remote logger, ignore possible error */
-			/* TODO: on some errors, close and set G.remoteFD to -1
-			 * so that DNS resolution and connect is retried? */
-			sendto(rh->remoteFD, recvbuf, sz+1, MSG_DONTWAIT,
-				&(rh->remoteAddr->u.sa), rh->remoteAddr->len);
+
+			/* Send message to remote logger.
+			 * On some errors, close and set remoteFD to -1
+			 * so that DNS resolution is retried.
+			 */
+			if (sendto(rh->remoteFD, recvbuf, sz+1,
+					MSG_DONTWAIT | MSG_NOSIGNAL,
+					&(rh->remoteAddr->u.sa), rh->remoteAddr->len) == -1
+			) {
+				switch (errno) {
+				case ECONNRESET:
+				case ENOTCONN: /* paranoia */
+				case EPIPE:
+					close(rh->remoteFD);
+					rh->remoteFD = -1;
+					free(rh->remoteAddr);
+					rh->remoteAddr = NULL;
+				}
+			}
 		}
 #endif
 		if (!ENABLE_FEATURE_REMOTE_LOG || (option_mask32 & OPT_locallog)) {
@@ -690,11 +706,12 @@ int syslogd_main(int argc UNUSED_PARAM, char **argv)
 	if (opts & OPT_loglevel) // -l
 		G.logLevel = xatou_range(opt_l, 1, 8);
 	//if (opts & OPT_small) // -S
+	option_mask32 |= OPT_small;     // make syslog smaller.
 #if ENABLE_FEATURE_ROTATE_LOGFILE
 	if (opts & OPT_filesize) // -s
 		G.logFileSize = xatou_range(opt_s, 0, INT_MAX/1024) * 1024;
 	if (opts & OPT_rotatecnt) // -b
-		G.logFileRotate = xatou_range(opt_b, 0, 99);
+		G.logFileRotate = xatou_range(opt_b, 0, 1);
 #endif
 #if ENABLE_FEATURE_IPC_SYSLOG
 	if (opt_C) // -Cn

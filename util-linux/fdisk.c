@@ -539,7 +539,7 @@ read_line(const char *prompt)
 {
 	int sz;
 
-	sz = read_line_input(prompt, line_buffer, sizeof(line_buffer), NULL);
+	sz = read_line_input(NULL, prompt, line_buffer, sizeof(line_buffer), /*timeout*/ -1);
 	if (sz <= 0)
 		exit(EXIT_SUCCESS); /* Ctrl-D or Ctrl-C */
 
@@ -2803,6 +2803,8 @@ list_devs_in_proc_partititons(void)
 	while (fgets(line, sizeof(line), procpt)) {
 		if (sscanf(line, " %u %u %u %[^\n ]",
 				&ma, &mi, &sz, ptname) != 4)
+			continue;
+		if (!strncmp(ptname, "mtdblock", 8))
 			continue;
 		for (s = ptname; *s; s++)
 			continue;
