@@ -5,8 +5,15 @@
  *
  * by Sterling Huxley <sterling@europa.com>
  *
- * Licensed under GPL v2 or later, see file License for details.
+ * Licensed under GPLv2 or later, see file LICENSE in this source tree.
 */
+
+//usage:#define rdate_trivial_usage
+//usage:       "[-sp] HOST"
+//usage:#define rdate_full_usage "\n\n"
+//usage:       "Get and possibly set the system date and time from a remote HOST\n"
+//usage:     "\n	-s	Set the system date and time (default)"
+//usage:     "\n	-p	Print the date and time"
 
 #include "libbb.h"
 
@@ -61,7 +68,7 @@ int rdate_main(int argc UNUSED_PARAM, char **argv)
 			bb_error_msg("current time matches remote time");
 		else
 			if (stime(&remote_time) < 0)
-				bb_perror_msg_and_die("cannot set time of day");
+				bb_perror_msg_and_die("can't set time of day");
 	}
 
 	if ((flags & 1) == 0)

@@ -4,10 +4,21 @@
  *
  * Copyright (C) 2001  Manuel Novoa III  <mjn3@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
+ * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
 
 /* BB_AUDIT SUSv3 N/A */
+
+//usage:#define vconfig_trivial_usage
+//usage:       "COMMAND [OPTIONS]"
+//usage:#define vconfig_full_usage "\n\n"
+//usage:       "Create and remove virtual ethernet devices\n"
+//usage:     "\n	add		[interface-name] [vlan_id]"
+//usage:     "\n	rem		[vlan-name]"
+//usage:     "\n	set_flag	[interface-name] [flag-num] [0 | 1]"
+//usage:     "\n	set_egress_map	[vlan-name] [skb_priority] [vlan_qos]"
+//usage:     "\n	set_ingress_map	[vlan-name] [skb_priority] [vlan_qos]"
+//usage:     "\n	set_name_type	[name-type]"
 
 #include "libbb.h"
 #include <net/if.h>
@@ -47,8 +58,8 @@ struct vlan_ioctl_args {
 	short vlan_qos;
 };
 
-#define VLAN_GROUP_ARRAY_LEN 4096
-#define SIOCSIFVLAN	0x8983		/* Set 802.1Q VLAN options */
+#define VLAN_GROUP_ARRAY_LEN  4096
+#define SIOCSIFVLAN           0x8983  /* Set 802.1Q VLAN options */
 
 /* On entry, table points to the length of the current string
  * plus NUL terminator plus data length for the subsequent entry.
