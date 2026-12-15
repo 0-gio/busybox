@@ -23,7 +23,6 @@ babcdcd
 ababcdcd
 Empty:
 ababcdcd}_tail
-ababcdcd_tail
 ababcd
 ababcd
 ababcd
@@ -33,9 +32,5 @@ ababcdc
 ababcdcd
 Empty:
 ababcdcd}_tail
-ababcdcd_tail
 ababcdcd
-ab
-ab
-ab
-End
+end

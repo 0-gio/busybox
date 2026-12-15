@@ -10,7 +10,7 @@
  * Agency (DARPA) and Air Force Research Laboratory, Air Force
  * Materiel Command, USAF, under agreement number F39502-99-1-0512.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 /*
@@ -121,7 +121,6 @@ typedef struct FILE_and_pos_t {
 struct globals {
 	smallint exit_status;
 	int opt_U_context;
-	const char *other_dir;
 	char *label[2];
 	struct stat stb[2];
 };
@@ -228,12 +227,10 @@ struct cand {
 
 static int search(const int *c, int k, int y, const struct cand *list)
 {
-	int i, j;
-
-	if (list[c[k]].y < y)  /* quick look for typical case */
+	if (list[c[k]].y < y)	/* quick look for typical case */
 		return k + 1;
 
-	for (i = 0, j = k + 1;;) {
+	for (int i = 0, j = k + 1;;) {
 		const int l = (i + j) >> 1;
 		if (l > i) {
 			const int t = list[c[l]].y;
@@ -268,13 +265,11 @@ static void stone(const int *a, int n, const int *b, int *J, int pref)
 	int clistlen = 100;
 	int k = 0;
 	struct cand *clist = xzalloc(clistlen * sizeof(clist[0]));
-	struct cand cand;
-	struct cand *q;
 	int *klist = xzalloc((n + 2) * sizeof(klist[0]));
 	/*clist[0] = (struct cand){0}; - xzalloc did it */
 	/*klist[0] = 0; */
 
-	for (cand.x = 1; cand.x <= n; cand.x++) {
+	for (struct cand cand = {1}; cand.x <= n; cand.x++) {
 		int j = a[cand.x], oldl = 0;
 		unsigned numtries = 0;
 		if (j == 0)
@@ -308,7 +303,7 @@ static void stone(const int *a, int n, const int *b, int *J, int pref)
 		} while ((cand.y = b[++j]) > 0 && numtries < bound);
 	}
 	/* Unravel */
-	for (q = clist + klist[k]; q->y; q = clist + q->pred)
+	for (struct cand *q = clist + klist[k]; q->y; q = clist + q->pred)
 		J[q->x + pref] = q->y + pref;
 	free(klist);
 	free(clist);
@@ -353,11 +348,10 @@ static void equiv(struct line *a, int n, struct line *b, int m, int *c)
 
 static void unsort(const struct line *f, int l, int *b)
 {
-	int i;
 	int *a = xmalloc((l + 1) * sizeof(a[0]));
-	for (i = 1; i <= l; i++)
+	for (int i = 1; i <= l; i++)
 		a[f[i].serial] = f[i].value;
-	for (i = 1; i <= l; i++)
+	for (int i = 1; i <= l; i++)
 		b[i] = a[i];
 	free(a);
 }
@@ -376,13 +370,12 @@ static int line_compar(const void *a, const void *b)
 
 static void fetch(FILE_and_pos_t *ft, const off_t *ix, int a, int b, int ch)
 {
-	int i, j, col;
-	for (i = a; i <= b; i++) {
+	for (int i = a; i <= b; i++) {
 		seek_ft(ft, ix[i - 1]);
 		putchar(ch);
 		if (option_mask32 & FLAG(T))
 			putchar('\t');
-		for (j = 0, col = 0; j < ix[i] - ix[i - 1]; j++) {
+		for (int j = 0, col = 0; j < ix[i] - ix[i - 1]; j++) {
 			int c = fgetc(ft->ft_fp);
 			if (c == EOF) {
 				printf("\n\\ No newline at end of file\n");
@@ -417,20 +410,19 @@ static NOINLINE int *create_J(FILE_and_pos_t ft[2], int nlen[2], off_t *ix[2])
 {
 	int *J, slen[2], *class, *member;
 	struct line *nfile[2], *sfile[2];
-	int pref = 0, suff = 0, i, j, delta;
+	int pref = 0, suff = 0;
 
 	/* Lines of both files are hashed, and in the process
 	 * their offsets are stored in the array ix[fileno]
 	 * where fileno == 0 points to the old file, and
 	 * fileno == 1 points to the new one.
 	 */
-	for (i = 0; i < 2; i++) {
+	for (int i = 0; i < 2; i++) {
 		unsigned hash;
 		token_t tok;
 		size_t sz = 100;
 		nfile[i] = xmalloc((sz + 3) * sizeof(nfile[i][0]));
 		/* ft gets here without the correct position, cant use seek_ft */
-		ft[i].ft_pos = 0;
 		fseeko(ft[i].ft_fp, 0, SEEK_SET);
 
 		nlen[i] = 0;
@@ -468,25 +460,25 @@ start:
 			nlen[i]--;
 		/* Now we copy the line offsets into ix */
 		ix[i] = xmalloc((nlen[i] + 2) * sizeof(ix[i][0]));
-		for (j = 0; j < nlen[i] + 1; j++)
+		for (int j = 0; j < nlen[i] + 1; j++)
 			ix[i][j] = nfile[i][j].offset;
 	}
 
-	/* length of prefix and suffix is calculated */
+	/* lenght of prefix and suffix is calculated */
 	for (; pref < nlen[0] && pref < nlen[1] &&
 	       nfile[0][pref + 1].value == nfile[1][pref + 1].value;
 	       pref++);
 	for (; suff < nlen[0] - pref && suff < nlen[1] - pref &&
 	       nfile[0][nlen[0] - suff].value == nfile[1][nlen[1] - suff].value;
 	       suff++);
-	/* Arrays are pruned by the suffix and prefix length,
+	/* Arrays are pruned by the suffix and prefix lenght,
 	 * the result being sorted and stored in sfile[fileno],
 	 * and their sizes are stored in slen[fileno]
 	 */
-	for (j = 0; j < 2; j++) {
+	for (int j = 0; j < 2; j++) {
 		sfile[j] = nfile[j] + pref;
 		slen[j] = nlen[j] - pref - suff;
-		for (i = 0; i <= slen[j]; i++)
+		for (int i = 0; i <= slen[j]; i++)
 			sfile[j][i].serial = i;
 		qsort(sfile[j] + 1, slen[j], sizeof(*sfile[j]), line_compar);
 	}
@@ -502,7 +494,7 @@ start:
 	free(nfile[1]);
 
 	class = xmalloc((slen[0] + 1) * sizeof(class[0]));
-	for (i = 1; i <= slen[0]; i++) /* Unsorting */
+	for (int i = 1; i <= slen[0]; i++) /* Unsorting */
 		class[sfile[0][i].serial] = sfile[0][i].value;
 	free(nfile[0]);
 #else
@@ -520,7 +512,7 @@ start:
 	 * are initialized with 0 (no matches), so that function stone can
 	 * then assign them their right values
 	 */
-	for (i = 0, delta = nlen[1] - nlen[0]; i <= nlen[0]; i++)
+	for (int i = 0, delta = nlen[1] - nlen[0]; i <= nlen[0]; i++)
 		J[i] = i <= pref            ?  i :
 		       i > (nlen[0] - suff) ? (i + delta) : 0;
 	/* Here the magic is performed */
@@ -534,14 +526,14 @@ start:
 	 * which, due to limitations intrinsic to any hashing algorithm,
 	 * are different but ended up confounded as the same
 	 */
-	for (i = 1; i <= nlen[0]; i++) {
+	for (int i = 1; i <= nlen[0]; i++) {
 		if (!J[i])
 			continue;
 
 		seek_ft(&ft[0], ix[0][i - 1]);
 		seek_ft(&ft[1], ix[1][J[i] - 1]);
 
-		for (j = J[i]; i <= nlen[0] && J[i] == j; i++, j++) {
+		for (int j = J[i]; i <= nlen[0] && J[i] == j; i++, j++) {
 			token_t tok0 = 0, tok1 = 0;
 			do {
 				tok0 = read_token(&ft[0], tok0);
@@ -563,18 +555,13 @@ static bool diff(FILE* fp[2], char *file[2])
 {
 	int nlen[2];
 	off_t *ix[2];
-	FILE_and_pos_t ft[2];
+	FILE_and_pos_t ft[2] = { { fp[0] }, { fp[1] } };
+	int *J = create_J(ft, nlen, ix);
+
+	bool anychange = false;
 	typedef struct { int a, b; } vec_t[2];
 	vec_t *vec = NULL;
-	int i = 1, j, k, idx = -1;
-	bool anychange = false;
-	int *J;
-
-	ft[0].ft_fp = fp[0];
-	ft[1].ft_fp = fp[1];
-	/* note that ft[i].ft_pos is unintitalized, create_J()
-	 * must not assume otherwise */
-	J = create_J(ft, nlen, ix);
+	int i = 1, idx = -1;
 
 	do {
 		bool nonempty = false;
@@ -609,8 +596,8 @@ static bool diff(FILE* fp[2], char *file[2])
 					break;
 				}
 
-				for (j = 0; j < 2; j++)
-					for (k = v[j].a; k < v[j].b; k++)
+				for (int j = 0; j < 2; j++)
+					for (int k = v[j].a; k < v[j].b; k++)
 						nonempty |= (ix[j][k+1] - ix[j][k] != 1);
 
 				vec = xrealloc_vector(vec, 6, ++idx);
@@ -625,7 +612,6 @@ static bool diff(FILE* fp[2], char *file[2])
 		if (idx < 0 || ((option_mask32 & FLAG(B)) && !nonempty))
 			goto cont;
 		if (!(option_mask32 & FLAG(q))) {
-			int lowa;
 			vec_t span, *cvp = vec;
 
 			if (!anychange) {
@@ -635,7 +621,7 @@ static bool diff(FILE* fp[2], char *file[2])
 			}
 
 			printf("@@");
-			for (j = 0; j < 2; j++) {
+			for (int j = 0; j < 2; j++) {
 				int a = span[j].a = MAX(1, (*cvp)[j].a - opt_U_context);
 				int b = span[j].b = MIN(nlen[j], vec[idx][j].b + opt_U_context);
 
@@ -649,12 +635,12 @@ static bool diff(FILE* fp[2], char *file[2])
 			 * Output changes in "unified" diff format--the old and new lines
 			 * are printed together.
 			 */
-			for (lowa = span[0].a; ; lowa = (*cvp++)[0].b + 1) {
+			for (int lowa = span[0].a; ; lowa = (*cvp++)[0].b + 1) {
 				bool end = cvp > &vec[idx];
 				fetch(&ft[0], ix[0], lowa, end ? span[0].b : (*cvp)[0].a - 1, ' ');
 				if (end)
 					break;
-				for (j = 0; j < 2; j++)
+				for (int j = 0; j < 2; j++)
 					fetch(&ft[j], ix[j], (*cvp)[j].a, (*cvp)[j].b, j ? '+' : '-');
 			}
 		}
@@ -674,9 +660,9 @@ static int diffreg(char *file[2])
 {
 	FILE *fp[2] = { stdin, stdin };
 	bool binary = false, differ = false;
-	int status = STATUS_SAME, i;
+	int status = STATUS_SAME;
 
-	for (i = 0; i < 2; i++) {
+	for (int i = 0; i < 2; i++) {
 		int fd = open_or_warn_stdin(file[i]);
 		if (fd == -1)
 			goto out;
@@ -685,8 +671,9 @@ static int diffreg(char *file[2])
 		 */
 		if (lseek(fd, 0, SEEK_SET) == -1 && errno == ESPIPE) {
 			char name[] = "/tmp/difXXXXXX";
-			int fd_tmp = xmkstemp(name);
-
+			int fd_tmp = mkstemp(name);
+			if (fd_tmp < 0)
+				bb_perror_msg_and_die("mkstemp");
 			unlink(name);
 			if (bb_copyfd_eof(fd, fd_tmp) < 0)
 				xfunc_die();
@@ -701,7 +688,7 @@ static int diffreg(char *file[2])
 		const size_t sz = COMMON_BUFSIZE / 2;
 		char *const buf0 = bb_common_bufsiz1;
 		char *const buf1 = buf0 + sz;
-		int j, k;
+		int i, j;
 		i = fread(buf0, 1, sz, fp[0]);
 		j = fread(buf1, 1, sz, fp[1]);
 		if (i != j) {
@@ -710,7 +697,7 @@ static int diffreg(char *file[2])
 		}
 		if (i == 0)
 			break;
-		for (k = 0; k < i; k++) {
+		for (int k = 0; k < i; k++) {
 			if (!buf0[k] || !buf1[k])
 				binary = true;
 			if (buf0[k] != buf1[k])
@@ -760,11 +747,9 @@ static int FAST_FUNC add_to_dirlist(const char *filename,
 		void *userdata, int depth UNUSED_PARAM)
 {
 	struct dlist *const l = userdata;
-	const char *file = filename + l->len;
-	while (*file == '/')
-		file++;
 	l->dl = xrealloc_vector(l->dl, 6, l->e);
-	l->dl[l->e] = xstrdup(file);
+	/* + 1 skips "/" after dirname */
+	l->dl[l->e] = xstrdup(filename + l->len + 1);
 	l->e++;
 	return TRUE;
 }
@@ -780,39 +765,18 @@ static int FAST_FUNC skip_dir(const char *filename,
 		add_to_dirlist(filename, sb, userdata, depth);
 		return SKIP;
 	}
-	if (!(option_mask32 & FLAG(N))) {
-		/* -r without -N: no need to recurse into dirs
-		 * which do not exist on the "other side".
-		 * Testcase: diff -r /tmp /
-		 * (it would recurse deep into /proc without this code) */
-		struct dlist *const l = userdata;
-		filename += l->len;
-		if (filename[0]) {
-			struct stat osb;
-			char *othername = concat_path_file(G.other_dir, filename);
-			int r = stat(othername, &osb);
-			free(othername);
-			if (r != 0 || !S_ISDIR(osb.st_mode)) {
-				/* other dir doesn't have similarly named
-				 * directory, don't recurse */
-				return SKIP;
-			}
-		}
-	}
 	return TRUE;
 }
 
 static void diffdir(char *p[2], const char *s_start)
 {
 	struct dlist list[2];
-	int i;
 
 	memset(&list, 0, sizeof(list));
-	for (i = 0; i < 2; i++) {
+	for (int i = 0; i < 2; i++) {
 		/*list[i].s = list[i].e = 0; - memset did it */
 		/*list[i].dl = NULL; */
 
-		G.other_dir = p[1 - i];
 		/* We need to trim root directory prefix.
 		 * Using list.len to specify its length,
 		 * add_to_dirlist will remove it. */
@@ -851,7 +815,7 @@ static void diffdir(char *p[2], const char *s_start)
 		else {
 			char *fullpath[2], *path[2]; /* if -N */
 
-			for (i = 0; i < 2; i++) {
+			for (int i = 0; i < 2; i++) {
 				if (pos == 0 || i == k) {
 					path[i] = fullpath[i] = concat_path_file(p[i], dp[i]);
 					stat(fullpath[i], &stb[i]);
@@ -919,7 +883,7 @@ static const char diff_longopts[] ALIGN1 =
 int diff_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int diff_main(int argc UNUSED_PARAM, char **argv)
 {
-	int gotstdin = 0, i;
+	int gotstdin = 0;
 	char *file[2], *s_start = NULL;
 	llist_t *L_arg = NULL;
 
@@ -936,7 +900,7 @@ int diff_main(int argc UNUSED_PARAM, char **argv)
 	while (L_arg)
 		label[!!label[0]] = llist_pop(&L_arg);
 	xfunc_error_retval = 2;
-	for (i = 0; i < 2; i++) {
+	for (int i = 0; i < 2; i++) {
 		file[i] = argv[i];
 		/* Compat: "diff file name_which_doesnt_exist" exits with 2 */
 		if (LONE_DASH(file[i])) {
