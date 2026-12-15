@@ -1,3 +1,4 @@
+# DO NOT EDIT. This file is generated from Config.src
 #
 # For a description of the syntax of this configuration file,
 # see scripts/kbuild/config-language.txt.
@@ -7,7 +8,7 @@ menu "Finding Utilities"
 
 config FIND
 	bool "find"
-	default n
+	default y
 	help
 	  find is used to search your system to find specified files.
 
@@ -60,11 +61,11 @@ config FEATURE_FIND_XDEV
 	  This option allows find to restrict searches to a single filesystem.
 
 config FEATURE_FIND_MAXDEPTH
-	bool "Enable -maxdepth N"
+	bool "Enable -mindepth N and -maxdepth N"
 	default y
 	depends on FIND
 	help
-	  This option enables -maxdepth N option.
+	  This option enables -mindepth N and -maxdepth N option.
 
 config FEATURE_FIND_NEWER
 	bool "Enable -newer: compare file modification times"
@@ -72,7 +73,7 @@ config FEATURE_FIND_NEWER
 	depends on FIND
 	help
 	  Support the 'find -newer' option for finding any files which have
-	  a modified time that is more recent than the specified FILE.
+	  modification time that is more recent than the specified FILE.
 
 config FEATURE_FIND_INUM
 	bool "Enable -inum: inode number matching"
@@ -143,7 +144,7 @@ config FEATURE_FIND_PRUNE
 
 config FEATURE_FIND_DELETE
 	bool "Enable -delete: delete files/dirs"
-	default n
+	default y
 	depends on FIND && FEATURE_FIND_DEPTH
 	help
 	  Support the 'find -delete' option for deleting files and directories.
@@ -171,9 +172,15 @@ config FEATURE_FIND_CONTEXT
 	help
 	  Support the 'find -context' option for matching security context.
 
+config FEATURE_FIND_LINKS
+	bool "Enable -links: link count matching"
+	default y
+	depends on FIND
+	help
+	  Support the 'find -links' option for matching number of links.
 config GREP
 	bool "grep"
-	default n
+	default y
 	help
 	  grep is used to search files for a specified pattern.
 
@@ -203,17 +210,16 @@ config FEATURE_GREP_CONTEXT
 	  Print the specified number of leading (-B) and/or trailing (-A)
 	  context surrounding our matching lines.
 	  Print the specified number of context lines (-C).
-
 config XARGS
 	bool "xargs"
-	default n
+	default y
 	help
 	  xargs is used to execute a specified command for
 	  every item from standard input.
 
 config FEATURE_XARGS_SUPPORT_CONFIRMATION
 	bool "Enable -p: prompt and confirmation"
-	default n
+	default y
 	depends on XARGS
 	help
 	  Support -p: prompt the user whether to run each command
@@ -221,14 +227,14 @@ config FEATURE_XARGS_SUPPORT_CONFIRMATION
 
 config FEATURE_XARGS_SUPPORT_QUOTES
 	bool "Enable single and double quotes and backslash"
-	default n
+	default y
 	depends on XARGS
 	help
 	  Support quoting in the input.
 
 config FEATURE_XARGS_SUPPORT_TERMOPT
 	bool "Enable -x: exit if -s or -n is exceeded"
-	default n
+	default y
 	depends on XARGS
 	help
 	  Support -x: exit if the command size (see the -s or -n option)
@@ -236,7 +242,7 @@ config FEATURE_XARGS_SUPPORT_TERMOPT
 
 config FEATURE_XARGS_SUPPORT_ZERO_TERM
 	bool "Enable -0: NUL-terminated input"
-	default n
+	default y
 	depends on XARGS
 	help
 	  Support -0: input items are terminated by a NUL character
