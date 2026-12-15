@@ -7,7 +7,7 @@
  * Loosely based on original busybox unzip applet by Laurence Anderson.
  * All options and features should work in this version.
  *
- * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
+ * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
 
 /* For reference see
@@ -19,8 +19,20 @@
  * Zip64 + other methods
  */
 
+//usage:#define unzip_trivial_usage
+//usage:       "[-opts[modifiers]] FILE[.zip] [LIST] [-x XLIST] [-d DIR]"
+//usage:#define unzip_full_usage "\n\n"
+//usage:       "Extract files from ZIP archives\n"
+//usage:     "\n	-l	List archive contents (with -q for short form)"
+//usage:     "\n	-n	Never overwrite files (default)"
+//usage:     "\n	-o	Overwrite"
+//usage:     "\n	-p	Send output to stdout"
+//usage:     "\n	-q	Quiet"
+//usage:     "\n	-x XLST	Exclude these files"
+//usage:     "\n	-d DIR	Extract files into DIR"
+
 #include "libbb.h"
-#include "unarchive.h"
+#include "archive.h"
 
 enum {
 #if BB_BIG_ENDIAN
@@ -359,7 +371,6 @@ int unzip_main(int argc, char **argv)
 
 			default:
 				bb_show_usage();
-
 			}
 			break;
 
