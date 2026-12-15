@@ -1904,11 +1904,7 @@ int mount_main(int argc UNUSED_PARAM, char **argv)
 	}
 
 	// Open either fstab or mtab
-#ifdef HND_ROUTER
-	fstabname = "/rom/etc/fstab";
-#else
 	fstabname = "/etc/fstab";
-#endif
 	if (i & MS_REMOUNT) {
 		// WARNING. I am not sure this matches util-linux's
 		// behavior. It's possible util-linux does not
