@@ -7,9 +7,9 @@
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
 //config:config HWCLOCK
-//config:	bool "hwclock (5.8 kb)"
+//config:	bool "hwclock (5.9 kb)"
 //config:	default y
-//config:	select PLATFORM_LINUX
+//config:	select LONG_OPTS
 //config:	help
 //config:	The hwclock utility is used to read and set the hardware clock
 //config:	on a system. This is primarily used to set the current time on
@@ -36,6 +36,19 @@
 /* After libbb.h, since it needs sys/types.h on some systems */
 #include <sys/utsname.h>
 #include "rtc_.h"
+
+
+//musl has no __MUSL__ or similar define to check for,
+//but its <sys/types.h> has these lines:
+// #define __NEED_fsblkcnt_t
+// #define __NEED_fsfilcnt_t
+#if defined(__linux__) && defined(__NEED_fsblkcnt_t) && defined(__NEED_fsfilcnt_t)
+# define LIBC_IS_MUSL 1
+# include <sys/syscall.h>
+#else
+# define LIBC_IS_MUSL 0
+#endif
+
 
 /* diff code is disabled: it's not sys/hw clock diff, it's some useless
  * "time between hwclock was started and we saw CMOS tick" quantity.
@@ -67,7 +80,7 @@ static time_t read_rtc(const char **pp_rtcname, struct timeval *sys_tv, int utc)
 		int before = tm_time.tm_sec;
 		while (1) {
 			rtc_read_tm(&tm_time, fd);
-			gettimeofday(sys_tv, NULL);
+			xgettimeofday(sys_tv);
 			if (before != (int)tm_time.tm_sec)
 				break;
 		}
@@ -117,22 +130,72 @@ static void show_clock(const char **pp_rtcname, int utc)
 #endif
 }
 
+static void set_kernel_tz(const struct timezone *tz)
+{
+#if LIBC_IS_MUSL
+	/* musl libc does not pass tz argument to syscall
+	 * because "it's deprecated by POSIX, therefore it's fine
+	 * if we gratuitously break stuff" :(
+	 */
+#if !defined(SYS_settimeofday) && defined(SYS_settimeofday_time32)
+# define SYS_settimeofday SYS_settimeofday_time32
+#endif
+	int ret = syscall(SYS_settimeofday, NULL, tz);
+#else
+	int ret = settimeofday(NULL, tz);
+#endif
+	if (ret)
+		bb_simple_perror_msg_and_die("settimeofday");
+}
+
+/*
+ * At system boot, kernel may set system time from RTC,
+ * but it knows nothing about timezones. If RTC is in local time,
+ * then system time is wrong - it is offset by timezone.
+ * --systz option corrects system time if RTC is in local time,
+ * and (always) sets in-kernel timezone.
+ * (Unlike --hctosys, it does not read the RTC).
+ *
+ * util-linux's code has this comment:
+ *  RTC   | settimeofday calls
+ *  ------|-------------------------------------------------
+ *  Local | 1st) warps system time*, sets PCIL* and kernel tz
+ *  UTC   | 1st) locks warp_clock 2nd) sets kernel tz
+ *               * only on first call after boot
+ * (PCIL is "persistent_clock_is_local" kernel internal flag,
+ * it makes kernel save RTC in local time, not UTC.)
+ */
+static void set_kernel_timezone_and_clock(int utc, const struct timeval *hctosys)
+{
+	time_t cur;
+	struct tm *broken;
+	struct timezone tz = { 0 };
+
+	/* if --utc, prevent kernel's warp_clock() with a dummy call */
+	if (utc)
+		set_kernel_tz(&tz);
+
+	/* Set kernel's timezone offset based on userspace one */
+//It's tempting to call tzset() and use libc global "timezone" variable
+//...but it does NOT include DST shift (IOW: it's WRONG, usually by one hour,
+//if DST is in effect!) Thus this ridiculous dance:
+	cur = time(NULL);
+	broken = localtime(&cur);
+	tz.tz_minuteswest = -broken->tm_gmtoff / 60;
+	/*tz.tz_dsttime = 0; already is */
+	set_kernel_tz(&tz); /* MIGHT warp_clock() if 1st call since boot */
+
+	if (hctosys) /* it's --hctosys: set time too */
+		xsettimeofday(hctosys);
+}
+
 static void to_sys_clock(const char **pp_rtcname, int utc)
 {
 	struct timeval tv;
-	struct timezone tz;
-
-	tz.tz_minuteswest = timezone/60;
-	/* ^^^ used to also subtract 60*daylight, but it's wrong:
-	 * daylight!=0 means "this timezone has some DST
-	 * during the year", not "DST is in effect now".
-	 */
-	tz.tz_dsttime = 0;
 
 	tv.tv_sec = read_rtc(pp_rtcname, NULL, utc);
 	tv.tv_usec = 0;
-	if (settimeofday(&tv, &tz))
-		bb_perror_msg_and_die("settimeofday");
+	return set_kernel_timezone_and_clock(utc, &tv);
 }
 
 static void from_sys_clock(const char **pp_rtcname, int utc)
@@ -143,7 +206,7 @@ static void from_sys_clock(const char **pp_rtcname, int utc)
 	int rtc;
 
 	rtc = rtc_xopen(pp_rtcname, O_WRONLY);
-	gettimeofday(&tv, NULL);
+	xgettimeofday(&tv);
 	/* Prepare tm_time */
 	if (sizeof(time_t) == sizeof(tv.tv_sec)) {
 		if (utc)
@@ -191,7 +254,7 @@ static void from_sys_clock(const char **pp_rtcname, int utc)
 		unsigned rem_usec;
 		time_t t;
 
-		gettimeofday(&tv, NULL);
+		xgettimeofday(&tv);
 
 		t = tv.tv_sec;
 		rem_usec = 1000000 - tv.tv_usec;
@@ -212,7 +275,7 @@ static void from_sys_clock(const char **pp_rtcname, int utc)
 		}
 
 		/* gmtime/localtime took some time, re-get cur time */
-		gettimeofday(&tv, NULL);
+		xgettimeofday(&tv);
 
 		if (tv.tv_sec < t /* we are still in old second */
 		 || (tv.tv_sec == t && tv.tv_usec < adj) /* not too far into next second */
@@ -258,111 +321,178 @@ static void from_sys_clock(const char **pp_rtcname, int utc)
 		close(rtc);
 }
 
-/*
- * At system boot, kernel may set system time from RTC,
- * but it knows nothing about timezones. If RTC is in local time,
- * then system time is wrong - it is offset by timezone.
- * This option corrects system time if RTC is in local time,
- * and (always) sets in-kernel timezone.
- *
- * This is an alternate option to --hctosys that does not read the
- * hardware clock.
- */
-static void set_system_clock_timezone(int utc)
+static uint64_t resolve_rtc_param_alias(const char *alias)
 {
-	struct timeval tv;
-	struct tm *broken;
-	struct timezone tz;
+	int n;
 
-	gettimeofday(&tv, NULL);
-	broken = localtime(&tv.tv_sec);
-	tz.tz_minuteswest = timezone / 60;
-	if (broken->tm_isdst > 0)
-		tz.tz_minuteswest -= 60;
-	tz.tz_dsttime = 0;
-	gettimeofday(&tv, NULL);
-	if (!utc)
-		tv.tv_sec += tz.tz_minuteswest * 60;
-	if (settimeofday(&tv, &tz))
-		bb_perror_msg_and_die("settimeofday");
+	BUILD_BUG_ON(RTC_PARAM_FEATURES != 0
+		|| RTC_PARAM_CORRECTION != 1
+		|| RTC_PARAM_BACKUP_SWITCH_MODE != 2
+	);
+	n = index_in_strings(
+		"features"   "\0"
+		"correction" "\0"
+		"bsm"        "\0"
+		, alias);
+	if (n >= 0)
+		return n;
+	return xstrtoull(alias, 0);
 }
 
+static void get_rtc_param(const char **pp_rtcname, const char *rtc_param)
+{
+	int rtc;
+	struct rtc_param param;
+
+	param.param = resolve_rtc_param_alias(rtc_param);
+
+	rtc = rtc_xopen(pp_rtcname, O_RDONLY);
+
+	xioctl(rtc, RTC_PARAM_GET, &param);
+
+	printf("The RTC parameter 0x%llx is set to 0x%llx.\n",
+		(unsigned long long) param.param, (unsigned long long) param.uvalue);
+
+	if (ENABLE_FEATURE_CLEAN_UP)
+		close(rtc);
+}
+
+static void set_rtc_param(const char **pp_rtcname, char *rtc_param)
+{
+	int rtc;
+	struct rtc_param param;
+	char *eq;
+
+	/* handle param name */
+	eq = strchr(rtc_param, '=');
+	if (!eq)
+		bb_simple_error_msg_and_die("expected <param>=<value>");
+	*eq = '\0';
+	param.param = resolve_rtc_param_alias(rtc_param);
+	*eq = '=';
+
+	/* handle param value */
+	param.uvalue = xstrtoull(eq + 1, 0);
+
+	rtc = rtc_xopen(pp_rtcname, O_WRONLY);
+
+	printf("The RTC parameter 0x%llx will be set to 0x%llx.\n",
+		(unsigned long long) param.param, (unsigned long long) param.uvalue);
+
+	xioctl(rtc, RTC_PARAM_SET, &param);
+
+	if (ENABLE_FEATURE_CLEAN_UP)
+		close(rtc);
+}
+
+// hwclock from util-linux 2.36.1
+// hwclock [function] [option...]
+//Functions:
+// -r, --show           display the RTC time
+//     --get            display drift corrected RTC time
+//     --set            set the RTC according to --date
+// -s, --hctosys        set the system time from the RTC
+// -w, --systohc        set the RTC from the system time
+//     --systz          send timescale configurations to the kernel
+// -a, --adjust         adjust the RTC to account for systematic drift
+//     --predict        predict the drifted RTC time according to --date
+//Options:
+// -u, --utc            the RTC timescale is UTC
+// -l, --localtime      the RTC timescale is Local
+// -f, --rtc <file>     use an alternate file to /dev/rtc0
+//     --directisa      use the ISA bus instead of /dev/rtc0 access
+//     --date <time>    date/time input for --set and --predict
+//     --delay <sec>    delay used when set new RTC time
+//     --update-drift   update the RTC drift factor
+//     --noadjfile      do not use /etc/adjtime
+//     --adjfile <file> use an alternate file to /etc/adjtime
+//     --test           dry run; implies --verbose
+// -v, --verbose        display more details
+
 //usage:#define hwclock_trivial_usage
-//usage:	IF_LONG_OPTS(
-//usage:       "[-r|--show] [-s|--hctosys] [-w|--systohc] [--systz]"
-//usage:       " [--localtime] [-u|--utc]"
-//usage:       " [-f|--rtc FILE]"
-//usage:	)
-//usage:	IF_NOT_LONG_OPTS(
-//usage:       "[-r] [-s] [-w] [-t] [-l] [-u] [-f FILE]"
-//usage:	)
+//usage:       "[-ul] [-f DEV] [-s|-w|--systz|--param-get PARAM|--param-set PARAM=VAL]"
 //usage:#define hwclock_full_usage "\n\n"
-//usage:       "Query and set hardware clock (RTC)\n"
-//usage:     "\n	-r	Show hardware clock time"
-//usage:     "\n	-s	Set system time from hardware clock"
-//usage:     "\n	-w	Set hardware clock from system time"
-//usage:	IF_LONG_OPTS(
+//usage:       "Show or set hardware clock (RTC)\n"
+//usage:     "\n	-f DEV	Use this device (e.g. /dev/rtc2)"
+//usage:     "\n	-u	Assume RTC is kept in UTC"
+//usage:     "\n	-l	Assume RTC is kept in local time"
+//usage:     "\n		(if neither is given, read from "ADJTIME_PATH")"
+///////:     "\n	-r	Show RTC time"
+///////-r is default, don't bother showing it in help
+//usage:     "\n	-s	Set system time from RTC"
+//usage:     "\n	-w	Set RTC from system time"
 //usage:     "\n	--systz	Set in-kernel timezone, correct system time"
-//usage:	)
-//usage:     "\n		if hardware clock is in local time"
-//usage:     "\n	-u	Assume hardware clock is kept in UTC"
-//usage:	IF_LONG_OPTS(
-//usage:     "\n	--localtime	Assume hardware clock is kept in local time"
-//usage:	)
-//usage:     "\n	-f FILE	Use specified device (e.g. /dev/rtc2)"
-
-//TODO: get rid of incompatible -t and -l aliases to --systz and --localtime
-
-#define HWCLOCK_OPT_LOCALTIME   0x01
-#define HWCLOCK_OPT_UTC         0x02
-#define HWCLOCK_OPT_SHOW        0x04
-#define HWCLOCK_OPT_HCTOSYS     0x08
-#define HWCLOCK_OPT_SYSTOHC     0x10
-#define HWCLOCK_OPT_SYSTZ       0x20
-#define HWCLOCK_OPT_RTCFILE     0x40
+//usage:     "\n		if RTC is kept in local time"
+//usage:     "\n	--param-get PARAM	Get RTC parameter"
+//usage:     "\n	--param-set PARAM=VAL	Set RTC parameter"
 
 int hwclock_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int hwclock_main(int argc UNUSED_PARAM, char **argv)
 {
 	const char *rtcname = NULL;
-	unsigned opt;
+	char *param;
+	unsigned opt, exclusive;
 	int utc;
-
-#if ENABLE_LONG_OPTS
+#define OPT_LOCALTIME   (1 << 0)
+#define OPT_UTC         (1 << 1)
+#define OPT_RTCFILE     (1 << 2)
+#define OPT_SHOW        (1 << 3)
+#define OPT_HCTOSYS     (1 << 4)
+#define OPT_SYSTOHC     (1 << 5)
+#define OPT_PARAM_GET   (1 << 6)
+#define OPT_PARAM_SET   (1 << 7)
+//#define OPT_VERBOSE   (1 << 8) UNUSED
+#define OPT_SYSTZ       (1 << 9)
 	static const char hwclock_longopts[] ALIGN1 =
-		"localtime\0" No_argument "l" /* short opt is non-standard */
+		"localtime\0" No_argument "l"
 		"utc\0"       No_argument "u"
+		"rtc\0"       Required_argument "f"
 		"show\0"      No_argument "r"
 		"hctosys\0"   No_argument "s"
 		"systohc\0"   No_argument "w"
-		"systz\0"     No_argument "t" /* short opt is non-standard */
-		"rtc\0"       Required_argument "f"
+		"param-get\0" Required_argument "\xfd" /* no short equivalent */
+		"param-set\0" Required_argument "\xfe" /* no short equivalent */
+		"systz\0"     No_argument "\xff" /* no short equivalent */
 		;
-#endif
-
-	/* Initialize "timezone" (libc global variable) */
-	tzset();
-
 	opt = getopt32long(argv,
-		"^lurswtf:" "\0" "r--wst:w--rst:s--wrt:t--rsw:l--u:u--l",
+		"^""luf:rsw\xfd:\xfe:v" /* -v is accepted and ignored */
+		"\0"
+		"l--u:u--l",
 		hwclock_longopts,
-		&rtcname
+		&rtcname,
+		&param,
+		&param
 	);
+#if 0 //DEBUG
+	bb_error_msg("opt:0x%x", opt);
+	if (opt & OPT_PARAM_GET) bb_error_msg("OPT_PARAM_GET %s", param);
+	if (opt & OPT_PARAM_SET) bb_error_msg("OPT_PARAM_SET %s", param);
+	if (opt & OPT_SYSTZ    ) bb_error_msg("OPT_SYSTZ");
+	return 0;
+#endif
+	/* All options apart from -luf are exclusive, enforce */
+	exclusive = opt >> 3;
+	if ((exclusive - 1) & exclusive) /* more than one bit set? */
+		bb_show_usage();
 
-	/* If -u or -l wasn't given check if we are using utc */
-	if (opt & (HWCLOCK_OPT_UTC | HWCLOCK_OPT_LOCALTIME))
-		utc = (opt & HWCLOCK_OPT_UTC);
+	/* If -u or -l wasn't given, check if we are using utc */
+	if (opt & (OPT_UTC | OPT_LOCALTIME))
+		utc = (opt & OPT_UTC);
 	else
 		utc = rtc_adjtime_is_utc();
 
-	if (opt & HWCLOCK_OPT_HCTOSYS)
+	if (opt & OPT_HCTOSYS)
 		to_sys_clock(&rtcname, utc);
-	else if (opt & HWCLOCK_OPT_SYSTOHC)
+	else if (opt & OPT_SYSTOHC)
 		from_sys_clock(&rtcname, utc);
-	else if (opt & HWCLOCK_OPT_SYSTZ)
-		set_system_clock_timezone(utc);
+	else if (opt & OPT_SYSTZ)
+		set_kernel_timezone_and_clock(utc, NULL);
+	else if (opt & OPT_PARAM_GET)
+		get_rtc_param(&rtcname, param);
+	else if (opt & OPT_PARAM_SET)
+		set_rtc_param(&rtcname, param);
 	else
-		/* default HWCLOCK_OPT_SHOW */
+		/* default OPT_SHOW */
 		show_clock(&rtcname, utc);
 
 	return 0;

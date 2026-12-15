@@ -7,9 +7,8 @@
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
 //config:config VCONFIG
-//config:	bool "vconfig (2.5 kb)"
+//config:	bool "vconfig (2.6 kb)"
 //config:	default y
-//config:	select PLATFORM_LINUX
 //config:	help
 //config:	Creates, removes, and configures VLAN interfaces
 
@@ -21,12 +20,12 @@
 //usage:       "COMMAND [OPTIONS]"
 //usage:#define vconfig_full_usage "\n\n"
 //usage:       "Create and remove virtual ethernet devices\n"
-//usage:     "\n	add		IFACE VLAN_ID"
-//usage:     "\n	rem		VLAN_NAME"
-//usage:     "\n	set_flag	IFACE 0|1 VLAN_QOS"
-//usage:     "\n	set_egress_map	VLAN_NAME SKB_PRIO VLAN_QOS"
-//usage:     "\n	set_ingress_map	VLAN_NAME SKB_PRIO VLAN_QOS"
-//usage:     "\n	set_name_type	NAME_TYPE"
+//usage:     "\n	add IFACE VLAN_ID"
+//usage:     "\n	rem VLAN_NAME"
+//usage:     "\n	set_flag IFACE 0|1 VLAN_QOS"
+//usage:     "\n	set_egress_map VLAN_NAME SKB_PRIO VLAN_QOS"
+//usage:     "\n	set_ingress_map VLAN_NAME SKB_PRIO VLAN_QOS"
+//usage:     "\n	set_name_type NAME_TYPE"
 
 #include "libbb.h"
 #include <net/if.h>

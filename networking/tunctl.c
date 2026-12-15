@@ -12,7 +12,6 @@
 //config:config TUNCTL
 //config:	bool "tunctl (6.4 kb)"
 //config:	default y
-//config:	select PLATFORM_LINUX
 //config:	help
 //config:	tunctl creates or deletes tun devices.
 //config:
@@ -29,16 +28,16 @@
 //kbuild:lib-$(CONFIG_TUNCTL) += tunctl.o
 
 //usage:#define tunctl_trivial_usage
-//usage:       "[-f device] ([-t name] | -d name)" IF_FEATURE_TUNCTL_UG(" [-u owner] [-g group] [-b]")
+//usage:       "[-f DEVICE] [-t NAME | -d NAME]" IF_FEATURE_TUNCTL_UG(" [-u USER] [-g GRP] [-b]")
 //usage:#define tunctl_full_usage "\n\n"
-//usage:       "Create or delete tun interfaces\n"
-//usage:     "\n	-f name		tun device (/dev/net/tun)"
-//usage:     "\n	-t name		Create iface 'name'"
-//usage:     "\n	-d name		Delete iface 'name'"
+//usage:       "Create or delete TUN/TAP interfaces\n"
+//usage:     "\n	-f DEV	TUN device (default /dev/net/tun)"
+//usage:     "\n	-t NAME	Create iface (default: tapN)"
+//usage:     "\n	-d NAME	Delete iface"
 //usage:	IF_FEATURE_TUNCTL_UG(
-//usage:     "\n	-u owner	Set iface owner"
-//usage:     "\n	-g group	Set iface group"
-//usage:     "\n	-b		Brief output"
+//usage:     "\n	-u USER	Set iface owner"
+//usage:     "\n	-g GRP	Set iface group"
+//usage:     "\n	-b	Brief output"
 //usage:	)
 //usage:
 //usage:#define tunctl_example_usage
@@ -125,8 +124,7 @@ int tunctl_main(int argc UNUSED_PARAM, char **argv)
 	if (opts & OPT_b) {
 		puts(ifr.ifr_name);
 	} else {
-		printf("Set '%s' %spersistent", ifr.ifr_name, "");
-		printf(" and owned by uid %ld", user);
+		printf("Set '%s' persistent and owned by uid %ld", ifr.ifr_name, user);
 		if (group != -1)
 			printf(" gid %ld", group);
 		bb_putchar('\n');
