@@ -4,17 +4,8 @@
  *
  * Copyright (C) 2004, Glenn McGrath
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under the GPL v2, see the file LICENSE in this tarball.
  */
-
-//usage:#define seq_trivial_usage
-//usage:       "[-w] [-s SEP] [FIRST [INC]] LAST"
-//usage:#define seq_full_usage "\n\n"
-//usage:       "Print numbers from FIRST to LAST, in steps of INC.\n"
-//usage:       "FIRST, INC default to 1.\n"
-//usage:     "\n	-w	Pad to last with leading zeros"
-//usage:     "\n	-s SEP	String separator"
-
 #include "libbb.h"
 
 /* This is a NOFORK applet. Be very careful! */
@@ -95,8 +86,7 @@ int seq_main(int argc, char **argv)
 	v = first;
 	n = 0;
 	while (increment >= 0 ? v <= last : v >= last) {
-		if (printf("%s%0*.*f", sep, width, frac_part, v) < 0)
-			break; /* I/O error, bail out (yes, this really happens) */
+		printf("%s%0*.*f", sep, width, frac_part, v);
 		sep = opt_s;
 		/* v += increment; - would accumulate floating point errors */
 		n++;
@@ -105,5 +95,5 @@ int seq_main(int argc, char **argv)
 	if (n) /* if while loop executed at least once */
 		bb_putchar('\n');
 
-	return fflush_all();
+	return fflush(stdout);
 }

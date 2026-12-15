@@ -6,18 +6,8 @@
  * Copyright 2006 Rob Landley <rob@landley.net>
  * Copyright 2006 Bernhard Reutner-Fischer <rep.nop@aon.at>
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under GPLv2, see file LICENSE in this tarball for details.
  */
-
-//usage:#define dmesg_trivial_usage
-//usage:       "[-c] [-n LEVEL] [-s SIZE]"
-//usage:#define dmesg_full_usage "\n\n"
-//usage:       "Print or control the kernel ring buffer\n"
-//usage:     "\n	-c		Clear ring buffer after printing"
-//usage:     "\n	-n LEVEL	Set console logging level"
-//usage:     "\n	-s SIZE		Buffer size"
-//usage:     "\n	-r		Print raw message buffer"
-
 #include <sys/klog.h>
 #include "libbb.h"
 
@@ -30,12 +20,11 @@ int dmesg_main(int argc UNUSED_PARAM, char **argv)
 	enum {
 		OPT_c = 1 << 0,
 		OPT_s = 1 << 1,
-		OPT_n = 1 << 2,
-		OPT_r = 1 << 3
+		OPT_n = 1 << 2
 	};
 
 	opt_complementary = "s+:n+"; /* numeric */
-	opts = getopt32(argv, "cs:n:r", &len, &level);
+	opts = getopt32(argv, "cs:n:", &len, &level);
 	if (opts & OPT_n) {
 		if (klogctl(8, NULL, (long) level))
 			bb_perror_msg_and_die("klogctl");
@@ -56,24 +45,20 @@ int dmesg_main(int argc UNUSED_PARAM, char **argv)
 	if (len == 0)
 		return EXIT_SUCCESS;
 
+	/* Skip <#> at the start of lines, and make sure we end with a newline */
 
-	if (ENABLE_FEATURE_DMESG_PRETTY && !(opts & OPT_r)) {
+	if (ENABLE_FEATURE_DMESG_PRETTY) {
 		int last = '\n';
 		int in = 0;
 
-		/* Skip <[0-9]+> at the start of lines */
-		while (1) {
-			if (last == '\n' && buf[in] == '<') {
-				while (buf[in++] != '>' && in < len)
-					;
-			} else {
+		do {
+			if (last == '\n' && buf[in] == '<')
+				in += 3;
+			else {
 				last = buf[in++];
-				putchar(last);
+				bb_putchar(last);
 			}
-			if (in >= len)
-				break;
-		}
-		/* Make sure we end with a newline */
+		} while (in < len);
 		if (last != '\n')
 			bb_putchar('\n');
 	} else {

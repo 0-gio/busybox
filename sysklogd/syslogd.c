@@ -10,53 +10,8 @@
  *
  * Maintainer: Gennady Feldman <gfeldman@gena01.com> as of Mar 12, 2001
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
  */
-
-//usage:#define syslogd_trivial_usage
-//usage:       "[OPTIONS]"
-//usage:#define syslogd_full_usage "\n\n"
-//usage:       "System logging utility\n"
-//usage:	IF_NOT_FEATURE_SYSLOGD_CFG(
-//usage:       "(this version of syslogd ignores /etc/syslog.conf)\n"
-//usage:	)
-//usage:     "\n	-n		Run in foreground"
-//usage:	IF_FEATURE_REMOTE_LOG(
-//usage:     "\n	-R HOST[:PORT]	Log to HOST:PORT (default PORT:514)"
-//usage:     "\n	-L		Log locally and via network (default is network only if -R)"
-//usage:	)
-//usage:	IF_FEATURE_TIMEZONE_LOG(
-//usage:     "\n	-T TIMEZONE	Set time zone"
-//usage:	)
-//usage:	IF_FEATURE_VENDOR_FORMAT_LOG(
-//usage:     "\n	-V VENDOR	Set specifict Vendor required format message in log,like NETGEAR"
-//usage:     "\n	-c LOGCATEGORY	Separate different log message"
-//usage:	)
-//usage:	IF_FEATURE_IPC_SYSLOG(
-/* NB: -Csize shouldn't have space (because size is optional) */
-//usage:     "\n	-C[size_kb]	Log to shared mem buffer (use logread to read it)"
-//usage:	)
-//usage:	IF_FEATURE_KMSG_SYSLOG(
-//usage:     "\n	-K		Log to kernel printk buffer (use dmesg to read it)"
-//usage:	)
-//usage:     "\n	-O FILE		Log to FILE (default:/var/log/messages, stdout if -)"
-//usage:	IF_FEATURE_ROTATE_LOGFILE(
-//usage:     "\n	-s SIZE		Max size (KB) before rotation (default:200KB, 0=off)"
-//usage:     "\n	-b N		N rotated logs to keep (default:1, max=99, 0=purge)"
-//usage:	)
-//usage:     "\n	-l N		Log only messages more urgent than prio N (1-8)"
-//usage:     "\n	-S		Smaller output"
-//usage:	IF_FEATURE_SYSLOGD_DUP(
-//usage:     "\n	-D		Drop duplicates"
-//usage:	)
-//usage:	IF_FEATURE_SYSLOGD_CFG(
-//usage:     "\n	-f FILE		Use FILE as config (default:/etc/syslog.conf)"
-//usage:	)
-/* //usage:  "\n	-m MIN		Minutes between MARK lines (default:20, 0=off)" */
-//usage:
-//usage:#define syslogd_example_usage
-//usage:       "$ syslogd -R masterlog:514\n"
-//usage:       "$ syslogd -R 192.168.1.1:601\n"
 
 /*
  * Done in syslogd_and_logger.c:
@@ -65,14 +20,10 @@
 #define SYSLOG_NAMES_CONST
 #include <syslog.h>
 */
-#ifndef _PATH_LOG
-#define _PATH_LOG	"/dev/log"
-#endif
 
+#include <paths.h>
 #include <sys/un.h>
 #include <sys/uio.h>
-#include <sys/time.h>
-#include <time.h>
 
 #if ENABLE_FEATURE_REMOTE_LOG
 #include <netinet/in.h>
@@ -84,11 +35,7 @@
 #include <sys/shm.h>
 #endif
 
-#if ENABLE_FEATURE_VENDOR_FORMAT_LOG
-#include <sys/sysinfo.h>
-#endif
 
-#define BLOCK_SITE_LOG "/var/log/block-site-messages"
 #define DEBUG 0
 
 /* MARK code is not very useful, is bloat, and broken:
@@ -100,7 +47,7 @@
 #undef SYSLOGD_WRLOCK
 
 enum {
-	MAX_READ = CONFIG_FEATURE_SYSLOGD_READ_BUFFER_SIZE,
+	MAX_READ = 256,
 	DNS_WAIT_SEC = 2 * 60,
 };
 
@@ -111,43 +58,10 @@ struct shbuf_ds {
 	char data[1];   /* data/messages */
 };
 
-#if ENABLE_FEATURE_REMOTE_LOG
-typedef struct {
-	int remoteFD;
-	unsigned last_dns_resolve;
-	len_and_sockaddr *remoteAddr;
-	const char *remoteHostname;
-} remoteHost_t;
-#endif
-
-#if ENABLE_FEATURE_VENDOR_FORMAT_LOG
-static char vendor[32] = "NETGEAR";		/*the default format according to NETGEAR SPEC*/
-static unsigned int logcy = (0x01 << 11) - 1;
-static int regenerate_log_flag = 0;
-#endif
-
-typedef struct logFile_t {
-	const char *path;
-	int fd;
-	time_t last_log_time;
-#if ENABLE_FEATURE_ROTATE_LOGFILE
-#define LOG_DEL_NUM 120
-	unsigned size;
-	uint8_t isRegular;
-#endif
-} logFile_t;
-
-#if ENABLE_FEATURE_SYSLOGD_CFG
-typedef struct logRule_t {
-	uint8_t enabled_facility_priomap[LOG_NFACILITIES];
-	struct logFile_t *file;
-	struct logRule_t *next;
-} logRule_t;
-#endif
-
 /* Allows us to have smaller initializer. Ugly. */
 #define GLOBALS \
-	logFile_t logFile;                      \
+	const char *logFilePath;                \
+	int logFD;                              \
 	/* interval between marks in seconds */ \
 	/*int markInterval;*/                   \
 	/* level of messages to be logged */    \
@@ -157,6 +71,13 @@ IF_FEATURE_ROTATE_LOGFILE( \
 	unsigned logFileSize;                   \
 	/* number of rotated message files */   \
 	unsigned logFileRotate;                 \
+	unsigned curFileSize;                   \
+	smallint isRegular;                     \
+) \
+IF_FEATURE_REMOTE_LOG( \
+	/* udp socket for remote logging */     \
+	int remoteFD;                           \
+	len_and_sockaddr* remoteAddr;           \
 ) \
 IF_FEATURE_IPC_SYSLOG( \
 	int shmid; /* ipc shared memory id */   \
@@ -164,13 +85,6 @@ IF_FEATURE_IPC_SYSLOG( \
 	int shm_size;                           \
 	struct sembuf SMwup[1];                 \
 	struct sembuf SMwdn[3];                 \
-) \
-IF_FEATURE_SYSLOGD_CFG( \
-	logRule_t *log_rules; \
-) \
-IF_FEATURE_KMSG_SYSLOG( \
-	int kmsgfd; \
-	int primask; \
 )
 
 struct init_globals {
@@ -181,11 +95,14 @@ struct globals {
 	GLOBALS
 
 #if ENABLE_FEATURE_REMOTE_LOG
-	llist_t *remoteHosts;
+	unsigned last_dns_resolve;
+	char *remoteAddrStr;
 #endif
+
 #if ENABLE_FEATURE_IPC_SYSLOG
 	struct shbuf_ds *shbuf;
 #endif
+	time_t last_log_time;
 	/* localhost's name. We print only first 64 chars */
 	char *hostname;
 
@@ -201,22 +118,23 @@ struct globals {
 };
 
 static const struct init_globals init_data = {
-	.logFile = {
-		.path = "/var/log/messages",
-		.fd = -1,
-	},
+	.logFilePath = "/var/log/messages",
+	.logFD = -1,
 #ifdef SYSLOGD_MARK
 	.markInterval = 20 * 60,
 #endif
 	.logLevel = 8,
 #if ENABLE_FEATURE_ROTATE_LOGFILE
-	.logFileSize = 50 * 1024,
+	.logFileSize = 200 * 1024,
 	.logFileRotate = 1,
+#endif
+#if ENABLE_FEATURE_REMOTE_LOG
+	.remoteFD = -1,
 #endif
 #if ENABLE_FEATURE_IPC_SYSLOG
 	.shmid = -1,
 	.s_semid = -1,
-	.shm_size = ((CONFIG_FEATURE_IPC_SYSLOG_BUFFER_SIZE)*1024), /* default shm size */
+	.shm_size = ((CONFIG_FEATURE_IPC_SYSLOG_BUFFER_SIZE)*1024), // default shm size
 	.SMwup = { {1, -1, IPC_NOWAIT} },
 	.SMwdn = { {0, 0}, {1, 0}, {1, +1} },
 #endif
@@ -239,238 +157,38 @@ enum {
 	IF_FEATURE_ROTATE_LOGFILE(OPTBIT_rotatecnt  ,)	// -b
 	IF_FEATURE_REMOTE_LOG(    OPTBIT_remotelog  ,)	// -R
 	IF_FEATURE_REMOTE_LOG(    OPTBIT_locallog   ,)	// -L
-	IF_FEATURE_TIMEZONE_LOG(  OPTBIT_timezone   ,)	// -T
-	IF_FEATURE_VENDOR_FORMAT_LOG(  OPTBIT_vendor,)	// -V
-	IF_FEATURE_VENDOR_FORMAT_LOG(  OPTBIT_logcategory,)	// -c
 	IF_FEATURE_IPC_SYSLOG(    OPTBIT_circularlog,)	// -C
 	IF_FEATURE_SYSLOGD_DUP(   OPTBIT_dup        ,)	// -D
-	IF_FEATURE_SYSLOGD_CFG(   OPTBIT_cfg        ,)	// -f
-	IF_FEATURE_KMSG_SYSLOG(   OPTBIT_kmsg       ,)	// -K
 
 	OPT_mark        = 1 << OPTBIT_mark    ,
 	OPT_nofork      = 1 << OPTBIT_nofork  ,
 	OPT_outfile     = 1 << OPTBIT_outfile ,
 	OPT_loglevel    = 1 << OPTBIT_loglevel,
 	OPT_small       = 1 << OPTBIT_small   ,
-	OPT_filesize    = IF_FEATURE_ROTATE_LOGFILE(	(1 << OPTBIT_filesize   )) + 0,
-	OPT_rotatecnt   = IF_FEATURE_ROTATE_LOGFILE(	(1 << OPTBIT_rotatecnt  )) + 0,
-	OPT_remotelog   = IF_FEATURE_REMOTE_LOG(    	(1 << OPTBIT_remotelog  )) + 0,
-	OPT_locallog    = IF_FEATURE_REMOTE_LOG(    	(1 << OPTBIT_locallog   )) + 0,
-	OPT_timezone    = IF_FEATURE_TIMEZONE_LOG(  	(1 << OPTBIT_timezone   )) + 0,
-	OPT_vendor      = IF_FEATURE_VENDOR_FORMAT_LOG(	(1 << OPTBIT_vendor     )) + 0,
-	OPT_logcategory = IF_FEATURE_VENDOR_FORMAT_LOG(	(1 << OPTBIT_logcategory)) + 0,
-	OPT_circularlog = IF_FEATURE_IPC_SYSLOG(    	(1 << OPTBIT_circularlog)) + 0,
-	OPT_dup         = IF_FEATURE_SYSLOGD_DUP(   	(1 << OPTBIT_dup        )) + 0,
-	OPT_cfg         = IF_FEATURE_SYSLOGD_CFG(   	(1 << OPTBIT_cfg        )) + 0,
-	OPT_kmsg        = IF_FEATURE_KMSG_SYSLOG(   	(1 << OPTBIT_kmsg       )) + 0,
+	OPT_filesize    = IF_FEATURE_ROTATE_LOGFILE((1 << OPTBIT_filesize   )) + 0,
+	OPT_rotatecnt   = IF_FEATURE_ROTATE_LOGFILE((1 << OPTBIT_rotatecnt  )) + 0,
+	OPT_remotelog   = IF_FEATURE_REMOTE_LOG(    (1 << OPTBIT_remotelog  )) + 0,
+	OPT_locallog    = IF_FEATURE_REMOTE_LOG(    (1 << OPTBIT_locallog   )) + 0,
+	OPT_circularlog = IF_FEATURE_IPC_SYSLOG(    (1 << OPTBIT_circularlog)) + 0,
+	OPT_dup         = IF_FEATURE_SYSLOGD_DUP(   (1 << OPTBIT_dup        )) + 0,
 };
 #define OPTION_STR "m:nO:l:S" \
-	IF_FEATURE_ROTATE_LOGFILE(      "s:" ) \
-	IF_FEATURE_ROTATE_LOGFILE(      "b:" ) \
-	IF_FEATURE_REMOTE_LOG(          "R:" ) \
-	IF_FEATURE_REMOTE_LOG(          "L"  ) \
-	IF_FEATURE_TIMEZONE_LOG(        "T:" ) \
-	IF_FEATURE_VENDOR_FORMAT_LOG(   "V:" ) \
-	IF_FEATURE_VENDOR_FORMAT_LOG(   "c:" ) \
-	IF_FEATURE_IPC_SYSLOG(          "C::") \
-	IF_FEATURE_SYSLOGD_DUP(         "D"  ) \
-	IF_FEATURE_SYSLOGD_CFG(         "f:" ) \
-	IF_FEATURE_KMSG_SYSLOG(         "K"  )
+	IF_FEATURE_ROTATE_LOGFILE("s:" ) \
+	IF_FEATURE_ROTATE_LOGFILE("b:" ) \
+	IF_FEATURE_REMOTE_LOG(    "R:" ) \
+	IF_FEATURE_REMOTE_LOG(    "L"  ) \
+	IF_FEATURE_IPC_SYSLOG(    "C::") \
+	IF_FEATURE_SYSLOGD_DUP(   "D"  )
 #define OPTION_DECL *opt_m, *opt_l \
-	IF_FEATURE_ROTATE_LOGFILE(      ,*opt_s) \
-	IF_FEATURE_ROTATE_LOGFILE(      ,*opt_b) \
-	IF_FEATURE_TIMEZONE_LOG(        ,*opt_T = NULL) \
-	IF_FEATURE_VENDOR_FORMAT_LOG(   ,*opt_V = NULL) \
-	IF_FEATURE_VENDOR_FORMAT_LOG(   ,*opt_c = NULL) \
-	IF_FEATURE_IPC_SYSLOG(          ,*opt_C = NULL) \
-	IF_FEATURE_SYSLOGD_CFG(         ,*opt_f = NULL)
-#define OPTION_PARAM &opt_m, &(G.logFile.path), &opt_l \
-	IF_FEATURE_ROTATE_LOGFILE(      ,&opt_s) \
-	IF_FEATURE_ROTATE_LOGFILE(      ,&opt_b) \
-	IF_FEATURE_REMOTE_LOG(          ,&remoteAddrList) \
-	IF_FEATURE_TIMEZONE_LOG(        ,&opt_T) \
-	IF_FEATURE_VENDOR_FORMAT_LOG(   ,&opt_V) \
-	IF_FEATURE_VENDOR_FORMAT_LOG(   ,&opt_c) \
-	IF_FEATURE_IPC_SYSLOG(          ,&opt_C) \
-	IF_FEATURE_SYSLOGD_CFG(         ,&opt_f)
+	IF_FEATURE_ROTATE_LOGFILE(,*opt_s) \
+	IF_FEATURE_ROTATE_LOGFILE(,*opt_b) \
+	IF_FEATURE_IPC_SYSLOG(    ,*opt_C = NULL)
+#define OPTION_PARAM &opt_m, &G.logFilePath, &opt_l \
+	IF_FEATURE_ROTATE_LOGFILE(,&opt_s) \
+	IF_FEATURE_ROTATE_LOGFILE(,&opt_b) \
+	IF_FEATURE_REMOTE_LOG(    ,&G.remoteAddrStr) \
+	IF_FEATURE_IPC_SYSLOG(    ,&opt_C)
 
-
-#if ENABLE_FEATURE_SYSLOGD_CFG
-static const CODE* find_by_name(char *name, const CODE* c_set)
-{
-	for (; c_set->c_name; c_set++) {
-		if (strcmp(name, c_set->c_name) == 0)
-			return c_set;
-	}
-	return NULL;
-}
-#endif
-static const CODE* find_by_val(int val, const CODE* c_set)
-{
-	for (; c_set->c_name; c_set++) {
-		if (c_set->c_val == val)
-			return c_set;
-	}
-	return NULL;
-}
-
-#if ENABLE_FEATURE_SYSLOGD_CFG
-static void parse_syslogdcfg(const char *file)
-{
-	char *t;
-	logRule_t **pp_rule;
-	/* tok[0] set of selectors */
-	/* tok[1] file name */
-	/* tok[2] has to be NULL */
-	char *tok[3];
-	parser_t *parser;
-
-	parser = config_open2(file ? file : "/etc/syslog.conf",
-				file ? xfopen_for_read : fopen_for_read);
-	if (!parser)
-		/* didn't find default /etc/syslog.conf */
-		/* proceed as if we built busybox without config support */
-		return;
-
-	/* use ptr to ptr to avoid checking whether head was initialized */
-	pp_rule = &G.log_rules;
-	/* iterate through lines of config, skipping comments */
-	while (config_read(parser, tok, 3, 2, "# \t", PARSE_NORMAL | PARSE_MIN_DIE)) {
-		char *cur_selector;
-		logRule_t *cur_rule;
-
-		/* unexpected trailing token? */
-		if (tok[2])
-			goto cfgerr;
-
-		cur_rule = *pp_rule = xzalloc(sizeof(*cur_rule));
-
-		cur_selector = tok[0];
-		/* iterate through selectors: "kern.info;kern.!err;..." */
-		do {
-			const CODE *code;
-			char *next_selector;
-			uint8_t negated_prio; /* "kern.!err" */
-			uint8_t single_prio;  /* "kern.=err" */
-			uint32_t facmap; /* bitmap of enabled facilities */
-			uint8_t primap;  /* bitmap of enabled priorities */
-			unsigned i;
-
-			next_selector = strchr(cur_selector, ';');
-			if (next_selector)
-				*next_selector++ = '\0';
-
-			t = strchr(cur_selector, '.');
-			if (!t)
-				goto cfgerr;
-			*t++ = '\0'; /* separate facility from priority */
-
-			negated_prio = 0;
-			single_prio = 0;
-			if (*t == '!') {
-				negated_prio = 1;
-				++t;
-			}
-			if (*t == '=') {
-				single_prio = 1;
-				++t;
-			}
-
-			/* parse priority */
-			if (*t == '*')
-				primap = 0xff; /* all 8 log levels enabled */
-			else {
-				uint8_t priority;
-				code = find_by_name(t, prioritynames);
-				if (!code)
-					goto cfgerr;
-				primap = 0;
-				priority = code->c_val;
-				if (priority == INTERNAL_NOPRI) {
-					/* ensure we take "enabled_facility_priomap[fac] &= 0" branch below */
-					negated_prio = 1;
-				} else {
-					priority = 1 << priority;
-					do {
-						primap |= priority;
-						if (single_prio)
-							break;
-						priority >>= 1;
-					} while (priority);
-					if (negated_prio)
-						primap = ~primap;
-				}
-			}
-
-			/* parse facility */
-			if (*cur_selector == '*')
-				facmap = (1<<LOG_NFACILITIES) - 1;
-			else {
-				char *next_facility;
-				facmap = 0;
-				t = cur_selector;
-				/* iterate through facilities: "kern,daemon.<priospec>" */
-				do {
-					next_facility = strchr(t, ',');
-					if (next_facility)
-						*next_facility++ = '\0';
-					code = find_by_name(t, facilitynames);
-					if (!code)
-						goto cfgerr;
-					/* "mark" is not a real facility, skip it */
-					if (code->c_val != INTERNAL_MARK)
-						facmap |= 1<<(LOG_FAC(code->c_val));
-					t = next_facility;
-				} while (t);
-			}
-
-			/* merge result with previous selectors */
-			for (i = 0; i < LOG_NFACILITIES; ++i) {
-				if (!(facmap & (1<<i)))
-					continue;
-				if (negated_prio)
-					cur_rule->enabled_facility_priomap[i] &= primap;
-				else
-					cur_rule->enabled_facility_priomap[i] |= primap;
-			}
-
-			cur_selector = next_selector;
-		} while (cur_selector);
-
-		/* check whether current file name was mentioned in previous rules or
-		 * as global logfile (G.logFile).
-		 */
-		if (strcmp(G.logFile.path, tok[1]) == 0) {
-			cur_rule->file = &G.logFile;
-			goto found;
-		}
-		/* temporarily use cur_rule as iterator, but *pp_rule still points
-		 * to currently processing rule entry.
-		 * NOTE: *pp_rule points to the current (and last in the list) rule.
-		 */
-		for (cur_rule = G.log_rules; cur_rule != *pp_rule; cur_rule = cur_rule->next) {
-			if (strcmp(cur_rule->file->path, tok[1]) == 0) {
-				/* found - reuse the same file structure */
-				(*pp_rule)->file = cur_rule->file;
-				cur_rule = *pp_rule;
-				goto found;
-			}
-		}
-		cur_rule->file = xzalloc(sizeof(*cur_rule->file));
-		cur_rule->file->fd = -1;
-		cur_rule->file->path = xstrdup(tok[1]);
- found:
-		pp_rule = &cur_rule->next;
-	}
-	config_close(parser);
-	return;
-
- cfgerr:
-	bb_error_msg_and_die("error in '%s' at line %d",
-			file ? file : "/etc/syslog.conf",
-			parser->lineno);
-}
-#endif
 
 /* circular buffer variables/structures */
 #if ENABLE_FEATURE_IPC_SYSLOG
@@ -515,7 +233,7 @@ static void ipcsyslog_init(void)
 	G.shbuf->size = G.shm_size - offsetof(struct shbuf_ds, data) - 1;
 	/*G.shbuf->tail = 0;*/
 
-	/* we'll trust the OS to set initial semval to 0 (let's hope) */
+	// we'll trust the OS to set initial semval to 0 (let's hope)
 	G.s_semid = semget(KEY_ID, 2, IPC_CREAT | IPC_EXCL | 1023);
 	if (G.s_semid == -1) {
 		if (errno == EEXIST) {
@@ -528,10 +246,9 @@ static void ipcsyslog_init(void)
 }
 
 /* Write message to shared mem buffer */
-static void log_to_shmem(const char *msg)
+static void log_to_shmem(const char *msg, int len)
 {
 	int old_tail, new_tail;
-	int len;
 
 	if (semop(G.s_semid, G.SMwdn, 3) == -1) {
 		bb_perror_msg_and_die("SMwdn");
@@ -543,7 +260,7 @@ static void log_to_shmem(const char *msg)
 	 * tail's max value is (shbuf->size - 1)
 	 * Last byte of buffer is never used and remains NUL.
 	 */
-	len = strlen(msg) + 1; /* length with NUL included */
+	len++; /* length with NUL included */
  again:
 	old_tail = G.shbuf->tail;
 	new_tail = old_tail + len;
@@ -568,649 +285,134 @@ static void log_to_shmem(const char *msg)
 		printf("tail:%d\n", G.shbuf->tail);
 }
 #else
-static void ipcsyslog_cleanup(void) {}
-static void ipcsyslog_init(void) {}
+void ipcsyslog_cleanup(void);
+void ipcsyslog_init(void);
 void log_to_shmem(const char *msg);
 #endif /* FEATURE_IPC_SYSLOG */
 
-#if ENABLE_FEATURE_KMSG_SYSLOG
-static void kmsg_init(void)
-{
-	G.kmsgfd = xopen("/dev/kmsg", O_WRONLY);
 
-	/*
-	 * kernel < 3.5 expects single char printk KERN_* priority prefix,
-	 * from 3.5 onwards the full syslog facility/priority format is supported
-	 */
-	if (get_linux_version_code() < KERNEL_VERSION(3,5,0))
-		G.primask = LOG_PRIMASK;
-	else
-		G.primask = -1;
-}
-
-static void kmsg_cleanup(void)
-{
-	if (ENABLE_FEATURE_CLEAN_UP)
-		close(G.kmsgfd);
-}
-
-/* Write message to /dev/kmsg */
-static void log_to_kmsg(int pri, const char *msg)
-{
-	/*
-	 * kernel < 3.5 expects single char printk KERN_* priority prefix,
-	 * from 3.5 onwards the full syslog facility/priority format is supported
-	 */
-	pri &= G.primask;
-
-	full_write(G.kmsgfd, G.printbuf, sprintf(G.printbuf, "<%d>%s\n", pri, msg));
-}
-#else
-static void kmsg_init(void) {}
-static void kmsg_cleanup(void) {}
-static void log_to_kmsg(int pri UNUSED_PARAM, const char *msg UNUSED_PARAM) {}
-#endif /* FEATURE_KMSG_SYSLOG */
-
-void limit_log_len(char *file,unsigned int maxsize,int num)
-{
-	FILE *logfp;
-
-	logfp = fopen(file,"r");
-	if(logfp == NULL){
-		printf("fail to open the file %s\n",file);
-		return;
-	}
-#if ENABLE_FEATURE_ROTATE_LOGFILE
-	struct stat statf;
-	int isRegular;
-	int curSize;
-
-	isRegular = (stat(file, &statf) == 0 && (statf.st_mode & S_IFREG));
-	/*bug(mostly harmless),can wrap aroud if file > 4gb*/
-	curSize = statf.st_size;
-
-	if(maxsize && isRegular && curSize > maxsize){
-		FILE *fp;
-		int flag = 0;
-		char buff[1024];
-		char tmplogfile[256];
-		
-		sprintf(tmplogfile,"/tmp/log/newlog");
-		fp = fopen(tmplogfile,"w");
-		if(fp == NULL){
-			printf("fail to open the file: %s\n",tmplogfile);
-			goto end;
-		}
-
-		while(fgets(buff,1024,logfp)){
-			if(flag == 1)
-				fprintf(fp,"%s",buff);
-			else{
-				num--;
-				if(num <= 0)
-					flag = 1;
-			}
-		}
-		fclose(fp);
-		fclose(logfp);
-		remove(file);
-		rename(tmplogfile,file);
-		remove(tmplogfile);
-		return;
-	}
-
-#endif
-end:
-	fclose(logfp);
-	return;
-}
 /* Print a message to the log file. */
-static void log_locally(time_t now, char *msg, logFile_t *log_file)
+static void log_locally(time_t now, char *msg)
 {
 #ifdef SYSLOGD_WRLOCK
 	struct flock fl;
 #endif
-	FILE *fp;
 	int len = strlen(msg);
 
-	/* fd can't be 0 (we connect fd 0 to /dev/log socket) */
-	/* fd is 1 if "-O -" is in use */
-	if (log_file->fd > 1) {
-		/* Reopen log files every second. This allows admin
-		 * to delete the files and not worry about restarting us.
+#if ENABLE_FEATURE_IPC_SYSLOG
+	if ((option_mask32 & OPT_circularlog) && G.shbuf) {
+		log_to_shmem(msg, len);
+		return;
+	}
+#endif
+	if (G.logFD >= 0) {
+		/* Reopen log file every second. This allows admin
+		 * to delete the file and not worry about restarting us.
 		 * This costs almost nothing since it happens
-		 * _at most_ once a second for each file, and happens
-		 * only when each file is actually written.
+		 * _at most_ once a second.
 		 */
 		if (!now)
 			now = time(NULL);
-		if (log_file->last_log_time != now) {
-			log_file->last_log_time = now;
-			close(log_file->fd);
+		if (G.last_log_time != now) {
+			G.last_log_time = now;
+			close(G.logFD);
 			goto reopen;
 		}
-	}
-	else if (log_file->fd == 1) {
-		/* We are logging to stdout: do nothing */
-	}
-	else {
-		if (LONE_DASH(log_file->path)) {
-			log_file->fd = 1;
-			/* log_file->isRegular = 0; - already is */
-		} else {
+	} else {
  reopen:
-			log_file->fd = open(log_file->path, O_WRONLY | O_CREAT
+		G.logFD = open(G.logFilePath, O_WRONLY | O_CREAT
 					| O_NOCTTY | O_APPEND | O_NONBLOCK,
 					0666);
-			if (log_file->fd < 0) {
-				/* cannot open logfile? - print to /dev/console then */
-				int fd = device_open(DEV_CONSOLE, O_WRONLY | O_NOCTTY | O_NONBLOCK);
-				if (fd < 0)
-					fd = 2; /* then stderr, dammit */
-				full_write(fd, msg, len);
-				if (fd != 2)
-					close(fd);
-				return;
-			}
+		if (G.logFD < 0) {
+			/* cannot open logfile? - print to /dev/console then */
+			int fd = device_open(DEV_CONSOLE, O_WRONLY | O_NOCTTY | O_NONBLOCK);
+			if (fd < 0)
+				fd = 2; /* then stderr, dammit */
+			full_write(fd, msg, len);
+			if (fd != 2)
+				close(fd);
+			return;
 		}
+#if ENABLE_FEATURE_ROTATE_LOGFILE
+		{
+			struct stat statf;
+			G.isRegular = (fstat(G.logFD, &statf) == 0 && S_ISREG(statf.st_mode));
+			/* bug (mostly harmless): can wrap around if file > 4gb */
+			G.curFileSize = statf.st_size;
+		}
+#endif
 	}
-	
-	limit_log_len(G.logFile.path,G.logFileSize,LOG_DEL_NUM);
 
-	fp = fopen(G.logFile.path, "a+");
-	if (fp == NULL){
-		printf("fail to open the file:%s\n",G.logFile.path);
-		return;
+#ifdef SYSLOGD_WRLOCK
+	fl.l_whence = SEEK_SET;
+	fl.l_start = 0;
+	fl.l_len = 1;
+	fl.l_type = F_WRLCK;
+	fcntl(G.logFD, F_SETLKW, &fl);
+#endif
+
+#if ENABLE_FEATURE_ROTATE_LOGFILE
+	if (G.logFileSize && G.isRegular && G.curFileSize > G.logFileSize) {
+		if (G.logFileRotate) { /* always 0..99 */
+			int i = strlen(G.logFilePath) + 3 + 1;
+			char oldFile[i];
+			char newFile[i];
+			i = G.logFileRotate - 1;
+			/* rename: f.8 -> f.9; f.7 -> f.8; ... */
+			while (1) {
+				sprintf(newFile, "%s.%d", G.logFilePath, i);
+				if (i == 0) break;
+				sprintf(oldFile, "%s.%d", G.logFilePath, --i);
+				/* ignore errors - file might be missing */
+				rename(oldFile, newFile);
+			}
+			/* newFile == "f.0" now */
+			rename(G.logFilePath, newFile);
+#ifdef SYSLOGD_WRLOCK
+			fl.l_type = F_UNLCK;
+			fcntl(G.logFD, F_SETLKW, &fl);
+#endif
+			close(G.logFD);
+			goto reopen;
+		}
+		ftruncate(G.logFD, 0);
 	}
-
-	fprintf(fp,"%s",msg);
-	fclose(fp);
-
-	return;
+	G.curFileSize +=
+#endif
+			full_write(G.logFD, msg, len);
+#ifdef SYSLOGD_WRLOCK
+	fl.l_type = F_UNLCK;
+	fcntl(G.logFD, F_SETLKW, &fl);
+#endif
 }
 
 static void parse_fac_prio_20(int pri, char *res20)
 {
 	const CODE *c_pri, *c_fac;
 
-	c_fac = find_by_val(LOG_FAC(pri) << 3, facilitynames);
-	if (c_fac) {
-		c_pri = find_by_val(LOG_PRI(pri), prioritynames);
-		if (c_pri) {
-			snprintf(res20, 20, "%s.%s", c_fac->c_name, c_pri->c_name);
-			return;
-		}
-	}
-	snprintf(res20, 20, "<%d>", pri);
-}
-#if ENABLE_FEATURE_VENDOR_FORMAT_LOG
-
-/*the file save the log information format: timestamp:log*/
-#define SYSLOG_FILE "/tmp/log/log_message"
-/*DUT get the NTP time first.*/
-#define NTP_FTIME "/tmp/log/updated_log"
-
-unsigned int logorgsize = 200 * 1024;
-#define LOG_ORG_DEL_NUM 500
-extern int update_first_time(void);
-extern int generate_log_message(int flag,int info);
-static void set_mobile_log(char *src, char *msg, char *time);
-
-static int ntp_updated(void)
-{
-	FILE *fp;
-	static int updated;
-
-	if(updated || update_first_time())
-		return 1;
-	fp = fopen("/tmp/ntp_updated","r");
-
-	if(fp == NULL)
-		return 0;
-
-	fclose(fp);
-	system("touch "NTP_FTIME);
-	updated = 1;
-	/*get the NTP time firstly,update the log messgaes*/
-	generate_log_message(1,logcy);
-
-	return 2;
-}
-#endif
-#define LOG_LEN 1024
-void cut_log(char *msg,char *cut_str,int max_len)
-{
-	char *log_end;
-	char tmp_str[LOG_LEN];
-	int log_end_len;
-	int log_pre_len;
-	int last_tag = 0;
-
-	log_end = strstr(msg,cut_str);
-	/*if we cannot find the cut_str,just cut directly*/
-	if(log_end == NULL){
-		msg[max_len] = '\0';
-		return;
-	}
-
-	log_end_len = strlen(log_end);
-	if(strcmp(cut_str,"]") == 0 ){
-		log_end = strrchr(msg,']');
-		log_end_len = strlen(log_end);
-	}
-	log_pre_len = max_len - log_end_len;
-
-	msg[log_pre_len] = '\0';
-	strcpy(tmp_str,log_end);
-	strcpy(msg+log_pre_len,tmp_str);
-}
-/* 9. [Dynamic DNS] host name x.x.x.x registration successful or failure, Monday, February 20, 2006 04:56:01
- * 17. [email failed] Bare LFs'(the error message returned by mail agent), Monday, February
- */
-void check_log_len(char * msg, int time_len)
-{
-#define LOG_ITEM_SIZE   128
-	int log_len;
-	int log_max_len;
-	int log_max_size = LOG_ITEM_SIZE;
-
-	log_len = strlen(msg);
-	log_max_len = log_max_size - time_len;
-
-	if (log_len <= log_max_len)
-		return;
-
-
-
-	if (strncasecmp(msg, "[Dynamic DNS]", strlen("[Dynamic DNS]")) == 0) {
-
-		cut_log(msg, " registration", log_max_len);
-		return;
-	}
-
-	if (strncasecmp(msg, "[USB device attached]", strlen("[USB device attached]")) == 0) {
-
-		cut_log(msg, " is attached to the router", log_max_len);
-		return;
-	}
-
-	if (strncasecmp(msg, "[USB device detached]", strlen("[USB device detached]")) == 0) {
-
-		cut_log(msg, " is detached from the router", log_max_len);
-		return;
-	}
-
-	if ((strncasecmp(msg, "[site allowed:", strlen("[site allowed:")) == 0) ||
-		(strncasecmp(msg, "[site blocked:", strlen("[site blocked:")) == 0))
-		   	{
-
-		cut_log(msg, "]", log_max_len);
-		return;
-	}
-	if (strncasecmp(msg, "[Block Attack]", strlen("[Block Attack]")) == 0) {
-		cut_log(msg, "Known BOT Attacks and Port Scans", log_max_len);
-		return;
-	}
-	/*default cutting*/
-	msg[log_max_len] = '\0';
-	return;
-}
-#if ENABLE_FEATURE_VENDOR_FORMAT_LOG
-
-struct log_category{
-	char *name;
-	int index;
-};
-
-/*LOG														INDEX
- *Attempted access to allowed sites                         1
- *Attempted access to blocked sizes and services            2
- *Connection to the Web-based interface of this Router      3
- *Router opertation                                         4
- *Known Dos attacks and port scans                          5	
- *Port forwarding and port triggering                       6
- *Wireless access                                           7
- *Automatic Internet connection reset                       8
- *ReadyShare                                                9
- *ReadyShare Mobile Connect                                10
- * */
-
-struct log_category reg_logs[]={
-	{"Initialized, firmware version",                       4},     /*  Router operation */
-	{"Time synchronized with NTP server",                   4},     /*  Router operation */
-	{"Internet connected",                                  4},     /*  Router operation */
-	{"Internet disconnected",                               4},     /*  Router operation */
-	{"Internet idle-timeout",                               4},     /*  Router operation */
-	{"WLAN access rejected",                                7},     /*  Wireless access */
-	{"DHCP IP",                                             4},     /*  Router operation */
-	{"UPnP set event",                                      4},     /*  Router operation */
-	{"Dynamic DNS",                                         4},     /*  Router operation */
-	{"FAN FAULT",                                           4},     /*  Router operation */
-	{"HDD ERROR",                                           4},     /*  Router operation */
-	{"admin login",                                         3},     /*  Connections to the Web-based interface of this Router */
-	{"remote login",                                        3},     /*  Connections to the Web-based interface of this Router */
-	{"admin login failure",                                 3},     /*  Connections to the Web-based interface of this Router */
-	{"remote login failure",                                3},     /*  Connections to the Web-based interface of this Router */
-	{"site blocked",                                        2},     /*  Attempted access to blocked sites and services */
-	{"site allowed",                                        1},     /*  Attempted access to allowed sites */
-	{"service blocked",                                     2},     /*  Attempted access to blocked sites and services */
-	{"email sent to",                                       4},     /*  Router operation */
-	{"email failed",                                        4},     /*  Router operation */
-	{"WLAN access denied",                                  7},     /*  Wireless access */
-	{"WLAN access allowed",                                 7},     /*  Wireless access */
-	{"DoS Attack",                                          5},     /*  Known DoS attacks and Port Scans */
-	{"LAN access from remote",                              6},     /*  Port Forwarding/Port Triggering */
-	{"Traffic Meter",                                       4},     /*  Router operation */
-	{"trafficmeter",                                        4},     /*  Router operation */
-	{"Internet disconnected",                               8},     /*  Automatic Internet connection reset */
-	{"Wireless signal schedule",                            12},     /*  Ready Share */
-	{"Log Cleared",                                         4},     /*  Record the action of clearing logs */
-	{"USB device attached",                                 9},     /*  ReadyShare */
-	{"USB device detached",                                 9},     /*  ReadyShare */
-	{"One Touch Backup",                                    9},     /*  ReadyShare */
-	{"Internet HDD detection",                              9},     /*  ReadyShare */
-	{"USB remote access",                                   6},     /*  Port Forwarding/Port Triggering */
-	{"USB remote access rejected",                          6},     /*  Port Forwarding/Port Triggering */
-	{"Access Control",                                      4},     /*  Router operation */
-	{"3G/4G",                                              10},     /*  ReadyShare Mobile Connect */
-	{"SD card attached",                                   10},     /*  ReadyShare */
-	{"OpenVPN",                                            11},     /*  VPN */
-	{"DFS radar",                                          12},     /*  VPN */
-	{"Block Attack",								4},		/* Router operation */
-	{NULL,                                                  0},		 
-};
-/*
- *       msg[0] = atoi(config_get("log_allow_sites"));
- *       msg[1] = atoi(config_get("log_block_sites_services"));
- *       msg[2] = atoi(config_get("log_conn_web_interface"));
- *       msg[3] = atoi(config_get("log_router_operation"));
- *       msg[4] = atoi(config_get("log_dos_attacks_port_scans"));
- *       msg[5] = atoi(config_get("log_port_firwarding_trigering"));
- *       msg[6] = atoi(config_get("log_wire_access"));
- *       msg[7] = atoi(config_get("log_auto_conn_reset"));
- *       msg[8] = atoi(config_get("log_wifi_off_shedule"));
- */
-void get_log_category(int logmsg,int msg[])
-{
-	msg[0]  = (logmsg >> 0)  & 0x01;
-	msg[1]  = (logmsg >> 1)  & 0x01;
-	msg[2]  = (logmsg >> 2)  & 0x01;
-	msg[3]  = (logmsg >> 3)  & 0x01;
-	msg[4]  = (logmsg >> 4)  & 0x01;
-	msg[5]  = (logmsg >> 5)  & 0x01;
-	msg[6]  = (logmsg >> 6)  & 0x01;
-	msg[7]  = (logmsg >> 7)  & 0x01;
-	msg[8]  = (logmsg >> 8)  & 0x01;
-	msg[9]  = (logmsg >> 9)  & 0x01;
-	msg[10] = (logmsg >> 10) & 0x01;
-	msg[11] = (logmsg >> 11) & 0x01;
-}
-static long uptime()
-{
-	struct sysinfo info;
-	sysinfo(&info);
-	return info.uptime;
-}
-int update_first_time()
-{
-	if(access(NTP_FTIME, 0) == 0)
-		return 1;
-	else
-		return 0;
-}
-int check_log_category(char msg[],int log_info[])
-{
-	int i;
-	struct log_category *log_map;
-
-	for(i = 0; reg_logs[i].name; i++){
-		log_map = & reg_logs[i];
-		if(log_info[log_map->index - 1] && (strncmp(&msg[1], log_map->name, strlen(log_map->name))) == 0){
-			if((log_map->index == 4 && strstr(msg, "24hr automatic disconnection")) ||
-				(log_map->index ==8 && strstr(msg, "24hr sutomatic disconnection")))
+	if (pri != 0) {
+		c_fac = facilitynames;
+		while (c_fac->c_name) {
+			if (c_fac->c_val != (LOG_FAC(pri) << 3)) {
+				c_fac++;
 				continue;
-			return 1;
-		}
-	}
-	return -1;
-}
-/*when having received the signal SIGUSR1, we set regenerate_log_flag*/
-void regenerate_log_by_signal()
-{
-	regenerate_log_flag = 1;
-}
-/*eg: 120:[Initialized, firmware version: xxxx] Monday, February 20, 2006 04:56:23 */
-void format_log_message(char *buf, time_t *time, char *msg)
-{
-	char *s;
-	
-	s = strchr(buf,':');
-	*s = '\0';
-	*time = atol(buf);
-
-	s++;
-	strcpy(msg,s);
-	msg[strlen(msg) - 1] = '\0';
-
-	return;
-}
-void syslog_edit_comma(char *log_message, int flag, int time_len);
-int generate_log_message(int flag,int info)
-{
-	FILE *fp;
-	FILE *flog;
-	time_t now;
-	time_t s_time;
-	time_t systime;
-	time_t logtime;
-	time_t loguptime;
-	char loc_time[128];
-	char buffer[LOG_LEN];
-	char log_message[LOG_LEN];
-	int log_info[11];
-
-	time(&now);
-	systime = uptime();
-	s_time = now - systime;
-
-
-
-	char cmd[128];
-	char *tempMsg="/var/log/message-temp";
-	snprintf(cmd,128,"tac %s > %s", SYSLOG_FILE, tempMsg);
-	system(cmd);
-
-	if ((fp = fopen(tempMsg,"r")) == NULL || (flog = fopen(G.logFile.path,"w")) == NULL ){
-		if(fp != NULL)
-			fclose(fp);
-		printf("syslogd cannot open the temparary log file %s or %s\n",SYSLOG_FILE,G.logFile.path);
-		return -1;
-	}
-	/*get the log category information*/
-	get_log_category(info,log_info);
-	
-	memset(loc_time,0,128);
-	memset(buffer,0,LOG_LEN);
-	memset(log_message,0,LOG_LEN);
-
-	while(fgets(buffer,LOG_LEN,fp)){
-		format_log_message(buffer,&loguptime,log_message);	
-		/*if user needn't this log,skip it*/
-		if(check_log_category(log_message, log_info) < 0)
-			continue;
-
-		if(flag){
-			logtime = s_time + loguptime;
-			/*Time format looks like: Monday, October 1, 1999 14:08:17 */
-			strftime(loc_time,sizeof(loc_time),"%A, %B %d, %Y %T",localtime(&logtime));
-			/*there is a space before time field,so plus 1*/
-			check_log_len(log_message,strlen(loc_time)+1);
-			if(strncmp("[3G", log_message, 3) == 0)
-				set_mobile_log(log_message, log_message, loc_time);
-			else{
-				syslog_edit_comma(log_message,flag,strlen(loc_time)+1);
-				sprintf(log_message, "%s %s", log_message, loc_time);
 			}
-		}
-		else if(flag ==0){
-			check_log_len(log_message,0);
-			syslog_edit_comma(log_message,flag,strlen(loc_time)+1);
-		}
-		fprintf(flog,"%s\n",log_message);
-		if(strstr(log_message, "Log Cleared"))
+			/* facility is found, look for prio */
+			c_pri = prioritynames;
+			while (c_pri->c_name) {
+				if (c_pri->c_val != LOG_PRI(pri)) {
+					c_pri++;
+					continue;
+				}
+				snprintf(res20, 20, "%s.%s",
+						c_fac->c_name, c_pri->c_name);
+				return;
+			}
+			/* prio not found, bail out */
 			break;
-	}
-	fclose(fp);
-	fclose(flog);
-
-	/*limit the messages size*/
-	while(1){
-		int isRegular = 0;
-		int cursize = 0;
-		struct stat statf;
-		isRegular = (stat(G.logFile.path, &statf) == 0 && (statf.st_mode & S_IFREG));
-		cursize = statf.st_size;
-		
-		if(isRegular && cursize > G.logFileSize)
-			limit_log_len(G.logFile.path,G.logFileSize,LOG_DEL_NUM);
-		else 
-			break;
-	}
-
-	snprintf(cmd,128, "tac %s > %s",G.logFile.path, tempMsg);
-	system(cmd);
-	snprintf(cmd, 128, "cat %s > %s", tempMsg, G.logFile.path);
-	system(cmd);
-
-	return 0;
-}
-void update_log(int loginfo)
-{
-	int ret;
-
-	ret = ntp_updated();
-	if(ret == 1)
-		generate_log_message(1,loginfo);
-	else if(ret == 2)
-		generate_log_message(0,loginfo);
-	
-	return;
-}
-
-/*determine if the log should be displayed in the UI*/
-int check_log_message(char *msg,int loginfo)
-{
-	int log_msg[12];
-	
-	get_log_category(loginfo,log_msg);
-	if(check_log_category(msg,log_msg) < 0)
-		return -1;
-	return 1;
-}
-
-int record_log_messages(char *msg, time_t log_uptime)
-{
-	FILE *fp;
-	
-	limit_log_len(SYSLOG_FILE, logorgsize, LOG_ORG_DEL_NUM);
-
-	fp = fopen(SYSLOG_FILE,"a+");
-	if(fp == NULL){
-		printf("Fail to open the file %s\n",SYSLOG_FILE);
-		return -1;
-	}
-
-	fprintf(fp,"%ld:%s\n", log_uptime, msg);
-
-	fclose(fp);
-
-	return 0;
-}
-/*some messages' duplicates are meaningful,such as [admin login],so we should not supress them*/
-int not_supress_msg(char *msg)
-{
-	char excp[][LOG_ITEM_SIZE + 1] = {
-		"[admin login]",
-		"[admin login failure]",
-		"[One Touch Backup]",
-		"[Log Cleared]",
-		"[Dynamic DNS]",
-		"[FAN FAULT]",
-		"[HDD ERROR]",
-		"[remote login]",
-		"[remote login failure]",
-		"[DHCP IP]",
-		"[Block Attack]"};
-	int i = 0;
-	while(i < sizeof (excp) / sizeof(excp[0])){
-		if(strncmp(msg,excp[i],strlen(excp[i])) == 0)
-			return 1;
-		i++;
-	}
-	return 0;
-}
-#endif
-
-/*Bug 29004 - [Log]There should be a comma before the NTP time on
- *the log if the log is too long *and is cut off
- *
- *There should be a comma before the NTP time(Router Spec 2.0).
- *There should be no comma behind the logs if there is no  NTP time.
- *The function syslog_edit_comma is used to process the comma
- */
-void syslog_edit_comma(char *msg,int flag,int time_len)
-{
-#define  LOG_ITEM_SIZE  128
-
-	char tmp_msg[LOG_ITEM_SIZE + 1] = "";
-	int tmp_len = 0;
-	int max_log_len;
-
-	max_log_len = LOG_ITEM_SIZE - time_len;
-	strncpy(tmp_msg,msg,LOG_ITEM_SIZE);
-	tmp_len = strlen(tmp_msg) - 1;
-	while((tmp_len > 0) && (tmp_msg[tmp_len] == ' ')){
-		tmp_len--;
-	}
-	if(flag == 1)
-	{
-		if((tmp_msg[tmp_len] != ',') && (tmp_msg[tmp_len] != ']'))
-		{
-			if((tmp_len + 1) < max_log_len)
-				tmp_msg[tmp_len + 1] = ',';
-			else
-				tmp_msg[tmp_len] = ',';
-		}	
-	}
-	else if(flag == 0)
-		{
-			if(tmp_msg[tmp_len] == ',')
-				tmp_msg[tmp_len] = ' ';
 		}
-	strncpy(msg,tmp_msg,LOG_ITEM_SIZE);
-}
-/*The timestamp of 3G/4G's log is in the middle,so some special operations is done here.*/
-static void set_mobile_log(char *src, char *msg, char *time)
-{
-	char prefix[LOG_LEN],buffer[LOG_LEN];
-	char *ptr;
-
-	if(time == NULL){
-		sprintf(src, "%s\n", msg);
-		return;
+		snprintf(res20, 20, "<%d>", pri);
 	}
-
-	strcpy(prefix,msg);
-	strcpy(buffer,msg);
-	/*the timestamp is always before "VID"*/
-	ptr = strcasestr(prefix,"VID");
-	if(ptr)
-		*ptr = '\0';
-	ptr = strcasestr(buffer,"VID");
-	if(!ptr)
-		sprintf(src, "%s\n", msg);
-	else
-		sprintf(src, "%s %s, %s\n", prefix, time, ptr);
 }
 
 /* len parameter is used only for "is there a timestamp?" check.
@@ -1220,16 +422,6 @@ static void timestamp_and_log(int pri, char *msg, int len)
 {
 	char *timestamp;
 	time_t now;
-	int mobile_log = 0;
-	int block_site_flag = 0;
-#if ENABLE_FEATURE_VENDOR_FORMAT_LOG
-	char *skip;
-	/*
-	 * [NETGEAR SPEC V1.7] 7.3.1 Overall Requirements:
-	 * The maximum message length is 128 characters in each entry.
-	 */
-	 static char last_msg[LOG_ITEM_SIZE + 1];
-#endif
 
 	/* Jan 18 00:11:22 msg... */
 	/* 01234567890123456 */
@@ -1245,140 +437,6 @@ static void timestamp_and_log(int pri, char *msg, int len)
 	}
 	timestamp[15] = '\0';
 
-#if ENABLE_FEATURE_VENDOR_FORMAT_LOG
-	if (strcmp(vendor, "NETGEAR") == 0) {
-		/*
-		 * [NETGEAR SPEC V1.7] 7.3.2 Events to be logged:
-		 *
-		 * [Initialized, firmware version: xxx] Monday, February 20, 2006 04:56:01
-		 *
-		 * syslogd: Jan  1 08:08:21 WNDR3700 user.info syslog: [admin login] from source 192.168.1.13
-		 * ...
-		 * ...
-		 * @msg: WNDR3700 user.info syslog: [admin login] from source 192.168.1.13
-		 * skip `WNDR3700 user.info syslog: `, point to `[admin login] from source 192.168.1.13`
-		 */
-		skip = msg;
-		while (*skip != ':' && *skip)
-			skip++;
-		if (*skip == '\0')
-			return;
-		skip++;
-		if (*skip == ' ')
-			skip++;
-		msg = skip;
-		if(strncmp("[3G", msg, 3) == 0)
-			mobile_log = 1;
-
-		/* Only messages start with '[' will be logged */
-		if ((msg[0] != '[') || (msg[1] >= '0' && msg[1] <= '9') && mobile_log != 1)
-			return;
-
-		/* supress duplicates */
-		if (strncmp(last_msg, msg, LOG_ITEM_SIZE)
-			   	|| not_supress_msg(msg) 
-				|| strstr(msg, "site blocked") != NULL)	//site blocked message should be saved in "/var/log/block-site-messages"
-	   	{
-			time_t now;
-			time_t loguptime;
-			char loc_tm[128];
-
-			if (strncmp(last_msg, msg, LOG_ITEM_SIZE) == 0 && strstr(msg, "site blocked") != NULL)
-				block_site_flag = 1;
-
-			strncpy(last_msg, msg, LOG_ITEM_SIZE);
-
-			/* Time format looks like: 'Monday, October 1,1999 14:08:57' */
-			time(&now);
-			loguptime = uptime();
-			/*save all the log messages*/
-			record_log_messages(msg,loguptime);
-			strftime(loc_tm, sizeof(loc_tm), "%A, %B %d, %Y %T", localtime(&now));
-
-			if(strcmp(vendor,"NETGEAR") == 0){	/*not necessary,but it's ok*/
-				int ntp_flag;
-				ntp_flag = ntp_updated();
-				/*fix bug 28901,we should regenerate the log after the NTP server's time changed*/
-				if(regenerate_log_flag)
-				{
-					generate_log_message(1,logcy);
-					regenerate_log_flag = 0;
-					return;	/*the same reason as ntp_flag == 2*/
-				}
-				/*the NTP_FTIME exists, the ntp has been updated,thus the log will dispaly in given format*/
-				if(ntp_flag == 1){
-					check_log_len(msg,strlen(loc_tm)+1);
-					if(mobile_log == 1){
-						set_mobile_log(G.printbuf, msg, loc_tm);
-					}
-					else{
-						syslog_edit_comma(msg,ntp_flag,strlen(loc_tm)+1);
-						sprintf(G.printbuf, "%s %s\n", msg, loc_tm);
-					}
-				}
-				/* the ntp is updated first time, and the function generate_log_message refreshed the 
-				 * logs recorded in log_message with given format, including the log a moment ago.in
-				 * former process,the log will also be printed once again,so we do some changes here.
-				 * */
-				else if(ntp_flag == 2){
-					return;
-				}
-				else if(ntp_flag == 0){ /*delete unwanted comma since no time precedes*/
-
-					check_log_len(msg,0);
-					if(mobile_log == 1){
-						set_mobile_log(G.printbuf, msg, NULL);
-					}
-					else{
-						syslog_edit_comma(msg,ntp_flag,strlen(loc_tm)+1);
-						sprintf(G.printbuf, "%s\n",msg);
-					}
-				}
-				/*wait NTPupdate run...,because this log may not should be display,
-				 * but NTP time have been firstly got,we should regenerate the log
-				 * message
-				 * */
-				if (check_log_message(msg, logcy) < 0)
-					return;
-			}
-			else	
-			{	
-				sprintf(G.printbuf, "%s %s\n", msg, loc_tm);
-			}
-
-
-			//when message precedes with [site blocked], record it in BLOCK_SITE_LOG	
-			if(strstr(msg, "site blocked") != NULL)
-			{
-				FILE *fp;
-				if ((fp = fopen(BLOCK_SITE_LOG, "w")) == NULL)	
-					printf("Open file %s failed.\n", BLOCK_SITE_LOG);
-				else
-				{
-					fprintf(fp, "%s", G.printbuf);
-					fclose(fp);
-				}
-			}
-
-			/*Only when the message is not last site blocked message*/
-			if(block_site_flag != 1)
-				log_locally(now, G.printbuf, &G.logFile);
-
-
-		}
-	}else {	/*Not specified vendor name*/
-		time_t now;
-		time(&now);
-
-		sprintf(G.printbuf, "WRONG VENDOR FORMAT, use -V VENDOR_NAME, now support vendor name : NETGEAR\n");
-		log_locally(now, G.printbuf, &G.logFile);
-	}
-#else
-	if (option_mask32 & OPT_kmsg) {
-		log_to_kmsg(pri, msg);
-		return;
-	}
-
 	if (option_mask32 & OPT_small)
 		sprintf(G.printbuf, "%s %s\n", timestamp, msg);
 	else {
@@ -1388,33 +446,7 @@ static void timestamp_and_log(int pri, char *msg, int len)
 	}
 
 	/* Log message locally (to file or shared mem) */
-#if ENABLE_FEATURE_SYSLOGD_CFG
-	{
-		bool match = 0;
-		logRule_t *rule;
-		uint8_t facility = LOG_FAC(pri);
-		uint8_t prio_bit = 1 << LOG_PRI(pri);
-
-		for (rule = G.log_rules; rule; rule = rule->next) {
-			if (rule->enabled_facility_priomap[facility] & prio_bit) {
-				log_locally(now, G.printbuf, rule->file);
-				match = 1;
-			}
-		}
-		if (match)
-			return;
-	}
-#endif
-	if (LOG_PRI(pri) < G.logLevel) {
-#if ENABLE_FEATURE_IPC_SYSLOG
-		if ((option_mask32 & OPT_circularlog) && G.shbuf) {
-			log_to_shmem(G.printbuf);
-			return;
-		}
-#endif
-		log_locally(now, G.printbuf, &G.logFile);
-	}
-#endif
+	log_locally(now, G.printbuf);
 }
 
 static void timestamp_and_log_internal(const char *msg)
@@ -1459,7 +491,8 @@ static void split_escape_and_log(char *tmpbuf, int len)
 		*q = '\0';
 
 		/* Now log it */
-		timestamp_and_log(pri, G.parsebuf, q - G.parsebuf);
+		if (LOG_PRI(pri) < G.logLevel)
+			timestamp_and_log(pri, G.parsebuf, q - G.parsebuf);
 	}
 }
 
@@ -1481,18 +514,13 @@ static NOINLINE int create_socket(void)
 	int sock_fd;
 	char *dev_log_name;
 
-#if ENABLE_FEATURE_SYSTEMD
-	if (sd_listen_fds() == 1)
-		return SD_LISTEN_FDS_START;
-#endif
-
 	memset(&sunx, 0, sizeof(sunx));
 	sunx.sun_family = AF_UNIX;
 
 	/* Unlink old /dev/log or object it points to. */
 	/* (if it exists, bind will fail) */
-	strcpy(sunx.sun_path, _PATH_LOG);
-	dev_log_name = xmalloc_follow_symlinks(_PATH_LOG);
+	strcpy(sunx.sun_path, "/dev/log");
+	dev_log_name = xmalloc_follow_symlinks("/dev/log");
 	if (dev_log_name) {
 		safe_strncpy(sunx.sun_path, dev_log_name, sizeof(sunx.sun_path));
 		free(dev_log_name);
@@ -1501,106 +529,33 @@ static NOINLINE int create_socket(void)
 
 	sock_fd = xsocket(AF_UNIX, SOCK_DGRAM, 0);
 	xbind(sock_fd, (struct sockaddr *) &sunx, sizeof(sunx));
-	chmod(_PATH_LOG, 0666);
+	chmod("/dev/log", 0666);
 
 	return sock_fd;
 }
 
 #if ENABLE_FEATURE_REMOTE_LOG
-static int try_to_resolve_remote(remoteHost_t *rh)
+static int try_to_resolve_remote(void)
 {
-	if (!rh->remoteAddr) {
+	if (!G.remoteAddr) {
 		unsigned now = monotonic_sec();
 
 		/* Don't resolve name too often - DNS timeouts can be big */
-		if ((now - rh->last_dns_resolve) < DNS_WAIT_SEC)
+		if ((now - G.last_dns_resolve) < DNS_WAIT_SEC)
 			return -1;
-		rh->last_dns_resolve = now;
-		rh->remoteAddr = host2sockaddr(rh->remoteHostname, 514);
-		if (!rh->remoteAddr)
+		G.last_dns_resolve = now;
+		G.remoteAddr = host2sockaddr(G.remoteAddrStr, 514);
+		if (!G.remoteAddr)
 			return -1;
 	}
-	return xsocket(rh->remoteAddr->u.sa.sa_family, SOCK_DGRAM, 0);
-}
-#endif
-
-#define SNPRINTTS(s, n, format,...) snprintf(s, n, format, ##__VA_ARGS__);
-
-static void rfc5424_timestamp(char ts[], size_t sz)
-{
-	struct timeval tv;
-	struct tm *tm;
-	gettimeofday(&tv, NULL);
-	if((tm = localtime(&tv.tv_sec)) != NULL) {
-		char fmt[64];
-		const size_t i = strftime(fmt, sizeof(fmt), "%Y-%m-%dT%H:%M:%S.%%06u%zZ ", tm);
-		fmt[i-1] = fmt[i-2];
-		fmt[i-2] = fmt[i-3];
-		fmt[i-3] = fmt[i-4];
-		fmt[i-4] = ':';
-
-		SNPRINTTS(ts, sz-1, fmt, tv.tv_usec);
-	}
-}
-
-#if ENABLE_FEATURE_INSIGHT_LOG
-static void log2rfc5424(char *log5424, char *log, size_t sz)
-{
-	char *p = log, *pri, *content;
-	char ts[128]= {0}, hostname[64] = {0};
-	int tsc = 0;
-	while(p != NULL) {
-		if(*p == '<')
-			pri = p+1;
-		if(*p == '>')
-			*p = '\0';
-
-		if(*p == ' ') {
-			while(p != NULL && *p == ' ')
-				p++;
-			tsc++;
-		}
-		if(tsc == 3) {
-			content = p;
-			break;
-		}
-		p++;
-	}
-
-	rfc5424_timestamp(ts, sizeof(ts));
-	gethostname(hostname, sizeof(hostname)-1);
-	snprintf(log5424, sz,  "<%s>1 %s %s %s", pri, ts, hostname, content);
-}
-
-static void do_insight_log(char *log)
-{
-	char *insight_log_dir = "/var/insight/log";
-	char *insight_log_file = "/var/insight/log/insight.log";
-	char *insight_log_mark = "[Insight]";
-	FILE *fp = NULL;
-	char log5424[BUFSIZ+512];
-
-	if(strstr(log, insight_log_mark) == NULL)
-		return;
-
-	if(opendir(insight_log_dir) == NULL) {
-		mkdir(insight_log_dir, S_IRWXU | S_IRWXG | S_IRWXO);
-	}
-
-	if((fp = fopen(insight_log_file, "a+"))) {
-		log2rfc5424(log5424, log, sizeof(log5424));
-		fprintf(fp, "%s\n", log5424);
-		fclose(fp);
-	}
+	return socket(G.remoteAddr->u.sa.sa_family, SOCK_DGRAM, 0);
 }
 #endif
 
 static void do_syslogd(void) NORETURN;
 static void do_syslogd(void)
 {
-#if ENABLE_FEATURE_REMOTE_LOG
-	llist_t *item;
-#endif
+	int sock_fd;
 #if ENABLE_FEATURE_SYSLOGD_DUP
 	int last_sz = -1;
 	char *last_buf;
@@ -1618,16 +573,11 @@ static void do_syslogd(void)
 	signal(SIGALRM, do_mark);
 	alarm(G.markInterval);
 #endif
-#if ENABLE_FEATURE_VENDOR_FORMAT_LOG
-	signal(SIGUSR1,regenerate_log_by_signal);
-#endif
-	xmove_fd(create_socket(), STDIN_FILENO);
+	sock_fd = create_socket();
 
-	if (option_mask32 & OPT_circularlog)
+	if (ENABLE_FEATURE_IPC_SYSLOG && (option_mask32 & OPT_circularlog)) {
 		ipcsyslog_init();
-
-	if (option_mask32 & OPT_kmsg)
-		kmsg_init();
+	}
 
 	timestamp_and_log_internal("syslogd started: BusyBox v" BB_VER);
 
@@ -1642,10 +592,10 @@ static void do_syslogd(void)
 			recvbuf = G.recvbuf;
 #endif
  read_again:
-		sz = read(STDIN_FILENO, recvbuf, MAX_READ - 1);
+		sz = read(sock_fd, recvbuf, MAX_READ - 1);
 		if (sz < 0) {
 			if (!bb_got_signal)
-				bb_perror_msg("read from %s", _PATH_LOG);
+				bb_perror_msg("read from /dev/log");
 			break;
 		}
 
@@ -1671,55 +621,35 @@ static void do_syslogd(void)
 		last_sz = sz;
 #endif
 #if ENABLE_FEATURE_REMOTE_LOG
-		/* Stock syslogd sends it '\n'-terminated
-		 * over network, mimic that */
-		recvbuf[sz] = '\n';
-
 		/* We are not modifying log messages in any way before send */
 		/* Remote site cannot trust _us_ anyway and need to do validation again */
-		for (item = G.remoteHosts; item != NULL; item = item->link) {
-			remoteHost_t *rh = (remoteHost_t *)item->data;
-
-			if (rh->remoteFD == -1) {
-				rh->remoteFD = try_to_resolve_remote(rh);
-				if (rh->remoteFD == -1)
-					continue;
+		if (G.remoteAddrStr) {
+			if (-1 == G.remoteFD) {
+				G.remoteFD = try_to_resolve_remote();
+				if (-1 == G.remoteFD)
+					goto no_luck;
 			}
-
-			/* Send message to remote logger.
-			 * On some errors, close and set remoteFD to -1
-			 * so that DNS resolution is retried.
-			 */
-			if (sendto(rh->remoteFD, recvbuf, sz+1,
-					MSG_DONTWAIT | MSG_NOSIGNAL,
-					&(rh->remoteAddr->u.sa), rh->remoteAddr->len) == -1
-			) {
-				switch (errno) {
-				case ECONNRESET:
-				case ENOTCONN: /* paranoia */
-				case EPIPE:
-					close(rh->remoteFD);
-					rh->remoteFD = -1;
-					free(rh->remoteAddr);
-					rh->remoteAddr = NULL;
-				}
-			}
+			/* Stock syslogd sends it '\n'-terminated
+			 * over network, mimic that */
+			recvbuf[sz] = '\n';
+			/* send message to remote logger, ignore possible error */
+			/* TODO: on some errors, close and set G.remoteFD to -1
+			 * so that DNS resolution and connect is retried? */
+			sendto(G.remoteFD, recvbuf, sz+1, MSG_DONTWAIT,
+				    &G.remoteAddr->u.sa, G.remoteAddr->len);
+ no_luck: ;
 		}
 #endif
 		if (!ENABLE_FEATURE_REMOTE_LOG || (option_mask32 & OPT_locallog)) {
 			recvbuf[sz] = '\0'; /* ensure it *is* NUL terminated */
-#if ENABLE_FEATURE_INSIGHT_LOG
-			do_insight_log(recvbuf); //save insight log
-#endif
 			split_escape_and_log(recvbuf, sz);
 		}
 	} /* while (!bb_got_signal) */
 
 	timestamp_and_log_internal("syslogd exiting");
-	remove_pidfile(CONFIG_PID_FILE_PATH "/syslogd.pid");
-	ipcsyslog_cleanup();
-	if (option_mask32 & OPT_kmsg)
-		kmsg_cleanup();
+	puts("syslogd exiting");
+	if (ENABLE_FEATURE_IPC_SYSLOG)
+		ipcsyslog_cleanup();
 	kill_myself_with_sig(bb_got_signal);
 #undef recvbuf
 }
@@ -1727,27 +657,17 @@ static void do_syslogd(void)
 int syslogd_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int syslogd_main(int argc UNUSED_PARAM, char **argv)
 {
-	int opts;
 	char OPTION_DECL;
-#if ENABLE_FEATURE_REMOTE_LOG
-	llist_t *remoteAddrList = NULL;
-#endif
+	int opts;
 
 	INIT_G();
-
-	/* No non-option params, -R can occur multiple times */
-	opt_complementary = "=0" IF_FEATURE_REMOTE_LOG(":R::");
-	opts = getopt32(argv, OPTION_STR, OPTION_PARAM);
 #if ENABLE_FEATURE_REMOTE_LOG
-	while (remoteAddrList) {
-		remoteHost_t *rh = xzalloc(sizeof(*rh));
-		rh->remoteHostname = llist_pop(&remoteAddrList);
-		rh->remoteFD = -1;
-		rh->last_dns_resolve = monotonic_sec() - DNS_WAIT_SEC - 1;
-		llist_add_to(&G.remoteHosts, rh);
-	}
+	G.last_dns_resolve = monotonic_sec() - DNS_WAIT_SEC - 1;
 #endif
 
+	/* do normal option parsing */
+	opt_complementary = "=0"; /* no non-option params */
+	opts = getopt32(argv, OPTION_STR, OPTION_PARAM);
 #ifdef SYSLOGD_MARK
 	if (opts & OPT_mark) // -m
 		G.markInterval = xatou_range(opt_m, 0, INT_MAX/60) * 60;
@@ -1767,35 +687,10 @@ int syslogd_main(int argc UNUSED_PARAM, char **argv)
 	if (opt_C) // -Cn
 		G.shm_size = xatoul_range(opt_C, 4, INT_MAX/1024) * 1024;
 #endif
+
 	/* If they have not specified remote logging, then log locally */
 	if (ENABLE_FEATURE_REMOTE_LOG && !(opts & OPT_remotelog)) // -R
 		option_mask32 |= OPT_locallog;
-#if ENABLE_FEATURE_SYSLOGD_CFG
-	parse_syslogdcfg(opt_f);
-#endif
-
-#if ENABLE_FEATURE_TIMEZONE_LOG
-	if(opts & OPT_timezone )	//-T
-		if(opt_T != 0)
-			xsetenv("TZ",opt_T);
-#endif
-#if ENABLE_FEATURE_VENDOR_FORMAT_LOG
-	if (opts & OPT_vendor) { // -V
-		/*
-		 *  Log message format according the vendor required, like NETGEAR
-		 */
-		if (strlen(opt_V) < sizeof(vendor)) {
-			memset(vendor, 0, sizeof(vendor));
-			strcpy(vendor, opt_V);
-		}
-	}
-	if(opts & OPT_logcategory){
-		if(*opt_c != NULL){
-			logcy = atoi(opt_c);
-		}
-		update_log(logcy);
-	}
-#endif
 
 	/* Store away localhost's name before the fork */
 	G.hostname = safe_gethostname();
@@ -1804,10 +699,8 @@ int syslogd_main(int argc UNUSED_PARAM, char **argv)
 	if (!(opts & OPT_nofork)) {
 		bb_daemonize_or_rexec(DAEMON_CHDIR_ROOT, argv);
 	}
-
-	//umask(0); - why??
-	write_pidfile(CONFIG_PID_FILE_PATH "/syslogd.pid");
-
+	umask(0);
+	write_pidfile("/var/run/syslogd.pid");
 	do_syslogd();
 	/* return EXIT_SUCCESS; */
 }

@@ -2,18 +2,18 @@
 /*
  * ash shell port for busybox
  *
- * This code is derived from software contributed to Berkeley by
- * Kenneth Almquist.
- *
- * Original BSD copyright notice is retained at the end of this file.
- *
  * Copyright (c) 1989, 1991, 1993, 1994
  *      The Regents of the University of California.  All rights reserved.
  *
  * Copyright (c) 1997-2005 Herbert Xu <herbert@gondor.apana.org.au>
  * was re-ported from NetBSD and debianized.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * This code is derived from software contributed to Berkeley by
+ * Kenneth Almquist.
+ *
+ * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
+ *
+ * Original BSD copyright notice is retained at the end of this file.
  */
 
 /*
@@ -23,9 +23,8 @@
  *      define DEBUG=1 to compile in debugging ('set -o debug' to turn on)
  *      define DEBUG=2 to compile in and turn on debugging.
  *
- * When debugging is on (DEBUG is 1 and "set -o debug" was executed),
- * debugging info will be written to ./trace and a quit signal
- * will generate a core dump.
+ * When debugging is on, debugging info will be written to ./trace and
+ * a quit signal will generate a core dump.
  */
 #define DEBUG 0
 /* Tweak debug output verbosity here */
@@ -35,171 +34,42 @@
 
 #define PROFILE 0
 
+#define IFS_BROKEN
+
 #define JOBS ENABLE_ASH_JOB_CONTROL
 
+#if DEBUG
+# ifndef _GNU_SOURCE
+#  define _GNU_SOURCE
+# endif
+#endif
+
+#include "busybox.h" /* for applet_names */
+//TODO: pull in some .h and find out do we have SINGLE_APPLET_MAIN?
+//#include "applet_tables.h" doesn't work
 #include <paths.h>
 #include <setjmp.h>
 #include <fnmatch.h>
-#include <sys/times.h>
-#include <sys/utsname.h> /* for setting $HOSTNAME */
+#include "math.h"
 
-#include "busybox.h" /* for applet_names */
-#include "unicode.h"
-
-#include "shell_common.h"
-#if ENABLE_SH_MATH_SUPPORT
-# include "math.h"
-#endif
-#if ENABLE_ASH_RANDOM_SUPPORT
-# include "random.h"
-#else
-# define CLEAR_RANDOM_T(rnd) ((void)0)
-#endif
-
-#include "NUM_APPLETS.h"
-#if NUM_APPLETS == 1
+#if defined SINGLE_APPLET_MAIN
 /* STANDALONE does not make sense, and won't compile */
-# undef CONFIG_FEATURE_SH_STANDALONE
-# undef ENABLE_FEATURE_SH_STANDALONE
-# undef IF_FEATURE_SH_STANDALONE
-# undef IF_NOT_FEATURE_SH_STANDALONE
-# define ENABLE_FEATURE_SH_STANDALONE 0
-# define IF_FEATURE_SH_STANDALONE(...)
-# define IF_NOT_FEATURE_SH_STANDALONE(...) __VA_ARGS__
+#undef CONFIG_FEATURE_SH_STANDALONE
+#undef ENABLE_FEATURE_SH_STANDALONE
+#undef IF_FEATURE_SH_STANDALONE
+#undef IF_NOT_FEATURE_SH_STANDALONE(...)
+#define ENABLE_FEATURE_SH_STANDALONE 0
+#define IF_FEATURE_SH_STANDALONE(...)
+#define IF_NOT_FEATURE_SH_STANDALONE(...) __VA_ARGS__
 #endif
 
 #ifndef PIPE_BUF
 # define PIPE_BUF 4096           /* amount of buffering in a pipe */
 #endif
 
-#if !BB_MMU
+#if defined(__uClinux__)
 # error "Do not even bother, ash will not run on NOMMU machine"
 #endif
-
-//config:config ASH
-//config:	bool "ash"
-//config:	default y
-//config:	depends on !NOMMU
-//config:	help
-//config:	  Tha 'ash' shell adds about 60k in the default configuration and is
-//config:	  the most complete and most pedantically correct shell included with
-//config:	  busybox. This shell is actually a derivative of the Debian 'dash'
-//config:	  shell (by Herbert Xu), which was created by porting the 'ash' shell
-//config:	  (written by Kenneth Almquist) from NetBSD.
-//config:
-//config:config ASH_BASH_COMPAT
-//config:	bool "bash-compatible extensions"
-//config:	default y
-//config:	depends on ASH
-//config:	help
-//config:	  Enable bash-compatible extensions.
-//config:
-//config:config ASH_IDLE_TIMEOUT
-//config:	bool "Idle timeout variable"
-//config:	default n
-//config:	depends on ASH
-//config:	help
-//config:	  Enables bash-like auto-logout after $TMOUT seconds of idle time.
-//config:
-//config:config ASH_JOB_CONTROL
-//config:	bool "Job control"
-//config:	default y
-//config:	depends on ASH
-//config:	help
-//config:	  Enable job control in the ash shell.
-//config:
-//config:config ASH_ALIAS
-//config:	bool "Alias support"
-//config:	default y
-//config:	depends on ASH
-//config:	help
-//config:	  Enable alias support in the ash shell.
-//config:
-//config:config ASH_GETOPTS
-//config:	bool "Builtin getopt to parse positional parameters"
-//config:	default y
-//config:	depends on ASH
-//config:	help
-//config:	  Enable support for getopts builtin in ash.
-//config:
-//config:config ASH_BUILTIN_ECHO
-//config:	bool "Builtin version of 'echo'"
-//config:	default y
-//config:	depends on ASH
-//config:	help
-//config:	  Enable support for echo builtin in ash.
-//config:
-//config:config ASH_BUILTIN_PRINTF
-//config:	bool "Builtin version of 'printf'"
-//config:	default y
-//config:	depends on ASH
-//config:	help
-//config:	  Enable support for printf builtin in ash.
-//config:
-//config:config ASH_BUILTIN_TEST
-//config:	bool "Builtin version of 'test'"
-//config:	default y
-//config:	depends on ASH
-//config:	help
-//config:	  Enable support for test builtin in ash.
-//config:
-//config:config ASH_HELP
-//config:	bool "help builtin"
-//config:	default y
-//config:	depends on ASH
-//config:	help
-//config:	  Enable help builtin in ash.
-//config:
-//config:config ASH_CMDCMD
-//config:	bool "'command' command to override shell builtins"
-//config:	default y
-//config:	depends on ASH
-//config:	help
-//config:	  Enable support for the ash 'command' builtin, which allows
-//config:	  you to run the specified command with the specified arguments,
-//config:	  even when there is an ash builtin command with the same name.
-//config:
-//config:config ASH_MAIL
-//config:	bool "Check for new mail on interactive shells"
-//config:	default n
-//config:	depends on ASH
-//config:	help
-//config:	  Enable "check for new mail" function in the ash shell.
-//config:
-//config:config ASH_OPTIMIZE_FOR_SIZE
-//config:	bool "Optimize for size instead of speed"
-//config:	default y
-//config:	depends on ASH
-//config:	help
-//config:	  Compile ash for reduced size at the price of speed.
-//config:
-//config:config ASH_RANDOM_SUPPORT
-//config:	bool "Pseudorandom generator and $RANDOM variable"
-//config:	default y
-//config:	depends on ASH
-//config:	help
-//config:	  Enable pseudorandom generator and dynamic variable "$RANDOM".
-//config:	  Each read of "$RANDOM" will generate a new pseudorandom value.
-//config:	  You can reset the generator by using a specified start value.
-//config:	  After "unset RANDOM" the generator will switch off and this
-//config:	  variable will no longer have special treatment.
-//config:
-//config:config ASH_EXPAND_PRMT
-//config:	bool "Expand prompt string"
-//config:	default y
-//config:	depends on ASH
-//config:	help
-//config:	  "PS#" may contain volatile content, such as backquote commands.
-//config:	  This option recreates the prompt string from the environment
-//config:	  variable each time it is displayed.
-//config:
-
-//applet:IF_ASH(APPLET(ash, BB_DIR_BIN, BB_SUID_DROP))
-//applet:IF_FEATURE_SH_IS_ASH(APPLET_ODDNAME(sh, ash, BB_DIR_BIN, BB_SUID_DROP, sh))
-//applet:IF_FEATURE_BASH_IS_ASH(APPLET_ODDNAME(bash, ash, BB_DIR_BIN, BB_SUID_DROP, bash))
-
-//kbuild:lib-$(CONFIG_ASH) += ash.o ash_ptr_hack.o shell_common.o
-//kbuild:lib-$(CONFIG_ASH_RANDOM_SUPPORT) += random.o
 
 
 /* ============ Hash table sizes. Configurable. */
@@ -226,24 +96,23 @@ static const char *const optletters_optnames[] = {
 	"b"   "notify",
 	"u"   "nounset",
 	"\0"  "vi"
-#if ENABLE_ASH_BASH_COMPAT
-	,"\0"  "pipefail"
-#endif
 #if DEBUG
 	,"\0"  "nolog"
 	,"\0"  "debug"
 #endif
 };
 
-#define optletters(n)  optletters_optnames[n][0]
-#define optnames(n)   (optletters_optnames[n] + 1)
+#define optletters(n) optletters_optnames[(n)][0]
+#define optnames(n) (&optletters_optnames[(n)][1])
 
 enum { NOPTS = ARRAY_SIZE(optletters_optnames) };
 
 
 /* ============ Misc data */
 
-#define msg_illnum "Illegal number: %s"
+static const char homestr[] ALIGN1 = "HOME";
+static const char snlfmt[] ALIGN1 = "%s\n";
+static const char msg_illnum[] ALIGN1 = "Illegal number: %s";
 
 /*
  * We enclose jmp_buf in a structure so that we can declare pointers to
@@ -304,14 +173,9 @@ struct globals_misc {
 #define bflag optlist[11]
 #define uflag optlist[12]
 #define viflag optlist[13]
-#if ENABLE_ASH_BASH_COMPAT
-# define pipefail optlist[14]
-#else
-# define pipefail 0
-#endif
 #if DEBUG
-# define nolog optlist[14 + ENABLE_ASH_BASH_COMPAT]
-# define debug optlist[15 + ENABLE_ASH_BASH_COMPAT]
+#define nolog optlist[14]
+#define debug optlist[15]
 #endif
 
 	/* trap handler commands */
@@ -328,13 +192,14 @@ struct globals_misc {
 
 	/* indicates specified signal received */
 	uint8_t gotsig[NSIG - 1]; /* offset by 1: "signal" 0 is meaningless */
-	uint8_t may_have_traps; /* 0: definitely no traps are set, 1: some traps may be set */
 	char *trap[NSIG];
 	char **trap_ptr;        /* used only by "trap hack" */
 
 	/* Rarely referenced stuff */
 #if ENABLE_ASH_RANDOM_SUPPORT
-	random_t random_gen;
+	/* Random number generators */
+	int32_t random_galois_LFSR; /* Galois LFSR (fast but weak). signed! */
+	uint32_t random_LCG;        /* LCG (fast but weak) */
 #endif
 	pid_t backgndpid;        /* pid of last background process */
 	smallint job_warning;    /* user was warned about stopped jobs (can be 2, 1 or 0). */
@@ -357,10 +222,10 @@ extern struct globals_misc *const ash_ptr_to_globals_misc;
 #define optlist     (G_misc.optlist    )
 #define sigmode     (G_misc.sigmode    )
 #define gotsig      (G_misc.gotsig     )
-#define may_have_traps    (G_misc.may_have_traps   )
 #define trap        (G_misc.trap       )
 #define trap_ptr    (G_misc.trap_ptr   )
-#define random_gen  (G_misc.random_gen )
+#define random_galois_LFSR (G_misc.random_galois_LFSR)
+#define random_LCG         (G_misc.random_LCG        )
 #define backgndpid  (G_misc.backgndpid )
 #define job_warning (G_misc.job_warning)
 #define INIT_G_misc() do { \
@@ -393,8 +258,8 @@ static void trace_vprintf(const char *fmt, va_list va);
 /* ============ Utility functions */
 #define xbarrier() do { __asm__ __volatile__ ("": : :"memory"); } while (0)
 
-#define is_name(c)      ((c) == '_' || isalpha((unsigned char)(c)))
-#define is_in_name(c)   ((c) == '_' || isalnum((unsigned char)(c)))
+/* C99 says: "char" declaration may be signed or unsigned by default */
+#define signed_char2int(sc) ((int)(signed char)(sc))
 
 static int isdigit_str9(const char *str)
 {
@@ -404,19 +269,8 @@ static int isdigit_str9(const char *str)
 	return (*str == '\0');
 }
 
-static const char *var_end(const char *var)
-{
-	while (*var)
-		if (*var++ == '=')
-			break;
-	return var;
-}
-
 
 /* ============ Interrupts / exceptions */
-
-static void exitshell(void) NORETURN;
-
 /*
  * These macros allow the user to suspend the handling of interrupt signals
  * over a period of time.  This is similar to SIGHOLD or to sigblock, but
@@ -469,7 +323,7 @@ raise_interrupt(void)
 	/* Signal is not automatically unmasked after it is raised,
 	 * do it ourself - unmask all signals */
 	sigprocmask_allsigs(SIG_UNBLOCK);
-	/* pending_sig = 0; - now done in signal_handler() */
+	/* pending_sig = 0; - now done in onsig() */
 
 	ex_type = EXSIG;
 	if (gotsig[SIGINT - 1] && !trap[SIGINT]) {
@@ -533,16 +387,24 @@ static void
 flush_stdout_stderr(void)
 {
 	INT_OFF;
-	fflush_all();
+	fflush(stdout);
+	fflush(stderr);
 	INT_ON;
 }
 
-/* Was called outcslow(c,FILE*), but c was always '\n' */
 static void
-newline_and_flush(FILE *dest)
+flush_stderr(void)
 {
 	INT_OFF;
-	putc('\n', dest);
+	fflush(stderr);
+	INT_ON;
+}
+
+static void
+outcslow(int c, FILE *dest)
+{
+	INT_OFF;
+	putc(c, dest);
 	fflush(dest);
 	INT_ON;
 }
@@ -587,26 +449,27 @@ static void
 out2str(const char *p)
 {
 	outstr(p, stderr);
-	flush_stdout_stderr();
+	flush_stderr();
 }
 
 
 /* ============ Parser structures */
 
 /* control characters in argument strings */
-#define CTL_FIRST CTLESC
 #define CTLESC       ((unsigned char)'\201')    /* escape next character */
 #define CTLVAR       ((unsigned char)'\202')    /* variable defn */
 #define CTLENDVAR    ((unsigned char)'\203')
 #define CTLBACKQ     ((unsigned char)'\204')
+#define CTLQUOTE 01             /* ored with CTLBACKQ code if in quotes */
+/*      CTLBACKQ | CTLQUOTE == '\205' */
 #define CTLARI       ((unsigned char)'\206')    /* arithmetic expression */
 #define CTLENDARI    ((unsigned char)'\207')
 #define CTLQUOTEMARK ((unsigned char)'\210')
-#define CTL_LAST CTLQUOTEMARK
 
 /* variable substitution byte (follows CTLVAR) */
 #define VSTYPE  0x0f            /* type of variable substitution */
 #define VSNUL   0x10            /* colon--treat the empty string as unset */
+#define VSQUOTE 0x80            /* inside double quotes--suppress splitting */
 
 /* values of VSTYPE field */
 #define VSNORMAL        0x1     /* normal variable:  $var or ${var} */
@@ -626,9 +489,8 @@ out2str(const char *p)
 #endif
 
 static const char dolatstr[] ALIGN1 = {
-	CTLQUOTEMARK, CTLVAR, VSNORMAL, '@', '=', CTLQUOTEMARK, '\0'
+	CTLVAR, VSNORMAL|VSQUOTE, '@', '=', '\0'
 };
-#define DOLATSTRLEN 6
 
 #define NCMD      0
 #define NPIPE     1
@@ -856,15 +718,17 @@ trace_puts_quoted(char *s)
 		return;
 	putc('"', tracefile);
 	for (p = s; *p; p++) {
-		switch ((unsigned char)*p) {
-		case '\n': c = 'n'; goto backslash;
-		case '\t': c = 't'; goto backslash;
-		case '\r': c = 'r'; goto backslash;
-		case '\"': c = '\"'; goto backslash;
-		case '\\': c = '\\'; goto backslash;
-		case CTLESC: c = 'e'; goto backslash;
-		case CTLVAR: c = 'v'; goto backslash;
-		case CTLBACKQ: c = 'q'; goto backslash;
+		switch (*p) {
+		case '\n':  c = 'n';  goto backslash;
+		case '\t':  c = 't';  goto backslash;
+		case '\r':  c = 'r';  goto backslash;
+		case '"':  c = '"';  goto backslash;
+		case '\\':  c = '\\';  goto backslash;
+		case CTLESC:  c = 'e';  goto backslash;
+		case CTLVAR:  c = 'v';  goto backslash;
+		case CTLVAR+CTLQUOTE:  c = 'V'; goto backslash;
+		case CTLBACKQ:  c = 'q';  goto backslash;
+		case CTLBACKQ+CTLQUOTE:  c = 'Q'; goto backslash;
  backslash:
 			putc('\\', tracefile);
 			putc(c, tracefile);
@@ -874,8 +738,8 @@ trace_puts_quoted(char *s)
 				putc(*p, tracefile);
 			else {
 				putc('\\', tracefile);
-				putc((*p >> 6) & 03, tracefile);
-				putc((*p >> 3) & 07, tracefile);
+				putc(*p >> 6 & 03, tracefile);
+				putc(*p >> 3 & 07, tracefile);
 				putc(*p & 07, tracefile);
 			}
 			break;
@@ -959,7 +823,7 @@ sharg(union node *arg, FILE *fp)
 {
 	char *p;
 	struct nodelist *bqlist;
-	unsigned char subtype;
+	int subtype;
 
 	if (arg->type != NARG) {
 		out1fmt("<node type %d>\n", arg->type);
@@ -967,10 +831,9 @@ sharg(union node *arg, FILE *fp)
 	}
 	bqlist = arg->narg.backquote;
 	for (p = arg->narg.text; *p; p++) {
-		switch ((unsigned char)*p) {
+		switch (*p) {
 		case CTLESC:
-			p++;
-			putc(*p, fp);
+			putc(*++p, fp);
 			break;
 		case CTLVAR:
 			putc('$', fp);
@@ -979,10 +842,8 @@ sharg(union node *arg, FILE *fp)
 			if (subtype == VSLENGTH)
 				putc('#', fp);
 
-			while (*p != '=') {
-				putc(*p, fp);
-				p++;
-			}
+			while (*p != '=')
+				putc(*p++, fp);
 
 			if (subtype & VSNUL)
 				putc(':', fp);
@@ -1027,6 +888,7 @@ sharg(union node *arg, FILE *fp)
 			putc('}', fp);
 			break;
 		case CTLBACKQ:
+		case CTLBACKQ|CTLQUOTE:
 			putc('$', fp);
 			putc('(', fp);
 			shtree(bqlist->n, -1, NULL, fp);
@@ -1173,7 +1035,7 @@ struct strpush {
 struct parsefile {
 	struct parsefile *prev; /* preceding file on stack */
 	int linno;              /* current line */
-	int pf_fd;              /* file descriptor (or -1 if string) */
+	int fd;                 /* file descriptor (or -1 if string) */
 	int left_in_line;       /* number of chars left in this line */
 	int left_in_buffer;     /* number of chars left in this buffer past the line */
 	char *next_to_pgetc;    /* next char in buffer */
@@ -1199,11 +1061,11 @@ ash_vmsg(const char *msg, va_list ap)
 	if (commandname) {
 		if (strcmp(arg0, commandname))
 			fprintf(stderr, "%s: ", commandname);
-		if (!iflag || g_parsefile->pf_fd > 0)
+		if (!iflag || g_parsefile->fd)
 			fprintf(stderr, "line %d: ", startlinno);
 	}
 	vfprintf(stderr, msg, ap);
-	newline_and_flush(stderr);
+	outcslow('\n', stderr);
 }
 
 /*
@@ -1293,49 +1155,6 @@ errmsg(int e, const char *em)
 
 /* ============ Memory allocation */
 
-#if 0
-/* I consider these wrappers nearly useless:
- * ok, they return you to nearest exception handler, but
- * how much memory do you leak in the process, making
- * memory starvation worse?
- */
-static void *
-ckrealloc(void * p, size_t nbytes)
-{
-	p = realloc(p, nbytes);
-	if (!p)
-		ash_msg_and_raise_error(bb_msg_memory_exhausted);
-	return p;
-}
-
-static void *
-ckmalloc(size_t nbytes)
-{
-	return ckrealloc(NULL, nbytes);
-}
-
-static void *
-ckzalloc(size_t nbytes)
-{
-	return memset(ckmalloc(nbytes), 0, nbytes);
-}
-
-static char *
-ckstrdup(const char *s)
-{
-	char *p = strdup(s);
-	if (!p)
-		ash_msg_and_raise_error(bb_msg_memory_exhausted);
-	return p;
-}
-#else
-/* Using bbox equivalents. They exit if out of memory */
-# define ckrealloc xrealloc
-# define ckmalloc  xmalloc
-# define ckzalloc  xzalloc
-# define ckstrdup  xstrdup
-#endif
-
 /*
  * It appears that grabstackstr() will barf with such alignments
  * because stalloc() will return a string allocated in a new stackblock.
@@ -1345,7 +1164,7 @@ enum {
 	/* Most machines require the value returned from malloc to be aligned
 	 * in some way.  The following macro will get this right
 	 * on many machines.  */
-	SHELL_SIZE = sizeof(union { int i; char *cp; double d; }) - 1,
+	SHELL_SIZE = sizeof(union {int i; char *cp; double d; }) - 1,
 	/* Minimum size of a block */
 	MINSIZE = SHELL_ALIGN(504),
 };
@@ -1391,9 +1210,42 @@ extern struct globals_memstack *const ash_ptr_to_globals_memstack;
 	herefd = -1; \
 } while (0)
 
-
 #define stackblock()     ((void *)g_stacknxt)
 #define stackblocksize() g_stacknleft
+
+
+static void *
+ckrealloc(void * p, size_t nbytes)
+{
+	p = realloc(p, nbytes);
+	if (!p)
+		ash_msg_and_raise_error(bb_msg_memory_exhausted);
+	return p;
+}
+
+static void *
+ckmalloc(size_t nbytes)
+{
+	return ckrealloc(NULL, nbytes);
+}
+
+static void *
+ckzalloc(size_t nbytes)
+{
+	return memset(ckmalloc(nbytes), 0, nbytes);
+}
+
+/*
+ * Make a copy of a string in safe storage.
+ */
+static char *
+ckstrdup(const char *s)
+{
+	char *p = strdup(s);
+	if (!p)
+		ash_msg_and_raise_error(bb_msg_memory_exhausted);
+	return p;
+}
 
 /*
  * Parse trees for commands are allocated in lifo order, so we use a stack
@@ -1729,21 +1581,21 @@ single_quote(const char *s)
 
 		STADJUST(q - p, p);
 
-		if (*s != '\'')
+		len = strspn(s, "'");
+		if (!len)
 			break;
-		len = 0;
-		do len++; while (*++s == '\'');
 
 		q = p = makestrspace(len + 3, p);
 
 		*q++ = '"';
-		q = (char *)memcpy(q, s - len, len) + len;
+		q = (char *)memcpy(q, s, len) + len;
 		*q++ = '"';
+		s += len;
 
 		STADJUST(q - p, p);
 	} while (*s);
 
-	USTPUTC('\0', p);
+	USTPUTC(0, p);
 
 	return stackblock();
 }
@@ -1847,8 +1699,8 @@ static void FAST_FUNC getoptsreset(const char *value);
 struct var {
 	struct var *next;               /* next entry in hash list */
 	int flags;                      /* flags are defined above */
-	const char *var_text;           /* name=value */
-	void (*var_func)(const char *) FAST_FUNC; /* function to be called when  */
+	const char *text;               /* name=value */
+	void (*func)(const char *) FAST_FUNC; /* function to be called when  */
 					/* the variable gets set/unset */
 };
 
@@ -1875,6 +1727,13 @@ struct localvar {
 # define VDYNAMIC       0
 #endif
 
+#ifdef IFS_BROKEN
+static const char defifsvar[] ALIGN1 = "IFS= \t\n";
+#define defifs (defifsvar + 4)
+#else
+static const char defifs[] ALIGN1 = " \t\n";
+#endif
+
 
 /* Need to be before varinit_data[] */
 #if ENABLE_LOCALE_SUPPORT
@@ -1893,9 +1752,7 @@ change_lc_ctype(const char *value)
 #endif
 #if ENABLE_ASH_MAIL
 static void chkmail(void);
-static void changemail(const char *var_value) FAST_FUNC;
-#else
-# define chkmail()  ((void)0)
+static void changemail(const char *) FAST_FUNC;
 #endif
 static void changepath(const char *) FAST_FUNC;
 #if ENABLE_ASH_RANDOM_SUPPORT
@@ -1904,17 +1761,17 @@ static void change_random(const char *) FAST_FUNC;
 
 static const struct {
 	int flags;
-	const char *var_text;
-	void (*var_func)(const char *) FAST_FUNC;
+	const char *text;
+	void (*func)(const char *) FAST_FUNC;
 } varinit_data[] = {
-	/*
-	 * Note: VEXPORT would not work correctly here for NOFORK applets:
-	 * some environment strings may be constant.
-	 */
+#ifdef IFS_BROKEN
 	{ VSTRFIXED|VTEXTFIXED       , defifsvar   , NULL            },
+#else
+	{ VSTRFIXED|VTEXTFIXED|VUNSET, "IFS\0"     , NULL            },
+#endif
 #if ENABLE_ASH_MAIL
-	{ VSTRFIXED|VTEXTFIXED|VUNSET, "MAIL"      , changemail      },
-	{ VSTRFIXED|VTEXTFIXED|VUNSET, "MAILPATH"  , changemail      },
+	{ VSTRFIXED|VTEXTFIXED|VUNSET, "MAIL\0"    , changemail      },
+	{ VSTRFIXED|VTEXTFIXED|VUNSET, "MAILPATH\0", changemail      },
 #endif
 	{ VSTRFIXED|VTEXTFIXED       , bb_PATH_root_path, changepath },
 	{ VSTRFIXED|VTEXTFIXED       , "PS1=$ "    , NULL            },
@@ -1924,14 +1781,14 @@ static const struct {
 	{ VSTRFIXED|VTEXTFIXED       , "OPTIND=1"  , getoptsreset    },
 #endif
 #if ENABLE_ASH_RANDOM_SUPPORT
-	{ VSTRFIXED|VTEXTFIXED|VUNSET|VDYNAMIC, "RANDOM", change_random },
+	{ VSTRFIXED|VTEXTFIXED|VUNSET|VDYNAMIC, "RANDOM\0", change_random },
 #endif
 #if ENABLE_LOCALE_SUPPORT
-	{ VSTRFIXED|VTEXTFIXED|VUNSET, "LC_ALL"    , change_lc_all   },
-	{ VSTRFIXED|VTEXTFIXED|VUNSET, "LC_CTYPE"  , change_lc_ctype },
+	{ VSTRFIXED|VTEXTFIXED|VUNSET, "LC_ALL\0"  , change_lc_all   },
+	{ VSTRFIXED|VTEXTFIXED|VUNSET, "LC_CTYPE\0", change_lc_ctype },
 #endif
 #if ENABLE_FEATURE_EDITING_SAVEHISTORY
-	{ VSTRFIXED|VTEXTFIXED|VUNSET, "HISTFILE"  , NULL            },
+	{ VSTRFIXED|VTEXTFIXED|VUNSET, "HISTFILE\0", NULL            },
 #endif
 };
 
@@ -1958,9 +1815,9 @@ extern struct globals_var *const ash_ptr_to_globals_var;
 	(*(struct globals_var**)&ash_ptr_to_globals_var) = xzalloc(sizeof(G_var)); \
 	barrier(); \
 	for (i = 0; i < ARRAY_SIZE(varinit_data); i++) { \
-		varinit[i].flags    = varinit_data[i].flags; \
-		varinit[i].var_text = varinit_data[i].var_text; \
-		varinit[i].var_func = varinit_data[i].var_func; \
+		varinit[i].flags = varinit_data[i].flags; \
+		varinit[i].text  = varinit_data[i].text; \
+		varinit[i].func  = varinit_data[i].func; \
 	} \
 } while (0)
 
@@ -1991,20 +1848,24 @@ extern struct globals_var *const ash_ptr_to_globals_var;
  * They have to skip over the name.  They return the null string
  * for unset variables.
  */
-#define ifsval()        (vifs.var_text + 4)
+#define ifsval()        (vifs.text + 4)
 #define ifsset()        ((vifs.flags & VUNSET) == 0)
 #if ENABLE_ASH_MAIL
-# define mailval()      (vmail.var_text + 5)
-# define mpathval()     (vmpath.var_text + 9)
+# define mailval()      (vmail.text + 5)
+# define mpathval()     (vmpath.text + 9)
 # define mpathset()     ((vmpath.flags & VUNSET) == 0)
 #endif
-#define pathval()       (vpath.var_text + 5)
-#define ps1val()        (vps1.var_text + 4)
-#define ps2val()        (vps2.var_text + 4)
-#define ps4val()        (vps4.var_text + 4)
+#define pathval()       (vpath.text + 5)
+#define ps1val()        (vps1.text + 4)
+#define ps2val()        (vps2.text + 4)
+#define ps4val()        (vps4.text + 4)
 #if ENABLE_ASH_GETOPTS
-# define optindval()    (voptind.var_text + 7)
+# define optindval()    (voptind.text + 7)
 #endif
+
+
+#define is_name(c)      ((c) == '_' || isalpha((unsigned char)(c)))
+#define is_in_name(c)   ((c) == '_' || isalnum((unsigned char)(c)))
 
 #if ENABLE_ASH_GETOPTS
 static void FAST_FUNC
@@ -2014,6 +1875,25 @@ getoptsreset(const char *value)
 	shellparam.optoff = -1;
 }
 #endif
+
+/*
+ * Return of a legal variable name (a letter or underscore followed by zero or
+ * more letters, underscores, and digits).
+ */
+static char *
+endofname(const char *name)
+{
+	char *p;
+
+	p = (char *) name;
+	if (!is_name(*p))
+		return p;
+	while (*++p) {
+		if (!is_in_name(*p))
+			break;
+	}
+	return p;
+}
 
 /*
  * Compares two strings up to the first = or '\0'.  The first
@@ -2026,7 +1906,7 @@ varcmp(const char *p, const char *q)
 	int c, d;
 
 	while ((c = *p) == (d = *q)) {
-		if (c == '\0' || c == '=')
+		if (!c || c == '=')
 			goto out;
 		p++;
 		q++;
@@ -2037,6 +1917,12 @@ varcmp(const char *p, const char *q)
 		d = '\0';
  out:
 	return c - d;
+}
+
+static int
+varequal(const char *a, const char *b)
+{
+	return !varcmp(a, b);
 }
 
 /*
@@ -2073,15 +1959,15 @@ initvar(void)
 	 * PS1 depends on uid
 	 */
 #if ENABLE_FEATURE_EDITING && ENABLE_FEATURE_EDITING_FANCY_PROMPT
-	vps1.var_text = "PS1=\\w \\$ ";
+	vps1.text = "PS1=\\w \\$ ";
 #else
 	if (!geteuid())
-		vps1.var_text = "PS1=# ";
+		vps1.text = "PS1=# ";
 #endif
 	vp = varinit;
 	end = vp + ARRAY_SIZE(varinit);
 	do {
-		vpp = hashvar(vp->var_text);
+		vpp = hashvar(vp->text);
 		vp->next = *vpp;
 		*vpp = vp;
 	} while (++vp < end);
@@ -2091,7 +1977,7 @@ static struct var **
 findvar(struct var **vpp, const char *name)
 {
 	for (; *vpp; vpp = &(*vpp)->next) {
-		if (varcmp((*vpp)->var_text, name) == 0) {
+		if (varequal((*vpp)->text, name)) {
 			break;
 		}
 	}
@@ -2101,7 +1987,7 @@ findvar(struct var **vpp, const char *name)
 /*
  * Find the value of a variable.  Returns NULL if not set.
  */
-static const char* FAST_FUNC
+static const char *
 lookupvar(const char *name)
 {
 	struct var *v;
@@ -2115,29 +2001,13 @@ lookupvar(const char *name)
 	 * As soon as they're unset, they're no longer dynamic, and dynamic
 	 * lookup will no longer happen at that point. -- PFM.
 	 */
-		if (v->flags & VDYNAMIC)
-			v->var_func(NULL);
+		if ((v->flags & VDYNAMIC))
+			(*v->func)(NULL);
 #endif
 		if (!(v->flags & VUNSET))
-			return var_end(v->var_text);
+			return strchrnul(v->text, '=') + 1;
 	}
 	return NULL;
-}
-
-static void reinit_unicode_for_ash(void)
-{
-	/* Unicode support should be activated even if LANG is set
-	 * _during_ shell execution, not only if it was set when
-	 * shell was started. Therefore, re-check LANG every time:
-	 */
-	if (ENABLE_FEATURE_CHECK_UNICODE_IN_ENV
-	 || ENABLE_UNICODE_USING_LOCALE
-	) {
-		const char *s = lookupvar("LC_ALL");
-		if (!s) s = lookupvar("LC_CTYPE");
-		if (!s) s = lookupvar("LANG");
-		reinit_unicode(s);
-	}
 }
 
 /*
@@ -2149,8 +2019,8 @@ bltinlookup(const char *name)
 	struct strlist *sp;
 
 	for (sp = cmdenviron; sp; sp = sp->next) {
-		if (varcmp(sp->text, name) == 0)
-			return var_end(sp->text);
+		if (varequal(sp->text, name))
+			return strchrnul(sp->text, '=') + 1;
 	}
 	return lookupvar(name);
 }
@@ -2176,24 +2046,24 @@ setvareq(char *s, int flags)
 
 			if (flags & VNOSAVE)
 				free(s);
-			n = vp->var_text;
+			n = vp->text;
 			ash_msg_and_raise_error("%.*s: is read only", strchrnul(n, '=') - n, n);
 		}
 
 		if (flags & VNOSET)
 			return;
 
-		if (vp->var_func && !(flags & VNOFUNC))
-			vp->var_func(var_end(s));
+		if (vp->func && (flags & VNOFUNC) == 0)
+			(*vp->func)(strchrnul(s, '=') + 1);
 
-		if (!(vp->flags & (VTEXTFIXED|VSTACK)))
-			free((char*)vp->var_text);
+		if ((vp->flags & (VTEXTFIXED|VSTACK)) == 0)
+			free((char*)vp->text);
 
 		flags |= vp->flags & ~(VTEXTFIXED|VSTACK|VNOSAVE|VUNSET);
 	} else {
-		/* variable s is not found */
 		if (flags & VNOSET)
 			return;
+		/* not found */
 		vp = ckzalloc(sizeof(*vp));
 		vp->next = *vpp;
 		/*vp->func = NULL; - ckzalloc did it */
@@ -2201,7 +2071,7 @@ setvareq(char *s, int flags)
 	}
 	if (!(flags & (VTEXTFIXED|VSTACK|VNOSAVE)))
 		s = ckstrdup(s);
-	vp->var_text = s;
+	vp->text = s;
 	vp->flags = flags;
 }
 
@@ -2212,10 +2082,9 @@ setvareq(char *s, int flags)
 static void
 setvar(const char *name, const char *val, int flags)
 {
-	const char *q;
-	char *p;
-	char *nameeq;
+	char *p, *q;
 	size_t namelen;
+	char *nameeq;
 	size_t vallen;
 
 	q = endofname(name);
@@ -2229,23 +2098,16 @@ setvar(const char *name, const char *val, int flags)
 	} else {
 		vallen = strlen(val);
 	}
-
 	INT_OFF;
 	nameeq = ckmalloc(namelen + vallen + 2);
-	p = memcpy(nameeq, name, namelen) + namelen;
+	p = (char *)memcpy(nameeq, name, namelen) + namelen;
 	if (val) {
 		*p++ = '=';
-		p = memcpy(p, val, vallen) + vallen;
+		p = (char *)memcpy(p, val, vallen) + vallen;
 	}
 	*p = '\0';
 	setvareq(nameeq, flags | VNOSAVE);
 	INT_ON;
-}
-
-static void FAST_FUNC
-setvar0(const char *name, const char *val)
-{
-	setvar(name, val, 0);
 }
 
 #if ENABLE_ASH_GETOPTS
@@ -2301,12 +2163,12 @@ unsetvar(const char *s)
 		if ((flags & VSTRFIXED) == 0) {
 			INT_OFF;
 			if ((flags & (VTEXTFIXED|VSTACK)) == 0)
-				free((char*)vp->var_text);
+				free((char*)vp->text);
 			*vpp = vp->next;
 			free(vp);
 			INT_ON;
 		} else {
-			setvar0(s, NULL);
+			setvar(s, 0, 0);
 			vp->flags &= ~VEXPORT;
 		}
  ok:
@@ -2353,7 +2215,7 @@ listvars(int on, int off, char ***end)
 			if ((vp->flags & mask) == on) {
 				if (ep == stackstrend())
 					ep = growstackstr();
-				*ep++ = (char*)vp->var_text;
+				*ep++ = (char *) vp->text;
 			}
 		}
 	} while (++vpp < vartab + VTABSIZE);
@@ -2449,13 +2311,12 @@ static const char *expandstr(const char *ps);
 #endif
 
 static void
-setprompt_if(smallint do_set, int whichprompt)
+setprompt(int whichprompt)
 {
 	const char *prompt;
-	IF_ASH_EXPAND_PRMT(struct stackmark smark;)
-
-	if (!do_set)
-		return;
+#if ENABLE_ASH_EXPAND_PRMT
+	struct stackmark smark;
+#endif
 
 	needprompt = 0;
 
@@ -2615,7 +2476,7 @@ static void hashcd(void);
 static int
 docd(const char *dest, int flags)
 {
-	const char *dir = NULL;
+	const char *dir = 0;
 	int err;
 
 	TRACE(("docd(\"%s\", %d) called\n", dest, flags));
@@ -2649,7 +2510,7 @@ cdcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 	flags = cdopt();
 	dest = *argptr;
 	if (!dest)
-		dest = bltinlookup("HOME");
+		dest = bltinlookup(homestr);
 	else if (LONE_DASH(dest)) {
 		dest = bltinlookup("OLDPWD");
 		flags |= CD_PRINT;
@@ -2696,7 +2557,7 @@ cdcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 	/* NOTREACHED */
  out:
 	if (flags & CD_PRINT)
-		out1fmt("%s\n", curdir);
+		out1fmt(snlfmt, curdir);
 	return 0;
 }
 
@@ -2712,7 +2573,7 @@ pwdcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 			setpwd(dir, 0);
 		dir = physdir;
 	}
-	out1fmt("%s\n", dir);
+	out1fmt(snlfmt, dir);
 	return 0;
 }
 
@@ -2720,7 +2581,9 @@ pwdcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 /* ============ ... */
 
 
-#define IBUFSIZ (ENABLE_FEATURE_EDITING ? CONFIG_FEATURE_EDITING_MAX_LEN : 1024)
+#define IBUFSIZ COMMON_BUFSIZE
+/* buffer for top level input file */
+#define basebuf bb_common_bufsiz1
 
 /* Syntax classes */
 #define CWORD     0             /* character is nothing special */
@@ -2739,387 +2602,423 @@ pwdcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 #define CSPCL    13             /* these terminate a word */
 #define CIGN     14             /* character should be ignored */
 
-#define PEOF     256
 #if ENABLE_ASH_ALIAS
-# define PEOA    257
-#endif
-
-#define USE_SIT_FUNCTION ENABLE_ASH_OPTIMIZE_FOR_SIZE
-
-#if ENABLE_SH_MATH_SUPPORT
-# define SIT_ITEM(a,b,c,d) (a | (b << 4) | (c << 8) | (d << 12))
+#define SYNBASE       130
+#define PEOF         -130
+#define PEOA         -129
+#define PEOA_OR_PEOF PEOA
 #else
-# define SIT_ITEM(a,b,c,d) (a | (b << 4) | (c << 8))
+#define SYNBASE       129
+#define PEOF         -129
+#define PEOA_OR_PEOF PEOF
 #endif
-static const uint16_t S_I_T[] = {
-#if ENABLE_ASH_ALIAS
-	SIT_ITEM(CSPCL   , CIGN     , CIGN , CIGN   ),    /* 0, PEOA */
-#endif
-	SIT_ITEM(CSPCL   , CWORD    , CWORD, CWORD  ),    /* 1, ' ' */
-	SIT_ITEM(CNL     , CNL      , CNL  , CNL    ),    /* 2, \n */
-	SIT_ITEM(CWORD   , CCTL     , CCTL , CWORD  ),    /* 3, !*-/:=?[]~ */
-	SIT_ITEM(CDQUOTE , CENDQUOTE, CWORD, CWORD  ),    /* 4, '"' */
-	SIT_ITEM(CVAR    , CVAR     , CWORD, CVAR   ),    /* 5, $ */
-	SIT_ITEM(CSQUOTE , CWORD    , CENDQUOTE, CWORD),  /* 6, "'" */
-	SIT_ITEM(CSPCL   , CWORD    , CWORD, CLP    ),    /* 7, ( */
-	SIT_ITEM(CSPCL   , CWORD    , CWORD, CRP    ),    /* 8, ) */
-	SIT_ITEM(CBACK   , CBACK    , CCTL , CBACK  ),    /* 9, \ */
-	SIT_ITEM(CBQUOTE , CBQUOTE  , CWORD, CBQUOTE),    /* 10, ` */
-	SIT_ITEM(CENDVAR , CENDVAR  , CWORD, CENDVAR),    /* 11, } */
-#if !USE_SIT_FUNCTION
-	SIT_ITEM(CENDFILE, CENDFILE , CENDFILE, CENDFILE),/* 12, PEOF */
-	SIT_ITEM(CWORD   , CWORD    , CWORD, CWORD  ),    /* 13, 0-9A-Za-z */
-	SIT_ITEM(CCTL    , CCTL     , CCTL , CCTL   )     /* 14, CTLESC ... */
-#endif
-#undef SIT_ITEM
-};
-/* Constants below must match table above */
-enum {
-#if ENABLE_ASH_ALIAS
-	CSPCL_CIGN_CIGN_CIGN               , /*  0 */
-#endif
-	CSPCL_CWORD_CWORD_CWORD            , /*  1 */
-	CNL_CNL_CNL_CNL                    , /*  2 */
-	CWORD_CCTL_CCTL_CWORD              , /*  3 */
-	CDQUOTE_CENDQUOTE_CWORD_CWORD      , /*  4 */
-	CVAR_CVAR_CWORD_CVAR               , /*  5 */
-	CSQUOTE_CWORD_CENDQUOTE_CWORD      , /*  6 */
-	CSPCL_CWORD_CWORD_CLP              , /*  7 */
-	CSPCL_CWORD_CWORD_CRP              , /*  8 */
-	CBACK_CBACK_CCTL_CBACK             , /*  9 */
-	CBQUOTE_CBQUOTE_CWORD_CBQUOTE      , /* 10 */
-	CENDVAR_CENDVAR_CWORD_CENDVAR      , /* 11 */
-	CENDFILE_CENDFILE_CENDFILE_CENDFILE, /* 12 */
-	CWORD_CWORD_CWORD_CWORD            , /* 13 */
-	CCTL_CCTL_CCTL_CCTL                , /* 14 */
-};
 
-/* c in SIT(c, syntax) must be an *unsigned char* or PEOA or PEOF,
- * caller must ensure proper cast on it if c is *char_ptr!
- */
-/* Values for syntax param */
+/* number syntax index */
 #define BASESYNTAX 0    /* not in quotes */
 #define DQSYNTAX   1    /* in double quotes */
 #define SQSYNTAX   2    /* in single quotes */
 #define ARISYNTAX  3    /* in arithmetic */
-#define PSSYNTAX   4    /* prompt. never passed to SIT() */
+#define PSSYNTAX   4    /* prompt */
 
-#if USE_SIT_FUNCTION
+#if ENABLE_ASH_OPTIMIZE_FOR_SIZE
+#define USE_SIT_FUNCTION
+#endif
+
+#if ENABLE_SH_MATH_SUPPORT
+static const char S_I_T[][4] = {
+#if ENABLE_ASH_ALIAS
+	{ CSPCL, CIGN, CIGN, CIGN },            /* 0, PEOA */
+#endif
+	{ CSPCL, CWORD, CWORD, CWORD },         /* 1, ' ' */
+	{ CNL, CNL, CNL, CNL },                 /* 2, \n */
+	{ CWORD, CCTL, CCTL, CWORD },           /* 3, !*-/:=?[]~ */
+	{ CDQUOTE, CENDQUOTE, CWORD, CWORD },   /* 4, '"' */
+	{ CVAR, CVAR, CWORD, CVAR },            /* 5, $ */
+	{ CSQUOTE, CWORD, CENDQUOTE, CWORD },   /* 6, "'" */
+	{ CSPCL, CWORD, CWORD, CLP },           /* 7, ( */
+	{ CSPCL, CWORD, CWORD, CRP },           /* 8, ) */
+	{ CBACK, CBACK, CCTL, CBACK },          /* 9, \ */
+	{ CBQUOTE, CBQUOTE, CWORD, CBQUOTE },   /* 10, ` */
+	{ CENDVAR, CENDVAR, CWORD, CENDVAR },   /* 11, } */
+#ifndef USE_SIT_FUNCTION
+	{ CENDFILE, CENDFILE, CENDFILE, CENDFILE }, /* 12, PEOF */
+	{ CWORD, CWORD, CWORD, CWORD },         /* 13, 0-9A-Za-z */
+	{ CCTL, CCTL, CCTL, CCTL }              /* 14, CTLESC ... */
+#endif
+};
+#else
+static const char S_I_T[][3] = {
+#if ENABLE_ASH_ALIAS
+	{ CSPCL, CIGN, CIGN },                  /* 0, PEOA */
+#endif
+	{ CSPCL, CWORD, CWORD },                /* 1, ' ' */
+	{ CNL, CNL, CNL },                      /* 2, \n */
+	{ CWORD, CCTL, CCTL },                  /* 3, !*-/:=?[]~ */
+	{ CDQUOTE, CENDQUOTE, CWORD },          /* 4, '"' */
+	{ CVAR, CVAR, CWORD },                  /* 5, $ */
+	{ CSQUOTE, CWORD, CENDQUOTE },          /* 6, "'" */
+	{ CSPCL, CWORD, CWORD },                /* 7, ( */
+	{ CSPCL, CWORD, CWORD },                /* 8, ) */
+	{ CBACK, CBACK, CCTL },                 /* 9, \ */
+	{ CBQUOTE, CBQUOTE, CWORD },            /* 10, ` */
+	{ CENDVAR, CENDVAR, CWORD },            /* 11, } */
+#ifndef USE_SIT_FUNCTION
+	{ CENDFILE, CENDFILE, CENDFILE },       /* 12, PEOF */
+	{ CWORD, CWORD, CWORD },                /* 13, 0-9A-Za-z */
+	{ CCTL, CCTL, CCTL }                    /* 14, CTLESC ... */
+#endif
+};
+#endif /* SH_MATH_SUPPORT */
+
+#ifdef USE_SIT_FUNCTION
 
 static int
 SIT(int c, int syntax)
 {
 	static const char spec_symbls[] ALIGN1 = "\t\n !\"$&'()*-/:;<=>?[\\]`|}~";
-# if ENABLE_ASH_ALIAS
-	static const uint8_t syntax_index_table[] ALIGN1 = {
+#if ENABLE_ASH_ALIAS
+	static const char syntax_index_table[] ALIGN1 = {
 		1, 2, 1, 3, 4, 5, 1, 6,         /* "\t\n !\"$&'" */
 		7, 8, 3, 3, 3, 3, 1, 1,         /* "()*-/:;<" */
 		3, 1, 3, 3, 9, 3, 10, 1,        /* "=>?[\\]`|" */
 		11, 3                           /* "}~" */
 	};
-# else
-	static const uint8_t syntax_index_table[] ALIGN1 = {
+#else
+	static const char syntax_index_table[] ALIGN1 = {
 		0, 1, 0, 2, 3, 4, 0, 5,         /* "\t\n !\"$&'" */
 		6, 7, 2, 2, 2, 2, 0, 0,         /* "()*-/:;<" */
 		2, 0, 2, 2, 8, 2, 9, 0,         /* "=>?[\\]`|" */
 		10, 2                           /* "}~" */
 	};
-# endif
+#endif
 	const char *s;
 	int indx;
 
-	if (c == PEOF)
+	if (c == PEOF) {         /* 2^8+2 */
 		return CENDFILE;
-# if ENABLE_ASH_ALIAS
-	if (c == PEOA)
+	}
+#if ENABLE_ASH_ALIAS
+	if (c == PEOA) {         /* 2^8+1 */
 		indx = 0;
-	else
-# endif
+	} else
+#endif
 	{
-		/* Cast is purely for paranoia here,
-		 * just in case someone passed signed char to us */
-		if ((unsigned char)c >= CTL_FIRST
-		 && (unsigned char)c <= CTL_LAST
+		if ((unsigned char)c >= CTLESC
+		 && (unsigned char)c <= CTLQUOTEMARK
 		) {
 			return CCTL;
 		}
 		s = strchrnul(spec_symbls, c);
-		if (*s == '\0')
+		if (*s == '\0') {
 			return CWORD;
+		}
 		indx = syntax_index_table[s - spec_symbls];
 	}
-	return (S_I_T[indx] >> (syntax*4)) & 0xf;
+	return S_I_T[indx][syntax];
 }
 
 #else   /* !USE_SIT_FUNCTION */
 
-static const uint8_t syntax_index_table[] = {
+#if ENABLE_ASH_ALIAS
+#define CSPCL_CIGN_CIGN_CIGN                     0
+#define CSPCL_CWORD_CWORD_CWORD                  1
+#define CNL_CNL_CNL_CNL                          2
+#define CWORD_CCTL_CCTL_CWORD                    3
+#define CDQUOTE_CENDQUOTE_CWORD_CWORD            4
+#define CVAR_CVAR_CWORD_CVAR                     5
+#define CSQUOTE_CWORD_CENDQUOTE_CWORD            6
+#define CSPCL_CWORD_CWORD_CLP                    7
+#define CSPCL_CWORD_CWORD_CRP                    8
+#define CBACK_CBACK_CCTL_CBACK                   9
+#define CBQUOTE_CBQUOTE_CWORD_CBQUOTE           10
+#define CENDVAR_CENDVAR_CWORD_CENDVAR           11
+#define CENDFILE_CENDFILE_CENDFILE_CENDFILE     12
+#define CWORD_CWORD_CWORD_CWORD                 13
+#define CCTL_CCTL_CCTL_CCTL                     14
+#else
+#define CSPCL_CWORD_CWORD_CWORD                  0
+#define CNL_CNL_CNL_CNL                          1
+#define CWORD_CCTL_CCTL_CWORD                    2
+#define CDQUOTE_CENDQUOTE_CWORD_CWORD            3
+#define CVAR_CVAR_CWORD_CVAR                     4
+#define CSQUOTE_CWORD_CENDQUOTE_CWORD            5
+#define CSPCL_CWORD_CWORD_CLP                    6
+#define CSPCL_CWORD_CWORD_CRP                    7
+#define CBACK_CBACK_CCTL_CBACK                   8
+#define CBQUOTE_CBQUOTE_CWORD_CBQUOTE            9
+#define CENDVAR_CENDVAR_CWORD_CENDVAR           10
+#define CENDFILE_CENDFILE_CENDFILE_CENDFILE     11
+#define CWORD_CWORD_CWORD_CWORD                 12
+#define CCTL_CCTL_CCTL_CCTL                     13
+#endif
+
+static const char syntax_index_table[258] = {
 	/* BASESYNTAX_DQSYNTAX_SQSYNTAX_ARISYNTAX */
-	/*   0      */ CWORD_CWORD_CWORD_CWORD,
-	/*   1      */ CWORD_CWORD_CWORD_CWORD,
-	/*   2      */ CWORD_CWORD_CWORD_CWORD,
-	/*   3      */ CWORD_CWORD_CWORD_CWORD,
-	/*   4      */ CWORD_CWORD_CWORD_CWORD,
-	/*   5      */ CWORD_CWORD_CWORD_CWORD,
-	/*   6      */ CWORD_CWORD_CWORD_CWORD,
-	/*   7      */ CWORD_CWORD_CWORD_CWORD,
-	/*   8      */ CWORD_CWORD_CWORD_CWORD,
-	/*   9 "\t" */ CSPCL_CWORD_CWORD_CWORD,
-	/*  10 "\n" */ CNL_CNL_CNL_CNL,
-	/*  11      */ CWORD_CWORD_CWORD_CWORD,
-	/*  12      */ CWORD_CWORD_CWORD_CWORD,
-	/*  13      */ CWORD_CWORD_CWORD_CWORD,
-	/*  14      */ CWORD_CWORD_CWORD_CWORD,
-	/*  15      */ CWORD_CWORD_CWORD_CWORD,
-	/*  16      */ CWORD_CWORD_CWORD_CWORD,
-	/*  17      */ CWORD_CWORD_CWORD_CWORD,
-	/*  18      */ CWORD_CWORD_CWORD_CWORD,
-	/*  19      */ CWORD_CWORD_CWORD_CWORD,
-	/*  20      */ CWORD_CWORD_CWORD_CWORD,
-	/*  21      */ CWORD_CWORD_CWORD_CWORD,
-	/*  22      */ CWORD_CWORD_CWORD_CWORD,
-	/*  23      */ CWORD_CWORD_CWORD_CWORD,
-	/*  24      */ CWORD_CWORD_CWORD_CWORD,
-	/*  25      */ CWORD_CWORD_CWORD_CWORD,
-	/*  26      */ CWORD_CWORD_CWORD_CWORD,
-	/*  27      */ CWORD_CWORD_CWORD_CWORD,
-	/*  28      */ CWORD_CWORD_CWORD_CWORD,
-	/*  29      */ CWORD_CWORD_CWORD_CWORD,
-	/*  30      */ CWORD_CWORD_CWORD_CWORD,
-	/*  31      */ CWORD_CWORD_CWORD_CWORD,
-	/*  32  " " */ CSPCL_CWORD_CWORD_CWORD,
-	/*  33  "!" */ CWORD_CCTL_CCTL_CWORD,
-	/*  34  """ */ CDQUOTE_CENDQUOTE_CWORD_CWORD,
-	/*  35  "#" */ CWORD_CWORD_CWORD_CWORD,
-	/*  36  "$" */ CVAR_CVAR_CWORD_CVAR,
-	/*  37  "%" */ CWORD_CWORD_CWORD_CWORD,
-	/*  38  "&" */ CSPCL_CWORD_CWORD_CWORD,
-	/*  39  "'" */ CSQUOTE_CWORD_CENDQUOTE_CWORD,
-	/*  40  "(" */ CSPCL_CWORD_CWORD_CLP,
-	/*  41  ")" */ CSPCL_CWORD_CWORD_CRP,
-	/*  42  "*" */ CWORD_CCTL_CCTL_CWORD,
-	/*  43  "+" */ CWORD_CWORD_CWORD_CWORD,
-	/*  44  "," */ CWORD_CWORD_CWORD_CWORD,
-	/*  45  "-" */ CWORD_CCTL_CCTL_CWORD,
-	/*  46  "." */ CWORD_CWORD_CWORD_CWORD,
-	/*  47  "/" */ CWORD_CCTL_CCTL_CWORD,
-	/*  48  "0" */ CWORD_CWORD_CWORD_CWORD,
-	/*  49  "1" */ CWORD_CWORD_CWORD_CWORD,
-	/*  50  "2" */ CWORD_CWORD_CWORD_CWORD,
-	/*  51  "3" */ CWORD_CWORD_CWORD_CWORD,
-	/*  52  "4" */ CWORD_CWORD_CWORD_CWORD,
-	/*  53  "5" */ CWORD_CWORD_CWORD_CWORD,
-	/*  54  "6" */ CWORD_CWORD_CWORD_CWORD,
-	/*  55  "7" */ CWORD_CWORD_CWORD_CWORD,
-	/*  56  "8" */ CWORD_CWORD_CWORD_CWORD,
-	/*  57  "9" */ CWORD_CWORD_CWORD_CWORD,
-	/*  58  ":" */ CWORD_CCTL_CCTL_CWORD,
-	/*  59  ";" */ CSPCL_CWORD_CWORD_CWORD,
-	/*  60  "<" */ CSPCL_CWORD_CWORD_CWORD,
-	/*  61  "=" */ CWORD_CCTL_CCTL_CWORD,
-	/*  62  ">" */ CSPCL_CWORD_CWORD_CWORD,
-	/*  63  "?" */ CWORD_CCTL_CCTL_CWORD,
-	/*  64  "@" */ CWORD_CWORD_CWORD_CWORD,
-	/*  65  "A" */ CWORD_CWORD_CWORD_CWORD,
-	/*  66  "B" */ CWORD_CWORD_CWORD_CWORD,
-	/*  67  "C" */ CWORD_CWORD_CWORD_CWORD,
-	/*  68  "D" */ CWORD_CWORD_CWORD_CWORD,
-	/*  69  "E" */ CWORD_CWORD_CWORD_CWORD,
-	/*  70  "F" */ CWORD_CWORD_CWORD_CWORD,
-	/*  71  "G" */ CWORD_CWORD_CWORD_CWORD,
-	/*  72  "H" */ CWORD_CWORD_CWORD_CWORD,
-	/*  73  "I" */ CWORD_CWORD_CWORD_CWORD,
-	/*  74  "J" */ CWORD_CWORD_CWORD_CWORD,
-	/*  75  "K" */ CWORD_CWORD_CWORD_CWORD,
-	/*  76  "L" */ CWORD_CWORD_CWORD_CWORD,
-	/*  77  "M" */ CWORD_CWORD_CWORD_CWORD,
-	/*  78  "N" */ CWORD_CWORD_CWORD_CWORD,
-	/*  79  "O" */ CWORD_CWORD_CWORD_CWORD,
-	/*  80  "P" */ CWORD_CWORD_CWORD_CWORD,
-	/*  81  "Q" */ CWORD_CWORD_CWORD_CWORD,
-	/*  82  "R" */ CWORD_CWORD_CWORD_CWORD,
-	/*  83  "S" */ CWORD_CWORD_CWORD_CWORD,
-	/*  84  "T" */ CWORD_CWORD_CWORD_CWORD,
-	/*  85  "U" */ CWORD_CWORD_CWORD_CWORD,
-	/*  86  "V" */ CWORD_CWORD_CWORD_CWORD,
-	/*  87  "W" */ CWORD_CWORD_CWORD_CWORD,
-	/*  88  "X" */ CWORD_CWORD_CWORD_CWORD,
-	/*  89  "Y" */ CWORD_CWORD_CWORD_CWORD,
-	/*  90  "Z" */ CWORD_CWORD_CWORD_CWORD,
-	/*  91  "[" */ CWORD_CCTL_CCTL_CWORD,
-	/*  92  "\" */ CBACK_CBACK_CCTL_CBACK,
-	/*  93  "]" */ CWORD_CCTL_CCTL_CWORD,
-	/*  94  "^" */ CWORD_CWORD_CWORD_CWORD,
-	/*  95  "_" */ CWORD_CWORD_CWORD_CWORD,
-	/*  96  "`" */ CBQUOTE_CBQUOTE_CWORD_CBQUOTE,
-	/*  97  "a" */ CWORD_CWORD_CWORD_CWORD,
-	/*  98  "b" */ CWORD_CWORD_CWORD_CWORD,
-	/*  99  "c" */ CWORD_CWORD_CWORD_CWORD,
-	/* 100  "d" */ CWORD_CWORD_CWORD_CWORD,
-	/* 101  "e" */ CWORD_CWORD_CWORD_CWORD,
-	/* 102  "f" */ CWORD_CWORD_CWORD_CWORD,
-	/* 103  "g" */ CWORD_CWORD_CWORD_CWORD,
-	/* 104  "h" */ CWORD_CWORD_CWORD_CWORD,
-	/* 105  "i" */ CWORD_CWORD_CWORD_CWORD,
-	/* 106  "j" */ CWORD_CWORD_CWORD_CWORD,
-	/* 107  "k" */ CWORD_CWORD_CWORD_CWORD,
-	/* 108  "l" */ CWORD_CWORD_CWORD_CWORD,
-	/* 109  "m" */ CWORD_CWORD_CWORD_CWORD,
-	/* 110  "n" */ CWORD_CWORD_CWORD_CWORD,
-	/* 111  "o" */ CWORD_CWORD_CWORD_CWORD,
-	/* 112  "p" */ CWORD_CWORD_CWORD_CWORD,
-	/* 113  "q" */ CWORD_CWORD_CWORD_CWORD,
-	/* 114  "r" */ CWORD_CWORD_CWORD_CWORD,
-	/* 115  "s" */ CWORD_CWORD_CWORD_CWORD,
-	/* 116  "t" */ CWORD_CWORD_CWORD_CWORD,
-	/* 117  "u" */ CWORD_CWORD_CWORD_CWORD,
-	/* 118  "v" */ CWORD_CWORD_CWORD_CWORD,
-	/* 119  "w" */ CWORD_CWORD_CWORD_CWORD,
-	/* 120  "x" */ CWORD_CWORD_CWORD_CWORD,
-	/* 121  "y" */ CWORD_CWORD_CWORD_CWORD,
-	/* 122  "z" */ CWORD_CWORD_CWORD_CWORD,
-	/* 123  "{" */ CWORD_CWORD_CWORD_CWORD,
-	/* 124  "|" */ CSPCL_CWORD_CWORD_CWORD,
-	/* 125  "}" */ CENDVAR_CENDVAR_CWORD_CENDVAR,
-	/* 126  "~" */ CWORD_CCTL_CCTL_CWORD,
-	/* 127  del */ CWORD_CWORD_CWORD_CWORD,
-	/* 128 0x80 */ CWORD_CWORD_CWORD_CWORD,
-	/* 129 CTLESC       */ CCTL_CCTL_CCTL_CCTL,
-	/* 130 CTLVAR       */ CCTL_CCTL_CCTL_CCTL,
-	/* 131 CTLENDVAR    */ CCTL_CCTL_CCTL_CCTL,
-	/* 132 CTLBACKQ     */ CCTL_CCTL_CCTL_CCTL,
-	/* 133 CTLQUOTE     */ CCTL_CCTL_CCTL_CCTL,
-	/* 134 CTLARI       */ CCTL_CCTL_CCTL_CCTL,
-	/* 135 CTLENDARI    */ CCTL_CCTL_CCTL_CCTL,
-	/* 136 CTLQUOTEMARK */ CCTL_CCTL_CCTL_CCTL,
-	/* 137      */ CWORD_CWORD_CWORD_CWORD,
-	/* 138      */ CWORD_CWORD_CWORD_CWORD,
-	/* 139      */ CWORD_CWORD_CWORD_CWORD,
-	/* 140      */ CWORD_CWORD_CWORD_CWORD,
-	/* 141      */ CWORD_CWORD_CWORD_CWORD,
-	/* 142      */ CWORD_CWORD_CWORD_CWORD,
-	/* 143      */ CWORD_CWORD_CWORD_CWORD,
-	/* 144      */ CWORD_CWORD_CWORD_CWORD,
-	/* 145      */ CWORD_CWORD_CWORD_CWORD,
-	/* 146      */ CWORD_CWORD_CWORD_CWORD,
-	/* 147      */ CWORD_CWORD_CWORD_CWORD,
-	/* 148      */ CWORD_CWORD_CWORD_CWORD,
-	/* 149      */ CWORD_CWORD_CWORD_CWORD,
-	/* 150      */ CWORD_CWORD_CWORD_CWORD,
-	/* 151      */ CWORD_CWORD_CWORD_CWORD,
-	/* 152      */ CWORD_CWORD_CWORD_CWORD,
-	/* 153      */ CWORD_CWORD_CWORD_CWORD,
-	/* 154      */ CWORD_CWORD_CWORD_CWORD,
-	/* 155      */ CWORD_CWORD_CWORD_CWORD,
-	/* 156      */ CWORD_CWORD_CWORD_CWORD,
-	/* 157      */ CWORD_CWORD_CWORD_CWORD,
-	/* 158      */ CWORD_CWORD_CWORD_CWORD,
-	/* 159      */ CWORD_CWORD_CWORD_CWORD,
-	/* 160      */ CWORD_CWORD_CWORD_CWORD,
-	/* 161      */ CWORD_CWORD_CWORD_CWORD,
-	/* 162      */ CWORD_CWORD_CWORD_CWORD,
-	/* 163      */ CWORD_CWORD_CWORD_CWORD,
-	/* 164      */ CWORD_CWORD_CWORD_CWORD,
-	/* 165      */ CWORD_CWORD_CWORD_CWORD,
-	/* 166      */ CWORD_CWORD_CWORD_CWORD,
-	/* 167      */ CWORD_CWORD_CWORD_CWORD,
-	/* 168      */ CWORD_CWORD_CWORD_CWORD,
-	/* 169      */ CWORD_CWORD_CWORD_CWORD,
-	/* 170      */ CWORD_CWORD_CWORD_CWORD,
-	/* 171      */ CWORD_CWORD_CWORD_CWORD,
-	/* 172      */ CWORD_CWORD_CWORD_CWORD,
-	/* 173      */ CWORD_CWORD_CWORD_CWORD,
-	/* 174      */ CWORD_CWORD_CWORD_CWORD,
-	/* 175      */ CWORD_CWORD_CWORD_CWORD,
-	/* 176      */ CWORD_CWORD_CWORD_CWORD,
-	/* 177      */ CWORD_CWORD_CWORD_CWORD,
-	/* 178      */ CWORD_CWORD_CWORD_CWORD,
-	/* 179      */ CWORD_CWORD_CWORD_CWORD,
-	/* 180      */ CWORD_CWORD_CWORD_CWORD,
-	/* 181      */ CWORD_CWORD_CWORD_CWORD,
-	/* 182      */ CWORD_CWORD_CWORD_CWORD,
-	/* 183      */ CWORD_CWORD_CWORD_CWORD,
-	/* 184      */ CWORD_CWORD_CWORD_CWORD,
-	/* 185      */ CWORD_CWORD_CWORD_CWORD,
-	/* 186      */ CWORD_CWORD_CWORD_CWORD,
-	/* 187      */ CWORD_CWORD_CWORD_CWORD,
-	/* 188      */ CWORD_CWORD_CWORD_CWORD,
-	/* 189      */ CWORD_CWORD_CWORD_CWORD,
-	/* 190      */ CWORD_CWORD_CWORD_CWORD,
-	/* 191      */ CWORD_CWORD_CWORD_CWORD,
-	/* 192      */ CWORD_CWORD_CWORD_CWORD,
-	/* 193      */ CWORD_CWORD_CWORD_CWORD,
-	/* 194      */ CWORD_CWORD_CWORD_CWORD,
-	/* 195      */ CWORD_CWORD_CWORD_CWORD,
-	/* 196      */ CWORD_CWORD_CWORD_CWORD,
-	/* 197      */ CWORD_CWORD_CWORD_CWORD,
-	/* 198      */ CWORD_CWORD_CWORD_CWORD,
-	/* 199      */ CWORD_CWORD_CWORD_CWORD,
-	/* 200      */ CWORD_CWORD_CWORD_CWORD,
-	/* 201      */ CWORD_CWORD_CWORD_CWORD,
-	/* 202      */ CWORD_CWORD_CWORD_CWORD,
-	/* 203      */ CWORD_CWORD_CWORD_CWORD,
-	/* 204      */ CWORD_CWORD_CWORD_CWORD,
-	/* 205      */ CWORD_CWORD_CWORD_CWORD,
-	/* 206      */ CWORD_CWORD_CWORD_CWORD,
-	/* 207      */ CWORD_CWORD_CWORD_CWORD,
-	/* 208      */ CWORD_CWORD_CWORD_CWORD,
-	/* 209      */ CWORD_CWORD_CWORD_CWORD,
-	/* 210      */ CWORD_CWORD_CWORD_CWORD,
-	/* 211      */ CWORD_CWORD_CWORD_CWORD,
-	/* 212      */ CWORD_CWORD_CWORD_CWORD,
-	/* 213      */ CWORD_CWORD_CWORD_CWORD,
-	/* 214      */ CWORD_CWORD_CWORD_CWORD,
-	/* 215      */ CWORD_CWORD_CWORD_CWORD,
-	/* 216      */ CWORD_CWORD_CWORD_CWORD,
-	/* 217      */ CWORD_CWORD_CWORD_CWORD,
-	/* 218      */ CWORD_CWORD_CWORD_CWORD,
-	/* 219      */ CWORD_CWORD_CWORD_CWORD,
-	/* 220      */ CWORD_CWORD_CWORD_CWORD,
-	/* 221      */ CWORD_CWORD_CWORD_CWORD,
-	/* 222      */ CWORD_CWORD_CWORD_CWORD,
-	/* 223      */ CWORD_CWORD_CWORD_CWORD,
-	/* 224      */ CWORD_CWORD_CWORD_CWORD,
-	/* 225      */ CWORD_CWORD_CWORD_CWORD,
-	/* 226      */ CWORD_CWORD_CWORD_CWORD,
-	/* 227      */ CWORD_CWORD_CWORD_CWORD,
-	/* 228      */ CWORD_CWORD_CWORD_CWORD,
-	/* 229      */ CWORD_CWORD_CWORD_CWORD,
-	/* 230      */ CWORD_CWORD_CWORD_CWORD,
-	/* 231      */ CWORD_CWORD_CWORD_CWORD,
-	/* 232      */ CWORD_CWORD_CWORD_CWORD,
-	/* 233      */ CWORD_CWORD_CWORD_CWORD,
-	/* 234      */ CWORD_CWORD_CWORD_CWORD,
-	/* 235      */ CWORD_CWORD_CWORD_CWORD,
-	/* 236      */ CWORD_CWORD_CWORD_CWORD,
-	/* 237      */ CWORD_CWORD_CWORD_CWORD,
-	/* 238      */ CWORD_CWORD_CWORD_CWORD,
-	/* 239      */ CWORD_CWORD_CWORD_CWORD,
-	/* 230      */ CWORD_CWORD_CWORD_CWORD,
-	/* 241      */ CWORD_CWORD_CWORD_CWORD,
-	/* 242      */ CWORD_CWORD_CWORD_CWORD,
-	/* 243      */ CWORD_CWORD_CWORD_CWORD,
-	/* 244      */ CWORD_CWORD_CWORD_CWORD,
-	/* 245      */ CWORD_CWORD_CWORD_CWORD,
-	/* 246      */ CWORD_CWORD_CWORD_CWORD,
-	/* 247      */ CWORD_CWORD_CWORD_CWORD,
-	/* 248      */ CWORD_CWORD_CWORD_CWORD,
-	/* 249      */ CWORD_CWORD_CWORD_CWORD,
-	/* 250      */ CWORD_CWORD_CWORD_CWORD,
-	/* 251      */ CWORD_CWORD_CWORD_CWORD,
-	/* 252      */ CWORD_CWORD_CWORD_CWORD,
-	/* 253      */ CWORD_CWORD_CWORD_CWORD,
-	/* 254      */ CWORD_CWORD_CWORD_CWORD,
-	/* 255      */ CWORD_CWORD_CWORD_CWORD,
-	/* PEOF */     CENDFILE_CENDFILE_CENDFILE_CENDFILE,
-# if ENABLE_ASH_ALIAS
-	/* PEOA */     CSPCL_CIGN_CIGN_CIGN,
-# endif
+	/*   0  PEOF */      CENDFILE_CENDFILE_CENDFILE_CENDFILE,
+#if ENABLE_ASH_ALIAS
+	/*   1  PEOA */      CSPCL_CIGN_CIGN_CIGN,
+#endif
+	/*   2  -128 0x80 */ CWORD_CWORD_CWORD_CWORD,
+	/*   3  -127 CTLESC       */ CCTL_CCTL_CCTL_CCTL,
+	/*   4  -126 CTLVAR       */ CCTL_CCTL_CCTL_CCTL,
+	/*   5  -125 CTLENDVAR    */ CCTL_CCTL_CCTL_CCTL,
+	/*   6  -124 CTLBACKQ     */ CCTL_CCTL_CCTL_CCTL,
+	/*   7  -123 CTLQUOTE     */ CCTL_CCTL_CCTL_CCTL,
+	/*   8  -122 CTLARI       */ CCTL_CCTL_CCTL_CCTL,
+	/*   9  -121 CTLENDARI    */ CCTL_CCTL_CCTL_CCTL,
+	/*  10  -120 CTLQUOTEMARK */ CCTL_CCTL_CCTL_CCTL,
+	/*  11  -119      */ CWORD_CWORD_CWORD_CWORD,
+	/*  12  -118      */ CWORD_CWORD_CWORD_CWORD,
+	/*  13  -117      */ CWORD_CWORD_CWORD_CWORD,
+	/*  14  -116      */ CWORD_CWORD_CWORD_CWORD,
+	/*  15  -115      */ CWORD_CWORD_CWORD_CWORD,
+	/*  16  -114      */ CWORD_CWORD_CWORD_CWORD,
+	/*  17  -113      */ CWORD_CWORD_CWORD_CWORD,
+	/*  18  -112      */ CWORD_CWORD_CWORD_CWORD,
+	/*  19  -111      */ CWORD_CWORD_CWORD_CWORD,
+	/*  20  -110      */ CWORD_CWORD_CWORD_CWORD,
+	/*  21  -109      */ CWORD_CWORD_CWORD_CWORD,
+	/*  22  -108      */ CWORD_CWORD_CWORD_CWORD,
+	/*  23  -107      */ CWORD_CWORD_CWORD_CWORD,
+	/*  24  -106      */ CWORD_CWORD_CWORD_CWORD,
+	/*  25  -105      */ CWORD_CWORD_CWORD_CWORD,
+	/*  26  -104      */ CWORD_CWORD_CWORD_CWORD,
+	/*  27  -103      */ CWORD_CWORD_CWORD_CWORD,
+	/*  28  -102      */ CWORD_CWORD_CWORD_CWORD,
+	/*  29  -101      */ CWORD_CWORD_CWORD_CWORD,
+	/*  30  -100      */ CWORD_CWORD_CWORD_CWORD,
+	/*  31   -99      */ CWORD_CWORD_CWORD_CWORD,
+	/*  32   -98      */ CWORD_CWORD_CWORD_CWORD,
+	/*  33   -97      */ CWORD_CWORD_CWORD_CWORD,
+	/*  34   -96      */ CWORD_CWORD_CWORD_CWORD,
+	/*  35   -95      */ CWORD_CWORD_CWORD_CWORD,
+	/*  36   -94      */ CWORD_CWORD_CWORD_CWORD,
+	/*  37   -93      */ CWORD_CWORD_CWORD_CWORD,
+	/*  38   -92      */ CWORD_CWORD_CWORD_CWORD,
+	/*  39   -91      */ CWORD_CWORD_CWORD_CWORD,
+	/*  40   -90      */ CWORD_CWORD_CWORD_CWORD,
+	/*  41   -89      */ CWORD_CWORD_CWORD_CWORD,
+	/*  42   -88      */ CWORD_CWORD_CWORD_CWORD,
+	/*  43   -87      */ CWORD_CWORD_CWORD_CWORD,
+	/*  44   -86      */ CWORD_CWORD_CWORD_CWORD,
+	/*  45   -85      */ CWORD_CWORD_CWORD_CWORD,
+	/*  46   -84      */ CWORD_CWORD_CWORD_CWORD,
+	/*  47   -83      */ CWORD_CWORD_CWORD_CWORD,
+	/*  48   -82      */ CWORD_CWORD_CWORD_CWORD,
+	/*  49   -81      */ CWORD_CWORD_CWORD_CWORD,
+	/*  50   -80      */ CWORD_CWORD_CWORD_CWORD,
+	/*  51   -79      */ CWORD_CWORD_CWORD_CWORD,
+	/*  52   -78      */ CWORD_CWORD_CWORD_CWORD,
+	/*  53   -77      */ CWORD_CWORD_CWORD_CWORD,
+	/*  54   -76      */ CWORD_CWORD_CWORD_CWORD,
+	/*  55   -75      */ CWORD_CWORD_CWORD_CWORD,
+	/*  56   -74      */ CWORD_CWORD_CWORD_CWORD,
+	/*  57   -73      */ CWORD_CWORD_CWORD_CWORD,
+	/*  58   -72      */ CWORD_CWORD_CWORD_CWORD,
+	/*  59   -71      */ CWORD_CWORD_CWORD_CWORD,
+	/*  60   -70      */ CWORD_CWORD_CWORD_CWORD,
+	/*  61   -69      */ CWORD_CWORD_CWORD_CWORD,
+	/*  62   -68      */ CWORD_CWORD_CWORD_CWORD,
+	/*  63   -67      */ CWORD_CWORD_CWORD_CWORD,
+	/*  64   -66      */ CWORD_CWORD_CWORD_CWORD,
+	/*  65   -65      */ CWORD_CWORD_CWORD_CWORD,
+	/*  66   -64      */ CWORD_CWORD_CWORD_CWORD,
+	/*  67   -63      */ CWORD_CWORD_CWORD_CWORD,
+	/*  68   -62      */ CWORD_CWORD_CWORD_CWORD,
+	/*  69   -61      */ CWORD_CWORD_CWORD_CWORD,
+	/*  70   -60      */ CWORD_CWORD_CWORD_CWORD,
+	/*  71   -59      */ CWORD_CWORD_CWORD_CWORD,
+	/*  72   -58      */ CWORD_CWORD_CWORD_CWORD,
+	/*  73   -57      */ CWORD_CWORD_CWORD_CWORD,
+	/*  74   -56      */ CWORD_CWORD_CWORD_CWORD,
+	/*  75   -55      */ CWORD_CWORD_CWORD_CWORD,
+	/*  76   -54      */ CWORD_CWORD_CWORD_CWORD,
+	/*  77   -53      */ CWORD_CWORD_CWORD_CWORD,
+	/*  78   -52      */ CWORD_CWORD_CWORD_CWORD,
+	/*  79   -51      */ CWORD_CWORD_CWORD_CWORD,
+	/*  80   -50      */ CWORD_CWORD_CWORD_CWORD,
+	/*  81   -49      */ CWORD_CWORD_CWORD_CWORD,
+	/*  82   -48      */ CWORD_CWORD_CWORD_CWORD,
+	/*  83   -47      */ CWORD_CWORD_CWORD_CWORD,
+	/*  84   -46      */ CWORD_CWORD_CWORD_CWORD,
+	/*  85   -45      */ CWORD_CWORD_CWORD_CWORD,
+	/*  86   -44      */ CWORD_CWORD_CWORD_CWORD,
+	/*  87   -43      */ CWORD_CWORD_CWORD_CWORD,
+	/*  88   -42      */ CWORD_CWORD_CWORD_CWORD,
+	/*  89   -41      */ CWORD_CWORD_CWORD_CWORD,
+	/*  90   -40      */ CWORD_CWORD_CWORD_CWORD,
+	/*  91   -39      */ CWORD_CWORD_CWORD_CWORD,
+	/*  92   -38      */ CWORD_CWORD_CWORD_CWORD,
+	/*  93   -37      */ CWORD_CWORD_CWORD_CWORD,
+	/*  94   -36      */ CWORD_CWORD_CWORD_CWORD,
+	/*  95   -35      */ CWORD_CWORD_CWORD_CWORD,
+	/*  96   -34      */ CWORD_CWORD_CWORD_CWORD,
+	/*  97   -33      */ CWORD_CWORD_CWORD_CWORD,
+	/*  98   -32      */ CWORD_CWORD_CWORD_CWORD,
+	/*  99   -31      */ CWORD_CWORD_CWORD_CWORD,
+	/* 100   -30      */ CWORD_CWORD_CWORD_CWORD,
+	/* 101   -29      */ CWORD_CWORD_CWORD_CWORD,
+	/* 102   -28      */ CWORD_CWORD_CWORD_CWORD,
+	/* 103   -27      */ CWORD_CWORD_CWORD_CWORD,
+	/* 104   -26      */ CWORD_CWORD_CWORD_CWORD,
+	/* 105   -25      */ CWORD_CWORD_CWORD_CWORD,
+	/* 106   -24      */ CWORD_CWORD_CWORD_CWORD,
+	/* 107   -23      */ CWORD_CWORD_CWORD_CWORD,
+	/* 108   -22      */ CWORD_CWORD_CWORD_CWORD,
+	/* 109   -21      */ CWORD_CWORD_CWORD_CWORD,
+	/* 110   -20      */ CWORD_CWORD_CWORD_CWORD,
+	/* 111   -19      */ CWORD_CWORD_CWORD_CWORD,
+	/* 112   -18      */ CWORD_CWORD_CWORD_CWORD,
+	/* 113   -17      */ CWORD_CWORD_CWORD_CWORD,
+	/* 114   -16      */ CWORD_CWORD_CWORD_CWORD,
+	/* 115   -15      */ CWORD_CWORD_CWORD_CWORD,
+	/* 116   -14      */ CWORD_CWORD_CWORD_CWORD,
+	/* 117   -13      */ CWORD_CWORD_CWORD_CWORD,
+	/* 118   -12      */ CWORD_CWORD_CWORD_CWORD,
+	/* 119   -11      */ CWORD_CWORD_CWORD_CWORD,
+	/* 120   -10      */ CWORD_CWORD_CWORD_CWORD,
+	/* 121    -9      */ CWORD_CWORD_CWORD_CWORD,
+	/* 122    -8      */ CWORD_CWORD_CWORD_CWORD,
+	/* 123    -7      */ CWORD_CWORD_CWORD_CWORD,
+	/* 124    -6      */ CWORD_CWORD_CWORD_CWORD,
+	/* 125    -5      */ CWORD_CWORD_CWORD_CWORD,
+	/* 126    -4      */ CWORD_CWORD_CWORD_CWORD,
+	/* 127    -3      */ CWORD_CWORD_CWORD_CWORD,
+	/* 128    -2      */ CWORD_CWORD_CWORD_CWORD,
+	/* 129    -1      */ CWORD_CWORD_CWORD_CWORD,
+	/* 130     0      */ CWORD_CWORD_CWORD_CWORD,
+	/* 131     1      */ CWORD_CWORD_CWORD_CWORD,
+	/* 132     2      */ CWORD_CWORD_CWORD_CWORD,
+	/* 133     3      */ CWORD_CWORD_CWORD_CWORD,
+	/* 134     4      */ CWORD_CWORD_CWORD_CWORD,
+	/* 135     5      */ CWORD_CWORD_CWORD_CWORD,
+	/* 136     6      */ CWORD_CWORD_CWORD_CWORD,
+	/* 137     7      */ CWORD_CWORD_CWORD_CWORD,
+	/* 138     8      */ CWORD_CWORD_CWORD_CWORD,
+	/* 139     9 "\t" */ CSPCL_CWORD_CWORD_CWORD,
+	/* 140    10 "\n" */ CNL_CNL_CNL_CNL,
+	/* 141    11      */ CWORD_CWORD_CWORD_CWORD,
+	/* 142    12      */ CWORD_CWORD_CWORD_CWORD,
+	/* 143    13      */ CWORD_CWORD_CWORD_CWORD,
+	/* 144    14      */ CWORD_CWORD_CWORD_CWORD,
+	/* 145    15      */ CWORD_CWORD_CWORD_CWORD,
+	/* 146    16      */ CWORD_CWORD_CWORD_CWORD,
+	/* 147    17      */ CWORD_CWORD_CWORD_CWORD,
+	/* 148    18      */ CWORD_CWORD_CWORD_CWORD,
+	/* 149    19      */ CWORD_CWORD_CWORD_CWORD,
+	/* 150    20      */ CWORD_CWORD_CWORD_CWORD,
+	/* 151    21      */ CWORD_CWORD_CWORD_CWORD,
+	/* 152    22      */ CWORD_CWORD_CWORD_CWORD,
+	/* 153    23      */ CWORD_CWORD_CWORD_CWORD,
+	/* 154    24      */ CWORD_CWORD_CWORD_CWORD,
+	/* 155    25      */ CWORD_CWORD_CWORD_CWORD,
+	/* 156    26      */ CWORD_CWORD_CWORD_CWORD,
+	/* 157    27      */ CWORD_CWORD_CWORD_CWORD,
+	/* 158    28      */ CWORD_CWORD_CWORD_CWORD,
+	/* 159    29      */ CWORD_CWORD_CWORD_CWORD,
+	/* 160    30      */ CWORD_CWORD_CWORD_CWORD,
+	/* 161    31      */ CWORD_CWORD_CWORD_CWORD,
+	/* 162    32  " " */ CSPCL_CWORD_CWORD_CWORD,
+	/* 163    33  "!" */ CWORD_CCTL_CCTL_CWORD,
+	/* 164    34  """ */ CDQUOTE_CENDQUOTE_CWORD_CWORD,
+	/* 165    35  "#" */ CWORD_CWORD_CWORD_CWORD,
+	/* 166    36  "$" */ CVAR_CVAR_CWORD_CVAR,
+	/* 167    37  "%" */ CWORD_CWORD_CWORD_CWORD,
+	/* 168    38  "&" */ CSPCL_CWORD_CWORD_CWORD,
+	/* 169    39  "'" */ CSQUOTE_CWORD_CENDQUOTE_CWORD,
+	/* 170    40  "(" */ CSPCL_CWORD_CWORD_CLP,
+	/* 171    41  ")" */ CSPCL_CWORD_CWORD_CRP,
+	/* 172    42  "*" */ CWORD_CCTL_CCTL_CWORD,
+	/* 173    43  "+" */ CWORD_CWORD_CWORD_CWORD,
+	/* 174    44  "," */ CWORD_CWORD_CWORD_CWORD,
+	/* 175    45  "-" */ CWORD_CCTL_CCTL_CWORD,
+	/* 176    46  "." */ CWORD_CWORD_CWORD_CWORD,
+	/* 177    47  "/" */ CWORD_CCTL_CCTL_CWORD,
+	/* 178    48  "0" */ CWORD_CWORD_CWORD_CWORD,
+	/* 179    49  "1" */ CWORD_CWORD_CWORD_CWORD,
+	/* 180    50  "2" */ CWORD_CWORD_CWORD_CWORD,
+	/* 181    51  "3" */ CWORD_CWORD_CWORD_CWORD,
+	/* 182    52  "4" */ CWORD_CWORD_CWORD_CWORD,
+	/* 183    53  "5" */ CWORD_CWORD_CWORD_CWORD,
+	/* 184    54  "6" */ CWORD_CWORD_CWORD_CWORD,
+	/* 185    55  "7" */ CWORD_CWORD_CWORD_CWORD,
+	/* 186    56  "8" */ CWORD_CWORD_CWORD_CWORD,
+	/* 187    57  "9" */ CWORD_CWORD_CWORD_CWORD,
+	/* 188    58  ":" */ CWORD_CCTL_CCTL_CWORD,
+	/* 189    59  ";" */ CSPCL_CWORD_CWORD_CWORD,
+	/* 190    60  "<" */ CSPCL_CWORD_CWORD_CWORD,
+	/* 191    61  "=" */ CWORD_CCTL_CCTL_CWORD,
+	/* 192    62  ">" */ CSPCL_CWORD_CWORD_CWORD,
+	/* 193    63  "?" */ CWORD_CCTL_CCTL_CWORD,
+	/* 194    64  "@" */ CWORD_CWORD_CWORD_CWORD,
+	/* 195    65  "A" */ CWORD_CWORD_CWORD_CWORD,
+	/* 196    66  "B" */ CWORD_CWORD_CWORD_CWORD,
+	/* 197    67  "C" */ CWORD_CWORD_CWORD_CWORD,
+	/* 198    68  "D" */ CWORD_CWORD_CWORD_CWORD,
+	/* 199    69  "E" */ CWORD_CWORD_CWORD_CWORD,
+	/* 200    70  "F" */ CWORD_CWORD_CWORD_CWORD,
+	/* 201    71  "G" */ CWORD_CWORD_CWORD_CWORD,
+	/* 202    72  "H" */ CWORD_CWORD_CWORD_CWORD,
+	/* 203    73  "I" */ CWORD_CWORD_CWORD_CWORD,
+	/* 204    74  "J" */ CWORD_CWORD_CWORD_CWORD,
+	/* 205    75  "K" */ CWORD_CWORD_CWORD_CWORD,
+	/* 206    76  "L" */ CWORD_CWORD_CWORD_CWORD,
+	/* 207    77  "M" */ CWORD_CWORD_CWORD_CWORD,
+	/* 208    78  "N" */ CWORD_CWORD_CWORD_CWORD,
+	/* 209    79  "O" */ CWORD_CWORD_CWORD_CWORD,
+	/* 210    80  "P" */ CWORD_CWORD_CWORD_CWORD,
+	/* 211    81  "Q" */ CWORD_CWORD_CWORD_CWORD,
+	/* 212    82  "R" */ CWORD_CWORD_CWORD_CWORD,
+	/* 213    83  "S" */ CWORD_CWORD_CWORD_CWORD,
+	/* 214    84  "T" */ CWORD_CWORD_CWORD_CWORD,
+	/* 215    85  "U" */ CWORD_CWORD_CWORD_CWORD,
+	/* 216    86  "V" */ CWORD_CWORD_CWORD_CWORD,
+	/* 217    87  "W" */ CWORD_CWORD_CWORD_CWORD,
+	/* 218    88  "X" */ CWORD_CWORD_CWORD_CWORD,
+	/* 219    89  "Y" */ CWORD_CWORD_CWORD_CWORD,
+	/* 220    90  "Z" */ CWORD_CWORD_CWORD_CWORD,
+	/* 221    91  "[" */ CWORD_CCTL_CCTL_CWORD,
+	/* 222    92  "\" */ CBACK_CBACK_CCTL_CBACK,
+	/* 223    93  "]" */ CWORD_CCTL_CCTL_CWORD,
+	/* 224    94  "^" */ CWORD_CWORD_CWORD_CWORD,
+	/* 225    95  "_" */ CWORD_CWORD_CWORD_CWORD,
+	/* 226    96  "`" */ CBQUOTE_CBQUOTE_CWORD_CBQUOTE,
+	/* 227    97  "a" */ CWORD_CWORD_CWORD_CWORD,
+	/* 228    98  "b" */ CWORD_CWORD_CWORD_CWORD,
+	/* 229    99  "c" */ CWORD_CWORD_CWORD_CWORD,
+	/* 230   100  "d" */ CWORD_CWORD_CWORD_CWORD,
+	/* 231   101  "e" */ CWORD_CWORD_CWORD_CWORD,
+	/* 232   102  "f" */ CWORD_CWORD_CWORD_CWORD,
+	/* 233   103  "g" */ CWORD_CWORD_CWORD_CWORD,
+	/* 234   104  "h" */ CWORD_CWORD_CWORD_CWORD,
+	/* 235   105  "i" */ CWORD_CWORD_CWORD_CWORD,
+	/* 236   106  "j" */ CWORD_CWORD_CWORD_CWORD,
+	/* 237   107  "k" */ CWORD_CWORD_CWORD_CWORD,
+	/* 238   108  "l" */ CWORD_CWORD_CWORD_CWORD,
+	/* 239   109  "m" */ CWORD_CWORD_CWORD_CWORD,
+	/* 240   110  "n" */ CWORD_CWORD_CWORD_CWORD,
+	/* 241   111  "o" */ CWORD_CWORD_CWORD_CWORD,
+	/* 242   112  "p" */ CWORD_CWORD_CWORD_CWORD,
+	/* 243   113  "q" */ CWORD_CWORD_CWORD_CWORD,
+	/* 244   114  "r" */ CWORD_CWORD_CWORD_CWORD,
+	/* 245   115  "s" */ CWORD_CWORD_CWORD_CWORD,
+	/* 246   116  "t" */ CWORD_CWORD_CWORD_CWORD,
+	/* 247   117  "u" */ CWORD_CWORD_CWORD_CWORD,
+	/* 248   118  "v" */ CWORD_CWORD_CWORD_CWORD,
+	/* 249   119  "w" */ CWORD_CWORD_CWORD_CWORD,
+	/* 250   120  "x" */ CWORD_CWORD_CWORD_CWORD,
+	/* 251   121  "y" */ CWORD_CWORD_CWORD_CWORD,
+	/* 252   122  "z" */ CWORD_CWORD_CWORD_CWORD,
+	/* 253   123  "{" */ CWORD_CWORD_CWORD_CWORD,
+	/* 254   124  "|" */ CSPCL_CWORD_CWORD_CWORD,
+	/* 255   125  "}" */ CENDVAR_CENDVAR_CWORD_CENDVAR,
+	/* 256   126  "~" */ CWORD_CCTL_CCTL_CWORD,
+	/* 257   127      */ CWORD_CWORD_CWORD_CWORD,
 };
 
-# define SIT(c, syntax) ((S_I_T[syntax_index_table[c]] >> ((syntax)*4)) & 0xf)
+#define SIT(c, syntax) (S_I_T[(int)syntax_index_table[(int)(c) + SYNBASE]][syntax])
 
-#endif  /* !USE_SIT_FUNCTION */
+#endif  /* USE_SIT_FUNCTION */
 
 
 /* ============ Alias handling */
@@ -3329,15 +3228,14 @@ unaliascmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 /* ============ jobs.c */
 
 /* Mode argument to forkshell.  Don't change FORK_FG or FORK_BG. */
-#define FORK_FG    0
-#define FORK_BG    1
+#define FORK_FG 0
+#define FORK_BG 1
 #define FORK_NOJOB 2
 
 /* mode flags for showjob(s) */
 #define SHOW_ONLY_PGID  0x01    /* show only pgid (jobs -p) */
 #define SHOW_PIDS       0x02    /* show individual pids, not just one line per job */
 #define SHOW_CHANGED    0x04    /* only jobs whose state has changed */
-#define SHOW_STDERR     0x08    /* print to stderr (else stdout) */
 
 /*
  * A job structure contains information about a job.  A job is either a
@@ -3346,9 +3244,9 @@ unaliascmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
  * array of pids.
  */
 struct procstat {
-	pid_t   ps_pid;         /* process id */
-	int     ps_status;      /* last process status from wait() */
-	char    *ps_cmd;        /* text of command being run */
+	pid_t   pid;            /* process id */
+	int     status;         /* last process status from wait() */
+	char    *cmd;           /* text of command being run */
 };
 
 struct job {
@@ -3400,10 +3298,10 @@ ignoresig(int signo)
 }
 
 /*
- * Only one usage site - in setsignal()
+ * Signal handler. Only one usage site - in setsignal()
  */
 static void
-signal_handler(int signo)
+onsig(int signo)
 {
 	gotsig[signo - 1] = 1;
 
@@ -3498,19 +3396,14 @@ setsignal(int signo)
 	act.sa_handler = SIG_DFL;
 	switch (new_act) {
 	case S_CATCH:
-		act.sa_handler = signal_handler;
+		act.sa_handler = onsig;
+		act.sa_flags = 0; /* matters only if !DFL and !IGN */
+		sigfillset(&act.sa_mask); /* ditto */
 		break;
 	case S_IGN:
 		act.sa_handler = SIG_IGN;
 		break;
 	}
-
-	/* flags and mask matter only if !DFL and !IGN, but we do it
-	 * for all cases for more deterministic behavior:
-	 */
-	act.sa_flags = 0;
-	sigfillset(&act.sa_mask);
-
 	sigaction_set(signo, &act);
 
 	*t = new_act;
@@ -3547,12 +3440,12 @@ set_curjob(struct job *jp, unsigned mode)
 
 	/* first remove from list */
 	jpp = curp = &curjob;
-	while (1) {
+	do {
 		jp1 = *jpp;
 		if (jp1 == jp)
 			break;
 		jpp = &jp1->prev_job;
-	}
+	} while (1);
 	*jpp = jp1->prev_job;
 
 	/* Then re-insert in correct position */
@@ -3567,16 +3460,15 @@ set_curjob(struct job *jp, unsigned mode)
 		break;
 	case CUR_RUNNING:
 		/* newly created job or backgrounded job,
-		 * put after all stopped jobs.
-		 */
-		while (1) {
+		   put after all stopped jobs. */
+		do {
 			jp1 = *jpp;
 #if JOBS
 			if (!jp1 || jp1->state != JOBSTOPPED)
 #endif
 				break;
 			jpp = &jp1->prev_job;
-		}
+		} while (1);
 		/* FALLTHROUGH */
 #if JOBS
 	case CUR_STOPPED:
@@ -3644,7 +3536,7 @@ getjob(const char *name, int getctl)
 
 	if (is_number(p)) {
 		num = atoi(p);
-		if (num <= njobs) {
+		if (num < njobs) {
 			jp = jobtab + num - 1;
 			if (jp->used)
 				goto gotit;
@@ -3660,7 +3552,7 @@ getjob(const char *name, int getctl)
 
 	found = NULL;
 	while (jp) {
-		if (match(jp->ps[0].ps_cmd, p)) {
+		if (match(jp->ps[0].cmd, p)) {
 			if (found)
 				goto err;
 			found = jp;
@@ -3694,8 +3586,8 @@ freejob(struct job *jp)
 
 	INT_OFF;
 	for (i = jp->nprocs, ps = jp->ps; --i >= 0; ps++) {
-		if (ps->ps_cmd != nullstr)
-			free(ps->ps_cmd);
+		if (ps->cmd != nullstr)
+			free(ps->cmd);
 	}
 	if (jp->ps != &jp->ps0)
 		free(jp->ps);
@@ -3749,7 +3641,7 @@ setjobctl(int on)
 			goto out;
 		/* fd is a tty at this point */
 		close_on_exec_on(fd);
-		while (1) { /* while we are in the background */
+		do { /* while we are in the background */
 			pgrp = tcgetpgrp(fd);
 			if (pgrp < 0) {
  out:
@@ -3760,7 +3652,7 @@ setjobctl(int on)
 			if (pgrp == getpgrp())
 				break;
 			killpg(0, SIGTTIN);
-		}
+		} while (1);
 		initialpgrp = pgrp;
 
 		setsignal(SIGTSTP);
@@ -3792,51 +3684,18 @@ setjobctl(int on)
 static int FAST_FUNC
 killcmd(int argc, char **argv)
 {
+	int i = 1;
 	if (argv[1] && strcmp(argv[1], "-l") != 0) {
-		int i = 1;
 		do {
 			if (argv[i][0] == '%') {
-				/*
-				 * "kill %N" - job kill
-				 * Converting to pgrp / pid kill
-				 */
-				struct job *jp;
-				char *dst;
-				int j, n;
-
-				jp = getjob(argv[i], 0);
-				/*
-				 * In jobs started under job control, we signal
-				 * entire process group by kill -PGRP_ID.
-				 * This happens, f.e., in interactive shell.
-				 *
-				 * Otherwise, we signal each child via
-				 * kill PID1 PID2 PID3.
-				 * Testcases:
-				 * sh -c 'sleep 1|sleep 1 & kill %1'
-				 * sh -c 'true|sleep 2 & sleep 1; kill %1'
-				 * sh -c 'true|sleep 1 & sleep 2; kill %1'
-				 */
-				n = jp->nprocs; /* can't be 0 (I hope) */
-				if (jp->jobctl)
-					n = 1;
-				dst = alloca(n * sizeof(int)*4);
-				argv[i] = dst;
-				for (j = 0; j < n; j++) {
-					struct procstat *ps = &jp->ps[j];
-					/* Skip non-running and not-stopped members
-					 * (i.e. dead members) of the job
-					 */
-					if (ps->ps_status != -1 && !WIFSTOPPED(ps->ps_status))
-						continue;
-					/*
-					 * kill_main has matching code to expect
-					 * leading space. Needed to not confuse
-					 * negative pids with "kill -SIGNAL_NO" syntax
-					 */
-					dst += sprintf(dst, jp->jobctl ? " -%u" : " %u", (int)ps->ps_pid);
-				}
-				*dst = '\0';
+				struct job *jp = getjob(argv[i], 0);
+				unsigned pid = jp->ps[0].pid;
+				/* Enough space for ' -NNN<nul>' */
+				argv[i] = alloca(sizeof(int)*3 + 3);
+				/* kill_main has matching code to expect
+				 * leading space. Needed to not confuse
+				 * negative pids with "kill -SIGNAL_NO" syntax */
+				sprintf(argv[i], " -%u", pid);
 			}
 		} while (argv[++i]);
 	}
@@ -3844,15 +3703,15 @@ killcmd(int argc, char **argv)
 }
 
 static void
-showpipe(struct job *jp /*, FILE *out*/)
+showpipe(struct job *jp, FILE *out)
 {
-	struct procstat *ps;
-	struct procstat *psend;
+	struct procstat *sp;
+	struct procstat *spend;
 
-	psend = jp->ps + jp->nprocs;
-	for (ps = jp->ps + 1; ps < psend; ps++)
-		printf(" | %s", ps->ps_cmd);
-	newline_and_flush(stdout);
+	spend = jp->ps + jp->nprocs;
+	for (sp = jp->ps + 1; sp < spend; sp++)
+		fprintf(out, " | %s", sp->cmd);
+	outcslow('\n', out);
 	flush_stdout_stderr();
 }
 
@@ -3869,15 +3728,15 @@ restartjob(struct job *jp, int mode)
 	if (jp->state == JOBDONE)
 		goto out;
 	jp->state = JOBRUNNING;
-	pgid = jp->ps[0].ps_pid;
+	pgid = jp->ps->pid;
 	if (mode == FORK_FG)
 		xtcsetpgrp(ttyfd, pgid);
 	killpg(pgid, SIGCONT);
 	ps = jp->ps;
 	i = jp->nprocs;
 	do {
-		if (WIFSTOPPED(ps->ps_status)) {
-			ps->ps_status = -1;
+		if (WIFSTOPPED(ps->status)) {
+			ps->status = -1;
 		}
 		ps++;
 	} while (--i);
@@ -3891,20 +3750,22 @@ static int FAST_FUNC
 fg_bgcmd(int argc UNUSED_PARAM, char **argv)
 {
 	struct job *jp;
+	FILE *out;
 	int mode;
 	int retval;
 
 	mode = (**argv == 'f') ? FORK_FG : FORK_BG;
 	nextopt(nullstr);
 	argv = argptr;
+	out = stdout;
 	do {
 		jp = getjob(*argv, 1);
 		if (mode == FORK_BG) {
 			set_curjob(jp, CUR_RUNNING);
-			printf("[%d] ", jobno(jp));
+			fprintf(out, "[%d] ", jobno(jp));
 		}
-		out1str(jp->ps[0].ps_cmd);
-		showpipe(jp /*, stdout*/);
+		outstr(jp->ps->cmd, out);
+		showpipe(jp, out);
 		retval = restartjob(jp, mode);
 	} while (*argv && *++argv);
 	return retval;
@@ -3912,33 +3773,38 @@ fg_bgcmd(int argc UNUSED_PARAM, char **argv)
 #endif
 
 static int
-sprint_status48(char *s, int status, int sigonly)
+sprint_status(char *s, int status, int sigonly)
 {
 	int col;
 	int st;
 
 	col = 0;
 	if (!WIFEXITED(status)) {
-		if (JOBS && WIFSTOPPED(status))
+#if JOBS
+		if (WIFSTOPPED(status))
 			st = WSTOPSIG(status);
 		else
+#endif
 			st = WTERMSIG(status);
 		if (sigonly) {
 			if (st == SIGINT || st == SIGPIPE)
 				goto out;
-			if (JOBS && WIFSTOPPED(status))
+#if JOBS
+			if (WIFSTOPPED(status))
 				goto out;
+#endif
 		}
 		st &= 0x7f;
-//TODO: use bbox's get_signame? strsignal adds ~600 bytes to text+rodata
 		col = fmtstr(s, 32, strsignal(st));
 		if (WCOREDUMP(status)) {
-			strcpy(s + col, " (core dumped)");
-			col += sizeof(" (core dumped)")-1;
+			col += fmtstr(s + col, 16, " (core dumped)");
 		}
 	} else if (!sigonly) {
 		st = WEXITSTATUS(status);
-		col = fmtstr(s, 16, (st ? "Done(%d)" : "Done"), st);
+		if (st)
+			col = fmtstr(s, 16, "Done(%d)", st);
+		else
+			col = fmtstr(s, 16, "Done");
 	}
  out:
 	return col;
@@ -3951,15 +3817,15 @@ dowait(int wait_flags, struct job *job)
 	int status;
 	struct job *jp;
 	struct job *thisjob;
+	int state;
 
 	TRACE(("dowait(0x%x) called\n", wait_flags));
 
 	/* Do a wait system call. If job control is compiled in, we accept
 	 * stopped processes. wait_flags may have WNOHANG, preventing blocking.
 	 * NB: _not_ safe_waitpid, we need to detect EINTR */
-	if (doing_jobctl)
-		wait_flags |= WUNTRACED;
-	pid = waitpid(-1, &status, wait_flags);
+	pid = waitpid(-1, &status,
+			(doing_jobctl ? (wait_flags | WUNTRACED) : wait_flags));
 	TRACE(("wait returns pid=%d, status=0x%x, errno=%d(%s)\n",
 				pid, status, errno, strerror(errno)));
 	if (pid <= 0)
@@ -3968,58 +3834,57 @@ dowait(int wait_flags, struct job *job)
 	INT_OFF;
 	thisjob = NULL;
 	for (jp = curjob; jp; jp = jp->prev_job) {
-		int jobstate;
-		struct procstat *ps;
-		struct procstat *psend;
+		struct procstat *sp;
+		struct procstat *spend;
 		if (jp->state == JOBDONE)
 			continue;
-		jobstate = JOBDONE;
-		ps = jp->ps;
-		psend = ps + jp->nprocs;
+		state = JOBDONE;
+		spend = jp->ps + jp->nprocs;
+		sp = jp->ps;
 		do {
-			if (ps->ps_pid == pid) {
+			if (sp->pid == pid) {
 				TRACE(("Job %d: changing status of proc %d "
 					"from 0x%x to 0x%x\n",
-					jobno(jp), pid, ps->ps_status, status));
-				ps->ps_status = status;
+					jobno(jp), pid, sp->status, status));
+				sp->status = status;
 				thisjob = jp;
 			}
-			if (ps->ps_status == -1)
-				jobstate = JOBRUNNING;
+			if (sp->status == -1)
+				state = JOBRUNNING;
 #if JOBS
-			if (jobstate == JOBRUNNING)
+			if (state == JOBRUNNING)
 				continue;
-			if (WIFSTOPPED(ps->ps_status)) {
-				jp->stopstatus = ps->ps_status;
-				jobstate = JOBSTOPPED;
+			if (WIFSTOPPED(sp->status)) {
+				jp->stopstatus = sp->status;
+				state = JOBSTOPPED;
 			}
 #endif
-		} while (++ps < psend);
-		if (!thisjob)
-			continue;
-
-		/* Found the job where one of its processes changed its state.
-		 * Is there at least one live and running process in this job? */
-		if (jobstate != JOBRUNNING) {
-			/* No. All live processes in the job are stopped
-			 * (JOBSTOPPED) or there are no live processes (JOBDONE)
-			 */
-			thisjob->changed = 1;
-			if (thisjob->state != jobstate) {
-				TRACE(("Job %d: changing state from %d to %d\n",
-					jobno(thisjob), thisjob->state, jobstate));
-				thisjob->state = jobstate;
-#if JOBS
-				if (jobstate == JOBSTOPPED)
-					set_curjob(thisjob, CUR_STOPPED);
-#endif
-			}
-		}
-		goto out;
+		} while (++sp < spend);
+		if (thisjob)
+			goto gotjob;
 	}
-	/* The process wasn't found in job list */
-	if (JOBS && !WIFSTOPPED(status))
+#if JOBS
+	if (!WIFSTOPPED(status))
+#endif
 		jobless--;
+	goto out;
+
+ gotjob:
+	if (state != JOBRUNNING) {
+		thisjob->changed = 1;
+
+		if (thisjob->state != state) {
+			TRACE(("Job %d: changing state from %d to %d\n",
+				jobno(thisjob), thisjob->state, state));
+			thisjob->state = state;
+#if JOBS
+			if (state == JOBSTOPPED) {
+				set_curjob(thisjob, CUR_STOPPED);
+			}
+#endif
+		}
+	}
+
  out:
 	INT_ON;
 
@@ -4027,7 +3892,7 @@ dowait(int wait_flags, struct job *job)
 		char s[48 + 1];
 		int len;
 
-		len = sprint_status48(s, status, 1);
+		len = sprint_status(s, status, 1);
 		if (len) {
 			s[len] = '\n';
 			s[len + 1] = '\0';
@@ -4038,9 +3903,9 @@ dowait(int wait_flags, struct job *job)
 }
 
 static int
-blocking_wait_with_raise_on_sig(void)
+blocking_wait_with_raise_on_sig(struct job *job)
 {
-	pid_t pid = dowait(DOWAIT_BLOCK, NULL);
+	pid_t pid = dowait(DOWAIT_BLOCK, job);
 	if (pid <= 0 && pending_sig)
 		raise_exception(EXSIG);
 	return pid;
@@ -4048,20 +3913,19 @@ blocking_wait_with_raise_on_sig(void)
 
 #if JOBS
 static void
-showjob(struct job *jp, int mode)
+showjob(FILE *out, struct job *jp, int mode)
 {
 	struct procstat *ps;
 	struct procstat *psend;
 	int col;
 	int indent_col;
-	char s[16 + 16 + 48];
-	FILE *out = (mode & SHOW_STDERR ? stderr : stdout);
+	char s[80];
 
 	ps = jp->ps;
 
 	if (mode & SHOW_ONLY_PGID) { /* jobs -p */
 		/* just output process (group) id of pipeline */
-		fprintf(out, "%d\n", ps->ps_pid);
+		fprintf(out, "%d\n", ps->pid);
 		return;
 	}
 
@@ -4074,7 +3938,7 @@ showjob(struct job *jp, int mode)
 		s[col - 3] = '-';
 
 	if (mode & SHOW_PIDS)
-		col += fmtstr(s + col, 16, "%d ", ps->ps_pid);
+		col += fmtstr(s + col, 16, "%d ", ps->pid);
 
 	psend = ps + jp->nprocs;
 
@@ -4082,10 +3946,10 @@ showjob(struct job *jp, int mode)
 		strcpy(s + col, "Running");
 		col += sizeof("Running") - 1;
 	} else {
-		int status = psend[-1].ps_status;
+		int status = psend[-1].status;
 		if (jp->state == JOBSTOPPED)
 			status = jp->stopstatus;
-		col += sprint_status48(s + col, status, 0);
+		col += sprint_status(s + col, status, 0);
 	}
 	/* By now, "[JOBID]*  [maybe PID] STATUS" is printed */
 
@@ -4098,21 +3962,21 @@ showjob(struct job *jp, int mode)
 	 * making it impossible to know 1st process status.
 	 */
 	goto start;
-	do {
+	while (1) {
 		/* for each process */
 		s[0] = '\0';
 		col = 33;
 		if (mode & SHOW_PIDS)
-			col = fmtstr(s, 48, "\n%*c%d ", indent_col, ' ', ps->ps_pid) - 1;
+			col = fmtstr(s, 48, "\n%*c%d ", indent_col, ' ', ps->pid) - 1;
  start:
-		fprintf(out, "%s%*c%s%s",
-				s,
-				33 - col >= 0 ? 33 - col : 0, ' ',
-				ps == jp->ps ? "" : "| ",
-				ps->ps_cmd
-		);
-	} while (++ps != psend);
-	newline_and_flush(out);
+		fprintf(out, "%s%*c", s, 33 - col >= 0 ? 33 - col : 0, ' ');
+		if (ps != jp->ps)
+			fprintf(out, "| ");
+		fprintf(out, "%s", ps->cmd);
+		if (++ps == psend)
+			break;
+	}
+	outcslow('\n', out);
 
 	jp->changed = 0;
 
@@ -4127,7 +3991,7 @@ showjob(struct job *jp, int mode)
  * statuses have changed since the last call to showjobs.
  */
 static void
-showjobs(int mode)
+showjobs(FILE *out, int mode)
 {
 	struct job *jp;
 
@@ -4139,7 +4003,7 @@ showjobs(int mode)
 
 	for (jp = curjob; jp; jp = jp->prev_job) {
 		if (!(mode & SHOW_CHANGED) || jp->changed) {
-			showjob(jp, mode);
+			showjob(out, jp, mode);
 		}
 	}
 }
@@ -4160,33 +4024,22 @@ jobscmd(int argc UNUSED_PARAM, char **argv)
 	argv = argptr;
 	if (*argv) {
 		do
-			showjob(getjob(*argv, 0), mode);
+			showjob(stdout, getjob(*argv, 0), mode);
 		while (*++argv);
-	} else {
-		showjobs(mode);
-	}
+	} else
+		showjobs(stdout, mode);
 
 	return 0;
 }
 #endif /* JOBS */
 
-/* Called only on finished or stopped jobs (no members are running) */
 static int
 getstatus(struct job *job)
 {
 	int status;
 	int retval;
-	struct procstat *ps;
 
-	/* Fetch last member's status */
-	ps = job->ps + job->nprocs - 1;
-	status = ps->ps_status;
-	if (pipefail) {
-		/* "set -o pipefail" mode: use last _nonzero_ status */
-		while (status == 0 && --ps >= job->ps)
-			status = ps->ps_status;
-	}
-
+	status = job->ps[job->nprocs - 1].status;
 	retval = WEXITSTATUS(status);
 	if (!WIFEXITED(status)) {
 #if JOBS
@@ -4234,21 +4087,14 @@ waitcmd(int argc UNUSED_PARAM, char **argv)
 				jp->waited = 1;
 				jp = jp->prev_job;
 			}
-			blocking_wait_with_raise_on_sig();
 	/* man bash:
 	 * "When bash is waiting for an asynchronous command via
 	 * the wait builtin, the reception of a signal for which a trap
 	 * has been set will cause the wait builtin to return immediately
 	 * with an exit status greater than 128, immediately after which
 	 * the trap is executed."
-	 *
-	 * blocking_wait_with_raise_on_sig raises signal handlers
-	 * if it gets no pid (pid < 0). However,
-	 * if child sends us a signal *and immediately exits*,
-	 * blocking_wait_with_raise_on_sig gets pid > 0
-	 * and does not handle pending_sig. Check this case: */
-			if (pending_sig)
-				raise_exception(EXSIG);
+	 * Do we do it that way? */
+			blocking_wait_with_raise_on_sig(NULL);
 		}
 	}
 
@@ -4260,16 +4106,15 @@ waitcmd(int argc UNUSED_PARAM, char **argv)
 			while (1) {
 				if (!job)
 					goto repeat;
-				if (job->ps[job->nprocs - 1].ps_pid == pid)
+				if (job->ps[job->nprocs - 1].pid == pid)
 					break;
 				job = job->prev_job;
 			}
-		} else {
+		} else
 			job = getjob(*argv, 0);
-		}
 		/* loop until process terminated or stopped */
 		while (job->state == JOBRUNNING)
-			blocking_wait_with_raise_on_sig();
+			blocking_wait_with_raise_on_sig(NULL);
 		job->waited = 1;
 		retval = getstatus(job);
  repeat: ;
@@ -4384,16 +4229,14 @@ cmdputs(const char *s)
 	};
 
 	const char *p, *str;
-	char cc[2];
+	char c, cc[2] = " ";
 	char *nextc;
-	unsigned char c;
-	unsigned char subtype = 0;
+	int subtype = 0;
 	int quoted = 0;
 
-	cc[1] = '\0';
 	nextc = makestrspace((strlen(s) + 1) * 8, cmdnextc);
 	p = s;
-	while ((c = *p++) != '\0') {
+	while ((c = *p++) != 0) {
 		str = NULL;
 		switch (c) {
 		case CTLESC:
@@ -4405,7 +4248,11 @@ cmdputs(const char *s)
 				str = "${#";
 			else
 				str = "${";
-			goto dostr;
+			if (!(subtype & VSQUOTE) == !(quoted & 1))
+				goto dostr;
+			quoted ^= 1;
+			c = '"';
+			break;
 		case CTLENDVAR:
 			str = "\"}" + !(quoted & 1);
 			quoted >>= 1;
@@ -4413,6 +4260,9 @@ cmdputs(const char *s)
 			goto dostr;
 		case CTLBACKQ:
 			str = "$(...)";
+			goto dostr;
+		case CTLBACKQ+CTLQUOTE:
+			str = "\"$(...)\"";
 			goto dostr;
 #if ENABLE_SH_MATH_SUPPORT
 		case CTLARI:
@@ -4457,8 +4307,7 @@ cmdputs(const char *s)
 		while ((c = *str++) != '\0') {
 			USTPUTC(c, nextc);
 		}
-	} /* while *p++ not NUL */
-
+	}
 	if (quoted & 1) {
 		USTPUTC('"', nextc);
 	}
@@ -4683,7 +4532,6 @@ clear_traps(void)
 			INT_ON;
 		}
 	}
-	may_have_traps = 0;
 }
 
 /* Lives far away from here, needed for forkchild */
@@ -4708,7 +4556,7 @@ forkchild(struct job *jp, union node *n, int mode)
 	if (mode == FORK_NOJOB          /* is it `xxx` ? */
 	 && n && n->type == NCMD        /* is it single cmd? */
 	/* && n->ncmd.args->type == NARG - always true? */
-	 && n->ncmd.args && strcmp(n->ncmd.args->narg.text, "trap") == 0
+	 && strcmp(n->ncmd.args->narg.text, "trap") == 0
 	 && n->ncmd.args->narg.next == NULL /* "trap" with no arguments */
 	/* && n->ncmd.args->narg.backquote == NULL - do we need to check this? */
 	) {
@@ -4748,20 +4596,20 @@ forkchild(struct job *jp, union node *n, int mode)
 		 * Our solution: ONLY bare $(trap) or `trap` is special.
 		 */
 		/* Save trap handler strings for trap builtin to print */
-		trap_ptr = xmemdup(trap, sizeof(trap));
+		trap_ptr = memcpy(xmalloc(sizeof(trap)), trap, sizeof(trap));
 		/* Fall through into clearing traps */
 	}
 	clear_traps();
 #if JOBS
 	/* do job control only in root shell */
 	doing_jobctl = 0;
-	if (mode != FORK_NOJOB && jp->jobctl && oldlvl == 0) {
+	if (mode != FORK_NOJOB && jp->jobctl && !oldlvl) {
 		pid_t pgrp;
 
 		if (jp->nprocs == 0)
 			pgrp = getpid();
 		else
-			pgrp = jp->ps[0].ps_pid;
+			pgrp = jp->ps[0].pid;
 		/* this can fail because we are doing it in the parent also */
 		setpgid(0, pgrp);
 		if (mode == FORK_FG)
@@ -4781,7 +4629,7 @@ forkchild(struct job *jp, union node *n, int mode)
 				ash_msg_and_raise_error("can't open '%s'", bb_dev_null);
 		}
 	}
-	if (oldlvl == 0) {
+	if (!oldlvl) {
 		if (iflag) { /* why if iflag only? */
 			setsignal(SIGINT);
 			setsignal(SIGTERM);
@@ -4796,7 +4644,7 @@ forkchild(struct job *jp, union node *n, int mode)
 	}
 #if JOBS
 	if (n && n->type == NCMD
-	 && n->ncmd.args && strcmp(n->ncmd.args->narg.text, "jobs") == 0
+	 && strcmp(n->ncmd.args->narg.text, "jobs") == 0
 	) {
 		TRACE(("Job hack\n"));
 		/* "jobs": we do not want to clear job list for it,
@@ -4833,7 +4681,7 @@ forkparent(struct job *jp, union node *n, int mode, pid_t pid)
 		if (jp->nprocs == 0)
 			pgrp = pid;
 		else
-			pgrp = jp->ps[0].ps_pid;
+			pgrp = jp->ps[0].pid;
 		/* This can fail because we are doing it in the child also */
 		setpgid(pid, pgrp);
 	}
@@ -4844,12 +4692,12 @@ forkparent(struct job *jp, union node *n, int mode, pid_t pid)
 	}
 	if (jp) {
 		struct procstat *ps = &jp->ps[jp->nprocs++];
-		ps->ps_pid = pid;
-		ps->ps_status = -1;
-		ps->ps_cmd = nullstr;
+		ps->pid = pid;
+		ps->status = -1;
+		ps->cmd = nullstr;
 #if JOBS
 		if (doing_jobctl && n)
-			ps->ps_cmd = commandtext(n);
+			ps->cmd = commandtext(n);
 #endif
 	}
 }
@@ -4867,12 +4715,10 @@ forkshell(struct job *jp, union node *n, int mode)
 			freejob(jp);
 		ash_msg_and_raise_error("can't fork");
 	}
-	if (pid == 0) {
-		CLEAR_RANDOM_T(&random_gen); /* or else $RANDOM repeats in child */
+	if (pid == 0)
 		forkchild(jp, n, mode);
-	} else {
+	else
 		forkparent(jp, n, mode, pid);
-	}
 	return pid;
 }
 
@@ -4988,8 +4834,6 @@ stoppedjobs(void)
  * Code for dealing with input/output redirection.
  */
 
-#undef EMPTY
-#undef CLOSED
 #define EMPTY -2                /* marks an unused slot in redirtab */
 #define CLOSED -3               /* marks a slot of previously-closed fd */
 
@@ -5041,13 +4885,9 @@ noclobberopen(const char *fname)
 	 * revealed that it was a regular file, and the file has not been
 	 * replaced, return the file descriptor.
 	 */
-	if (fstat(fd, &finfo2) == 0
-	 && !S_ISREG(finfo2.st_mode)
-	 && finfo.st_dev == finfo2.st_dev
-	 && finfo.st_ino == finfo2.st_ino
-	) {
+	if (fstat(fd, &finfo2) == 0 && !S_ISREG(finfo2.st_mode)
+	 && finfo.st_dev == finfo2.st_dev && finfo.st_ino == finfo2.st_ino)
 		return fd;
-	}
 
 	/* The file has been replaced.  badness. */
 	close(fd);
@@ -5102,15 +4942,16 @@ openredirect(union node *redir)
 	char *fname;
 	int f;
 
-	fname = redir->nfile.expfname;
 	switch (redir->nfile.type) {
 	case NFROM:
+		fname = redir->nfile.expfname;
 		f = open(fname, O_RDONLY);
 		if (f < 0)
 			goto eopen;
 		break;
 	case NFROMTO:
-		f = open(fname, O_RDWR|O_CREAT, 0666);
+		fname = redir->nfile.expfname;
+		f = open(fname, O_RDWR|O_CREAT|O_TRUNC, 0666);
 		if (f < 0)
 			goto ecreate;
 		break;
@@ -5120,6 +4961,7 @@ openredirect(union node *redir)
 #endif
 		/* Take care of noclobber mode. */
 		if (Cflag) {
+			fname = redir->nfile.expfname;
 			f = noclobberopen(fname);
 			if (f < 0)
 				goto ecreate;
@@ -5127,11 +4969,13 @@ openredirect(union node *redir)
 		}
 		/* FALLTHROUGH */
 	case NCLOBBER:
+		fname = redir->nfile.expfname;
 		f = open(fname, O_WRONLY|O_CREAT|O_TRUNC, 0666);
 		if (f < 0)
 			goto ecreate;
 		break;
 	case NAPPEND:
+		fname = redir->nfile.expfname;
 		f = open(fname, O_WRONLY|O_CREAT|O_APPEND, 0666);
 		if (f < 0)
 			goto ecreate;
@@ -5227,26 +5071,15 @@ static int is_hidden_fd(struct redirtab *rp, int fd)
 
 	if (fd == -1)
 		return 0;
-	/* Check open scripts' fds */
 	pf = g_parsefile;
 	while (pf) {
-		/* We skip pf_fd == 0 case because of the following case:
-		 * $ ash  # running ash interactively
-		 * $ . ./script.sh
-		 * and in script.sh: "exec 9>&0".
-		 * Even though top-level pf_fd _is_ 0,
-		 * it's still ok to use it: "read" builtin uses it,
-		 * why should we cripple "exec" builtin?
-		 */
-		if (pf->pf_fd > 0 && fd == pf->pf_fd) {
+		if (fd == pf->fd) {
 			return 1;
 		}
 		pf = pf->prev;
 	}
-
 	if (!rp)
 		return 0;
-	/* Check saved fds of redirects */
 	fd |= COPYFD_RESTORE;
 	for (i = 0; i < rp->pair_count; i++) {
 		if (rp->two_fd[i].copy == fd) {
@@ -5259,7 +5092,9 @@ static int is_hidden_fd(struct redirtab *rp, int fd)
 /*
  * Process a list of redirection commands.  If the REDIR_PUSH flag is set,
  * old file descriptors are stashed away so that the redirection can be
- * undone by calling popredir.
+ * undone by calling popredir.  If the REDIR_BACKQ flag is set, then the
+ * standard output, and the standard error if it becomes a duplicate of
+ * stdout, is saved in memory.
  */
 /* flags passed to redirect */
 #define REDIR_PUSH    01        /* save previous values of file descriptors */
@@ -5287,7 +5122,7 @@ redirect(union node *redir, int flags)
 		do {
 			sv_pos++;
 #if ENABLE_ASH_BASH_COMPAT
-			if (tmp->nfile.type == NTO2)
+			if (redir->nfile.type == NTO2)
 				sv_pos++;
 #endif
 			tmp = tmp->nfile.next;
@@ -5305,15 +5140,13 @@ redirect(union node *redir, int flags)
 	}
 
 	do {
-		int right_fd = -1;
 		fd = redir->nfile.fd;
 		if (redir->nfile.type == NTOFD || redir->nfile.type == NFROMFD) {
-			right_fd = redir->ndup.dupfd;
-			//bb_error_msg("doing %d > %d", fd, right_fd);
+			int right_fd = redir->ndup.dupfd;
 			/* redirect from/to same file descriptor? */
 			if (right_fd == fd)
 				continue;
-			/* "echo >&10" and 10 is a fd opened to a sh script? */
+			/* echo >&10 and 10 is a fd opened to the sh script? */
 			if (is_hidden_fd(sv, right_fd)) {
 				errno = EBADF; /* as if it is closed */
 				ash_msg_and_raise_error("%d: %m", right_fd);
@@ -5335,10 +5168,7 @@ redirect(union node *redir, int flags)
 #endif
 		if (need_to_remember(sv, fd)) {
 			/* Copy old descriptor */
-			/* Careful to not accidentally "save"
-			 * to the same fd as right side fd in N>&M */
-			int minfd = right_fd < 10 ? 10 : right_fd + 1;
-			i = fcntl(fd, F_DUPFD, minfd);
+			i = fcntl(fd, F_DUPFD, 10);
 /* You'd expect copy to be CLOEXECed. Currently these extra "saved" fds
  * are closed in popredir() in the child, preventing them from leaking
  * into child. (popredir() also cleans up the mess in case of failures)
@@ -5486,17 +5316,25 @@ redirectsafe(union node *redir, int flags)
 static arith_t
 ash_arith(const char *s)
 {
-	arith_state_t math_state;
+	arith_eval_hooks_t math_hooks;
 	arith_t result;
+	int errcode = 0;
 
-	math_state.lookupvar = lookupvar;
-	math_state.setvar    = setvar0;
-	//math_state.endofname = endofname;
+	math_hooks.lookupvar = lookupvar;
+	math_hooks.setvar = setvar;
+	math_hooks.endofname = endofname;
 
 	INT_OFF;
-	result = arith(&math_state, s);
-	if (math_state.errmsg)
-		ash_msg_and_raise_error(math_state.errmsg);
+	result = arith(s, &errcode, &math_hooks);
+	if (errcode < 0) {
+		if (errcode == -3)
+			ash_msg_and_raise_error("exponent less than 0");
+		if (errcode == -2)
+			ash_msg_and_raise_error("divide by zero");
+		if (errcode == -5)
+			ash_msg_and_raise_error("expression recursion loop detected");
+		raise_error_syntax(s);
+	}
 	INT_ON;
 
 	return result;
@@ -5511,23 +5349,18 @@ ash_arith(const char *s)
 #define EXP_VARTILDE    0x4     /* expand tildes in an assignment */
 #define EXP_REDIR       0x8     /* file glob for a redirection (1 match only) */
 #define EXP_CASE        0x10    /* keeps quotes around for CASE pattern */
-#define EXP_QPAT        0x20    /* pattern in quoted parameter expansion */
+#define EXP_RECORD      0x20    /* need to record arguments for ifs breakup */
 #define EXP_VARTILDE2   0x40    /* expand tildes after colons only */
 #define EXP_WORD        0x80    /* expand word in parameter expansion */
-#define EXP_QUOTED      0x100   /* expand word in double quotes */
+#define EXP_QWORD       0x100   /* expand word in quoted parameter expansion */
 /*
  * rmescape() flags
  */
 #define RMESCAPE_ALLOC  0x1     /* Allocate a new string */
 #define RMESCAPE_GLOB   0x2     /* Add backslashes for glob */
+#define RMESCAPE_QUOTED 0x4     /* Remove CTLESC unless in quotes */
 #define RMESCAPE_GROW   0x8     /* Grow strings instead of stalloc */
 #define RMESCAPE_HEAP   0x10    /* Malloc strings instead of stalloc */
-#define RMESCAPE_SLASH  0x20    /* Stop globbing after slash */
-
-/* Add CTLESC when necessary. */
-#define QUOTES_ESC     (EXP_FULL | EXP_CASE | EXP_QPAT | EXP_REDIR)
-/* Do not skip NUL characters. */
-#define QUOTES_KEEPNUL EXP_TILDE
 
 /*
  * Structure specifying which parts of the string should be searched
@@ -5559,18 +5392,13 @@ static struct arglist exparg;
 /*
  * Our own itoa().
  */
-#if !ENABLE_SH_MATH_SUPPORT
-/* cvtnum() is used even if math support is off (to prepare $? values and such) */
-typedef long arith_t;
-# define ARITH_FMT "%ld"
-#endif
 static int
 cvtnum(arith_t num)
 {
 	int len;
 
-	expdest = makestrspace(sizeof(arith_t)*3 + 2, expdest);
-	len = fmtstr(expdest, sizeof(arith_t)*3 + 2, ARITH_FMT, num);
+	expdest = makestrspace(32, expdest);
+	len = fmtstr(expdest, 32, arith_t_fmt, num);
 	STADJUST(len, expdest);
 	return len;
 }
@@ -5592,16 +5420,14 @@ esclen(const char *start, const char *p)
 static char *
 rmescapes(char *str, int flag)
 {
-	static const char qchars[] ALIGN1 = {
-		IF_ASH_BASH_COMPAT('/',) CTLESC, CTLQUOTEMARK, '\0' };
+	static const char qchars[] ALIGN1 = { CTLESC, CTLQUOTEMARK, '\0' };
 
 	char *p, *q, *r;
 	unsigned inquotes;
 	unsigned protect_against_glob;
 	unsigned globbing;
-	IF_ASH_BASH_COMPAT(unsigned slash = flag & RMESCAPE_SLASH;)
 
-	p = strpbrk(str, qchars IF_ASH_BASH_COMPAT(+ !slash));
+	p = strpbrk(str, qchars);
 	if (!p)
 		return str;
 
@@ -5612,11 +5438,7 @@ rmescapes(char *str, int flag)
 		size_t fulllen = len + strlen(p) + 1;
 
 		if (flag & RMESCAPE_GROW) {
-			int strloc = str - (char *)stackblock();
 			r = makestrspace(fulllen, expdest);
-			/* p and str may be invalidated by makestrspace */
-			str = (char *)stackblock() + strloc;
-			p = str + len;
 		} else if (flag & RMESCAPE_HEAP) {
 			r = ckmalloc(fulllen);
 		} else {
@@ -5628,11 +5450,13 @@ rmescapes(char *str, int flag)
 		}
 	}
 
-	inquotes = 0;
+	inquotes = (flag & RMESCAPE_QUOTED) ^ RMESCAPE_QUOTED;
 	globbing = flag & RMESCAPE_GLOB;
 	protect_against_glob = globbing;
 	while (*p) {
-		if ((unsigned char)*p == CTLQUOTEMARK) {
+		if (*p == CTLQUOTEMARK) {
+// TODO: if no RMESCAPE_QUOTED in flags, inquotes never becomes 0
+// (alternates between RMESCAPE_QUOTED and ~RMESCAPE_QUOTED). Is it ok?
 // Note: both inquotes and protect_against_glob only affect whether
 // CTLESC,<ch> gets converted to <ch> or to \<ch>
 			inquotes = ~inquotes;
@@ -5640,23 +5464,17 @@ rmescapes(char *str, int flag)
 			protect_against_glob = globbing;
 			continue;
 		}
-		if ((unsigned char)*p == CTLESC) {
-			p++;
-			if (protect_against_glob) {
-				*q++ = '\\';
-			}
-		} else if (*p == '\\' && !inquotes) {
+		if (*p == '\\') {
 			/* naked back slash */
 			protect_against_glob = 0;
 			goto copy;
 		}
-#if ENABLE_ASH_BASH_COMPAT
-		else if (*p == '/' && slash) {
-			/* stop handling globbing and mark location of slash */
-			globbing = slash = 0;
-			*p = CTLESC;
+		if (*p == CTLESC) {
+			p++;
+			if (protect_against_glob && inquotes && *p != '/') {
+				*q++ = '\\';
+			}
 		}
-#endif
 		protect_against_glob = globbing;
  copy:
 		*q++ = *p++;
@@ -5676,9 +5494,13 @@ rmescapes(char *str, int flag)
  * Returns an stalloced string.
  */
 static char *
-preglob(const char *pattern, int flag)
+preglob(const char *pattern, int quoted, int flag)
 {
-	return rmescapes((char *)pattern, flag | RMESCAPE_GLOB);
+	flag |= RMESCAPE_GLOB;
+	if (quoted) {
+		flag |= RMESCAPE_QUOTED;
+	}
+	return rmescapes((char *)pattern, flag);
 }
 
 /*
@@ -5687,36 +5509,29 @@ preglob(const char *pattern, int flag)
 static void
 memtodest(const char *p, size_t len, int syntax, int quotes)
 {
-	char *q;
+	char *q = expdest;
 
-	if (!len)
-		return;
+	q = makestrspace(quotes ? len * 2 : len, q);
 
-	q = makestrspace((quotes & QUOTES_ESC) ? len * 2 : len, expdest);
-
-	do {
-		unsigned char c = *p++;
-		if (c) {
-			int n = SIT(c, syntax);
-			if ((quotes & QUOTES_ESC) &&
-					((n == CCTL) ||
-					(((quotes & EXP_FULL) || syntax != BASESYNTAX) &&
-					n == CBACK)))
-				USTPUTC(CTLESC, q);
-		} else if (!(quotes & QUOTES_KEEPNUL))
+	while (len--) {
+		int c = signed_char2int(*p++);
+		if (!c)
 			continue;
+		if (quotes) {
+			int n = SIT(c, syntax);
+			if (n == CCTL || n == CBACK)
+				USTPUTC(CTLESC, q);
+		}
 		USTPUTC(c, q);
-	} while (--len);
+	}
 
 	expdest = q;
 }
 
-static size_t
+static void
 strtodest(const char *p, int syntax, int quotes)
 {
-	size_t len = strlen(p);
-	memtodest(p, len, syntax, quotes);
-	return len;
+	memtodest(p, strlen(p), syntax, quotes);
 }
 
 /*
@@ -5750,7 +5565,7 @@ removerecordregions(int endoff)
 		return;
 
 	if (ifsfirst.endoff > endoff) {
-		while (ifsfirst.next) {
+		while (ifsfirst.next != NULL) {
 			struct ifsregion *ifsp;
 			INT_OFF;
 			ifsp = ifsfirst.next->next;
@@ -5758,9 +5573,9 @@ removerecordregions(int endoff)
 			ifsfirst.next = ifsp;
 			INT_ON;
 		}
-		if (ifsfirst.begoff > endoff) {
+		if (ifsfirst.begoff > endoff)
 			ifslastp = NULL;
-		} else {
+		else {
 			ifslastp = &ifsfirst;
 			ifsfirst.endoff = endoff;
 		}
@@ -5769,8 +5584,8 @@ removerecordregions(int endoff)
 
 	ifslastp = &ifsfirst;
 	while (ifslastp->next && ifslastp->next->begoff < endoff)
-		ifslastp = ifslastp->next;
-	while (ifslastp->next) {
+		ifslastp=ifslastp->next;
+	while (ifslastp->next != NULL) {
 		struct ifsregion *ifsp;
 		INT_OFF;
 		ifsp = ifslastp->next->next;
@@ -5785,11 +5600,12 @@ removerecordregions(int endoff)
 static char *
 exptilde(char *startp, char *p, int flags)
 {
-	unsigned char c;
+	char c;
 	char *name;
 	struct passwd *pw;
 	const char *home;
-	int quotes = flags & QUOTES_ESC;
+	int quotes = flags & (EXP_FULL | EXP_CASE | EXP_REDIR);
+	int startloc;
 
 	name = p + 1;
 
@@ -5811,7 +5627,7 @@ exptilde(char *startp, char *p, int flags)
  done:
 	*p = '\0';
 	if (*name == '\0') {
-		home = lookupvar("HOME");
+		home = lookupvar(homestr);
 	} else {
 		pw = getpwnam(name);
 		if (pw == NULL)
@@ -5821,7 +5637,9 @@ exptilde(char *startp, char *p, int flags)
 	if (!home || !*home)
 		goto lose;
 	*p = c;
+	startloc = expdest - (char *)stackblock();
 	strtodest(home, SQSYNTAX, quotes);
+	recordregion(startloc, expdest - (char *)stackblock(), 0);
 	return p;
  lose:
 	*p = c;
@@ -5894,7 +5712,7 @@ evalbackcmd(union node *n, struct backcmd *result)
  * Expand stuff in backwards quotes.
  */
 static void
-expbackq(union node *cmd, int flag)
+expbackq(union node *cmd, int quoted, int quotes)
 {
 	struct backcmd in;
 	int i;
@@ -5902,7 +5720,7 @@ expbackq(union node *cmd, int flag)
 	char *p;
 	char *dest;
 	int startloc;
-	int syntax = flag & EXP_QUOTED ? DQSYNTAX : BASESYNTAX;
+	int syntax = quoted ? DQSYNTAX : BASESYNTAX;
 	struct stackmark smark;
 
 	INT_OFF;
@@ -5918,11 +5736,11 @@ expbackq(union node *cmd, int flag)
 	if (i == 0)
 		goto read;
 	for (;;) {
-		memtodest(p, i, syntax, flag & QUOTES_ESC);
+		memtodest(p, i, syntax, quotes);
  read:
 		if (in.fd < 0)
 			break;
-		i = nonblock_immune_read(in.fd, buf, sizeof(buf));
+		i = nonblock_safe_read(in.fd, buf, sizeof(buf));
 		TRACE(("expbackq: read returns %d\n", i));
 		if (i <= 0)
 			break;
@@ -5942,11 +5760,11 @@ expbackq(union node *cmd, int flag)
 		STUNPUTC(dest);
 	expdest = dest;
 
-	if (!(flag & EXP_QUOTED))
+	if (quoted == 0)
 		recordregion(startloc, dest - (char *)stackblock(), 0);
-	TRACE(("evalbackq: size:%d:'%.*s'\n",
-		(int)((dest - (char *)stackblock()) - startloc),
-		(int)((dest - (char *)stackblock()) - startloc),
+	TRACE(("evalbackq: size=%d: \"%.*s\"\n",
+		(dest - (char *)stackblock()) - startloc,
+		(dest - (char *)stackblock()) - startloc,
 		stackblock() + startloc));
 }
 
@@ -5956,10 +5774,11 @@ expbackq(union node *cmd, int flag)
  * evaluate, place result in (backed up) result, adjust string position.
  */
 static void
-expari(int flag)
+expari(int quotes)
 {
 	char *p, *start;
 	int begoff;
+	int flag;
 	int len;
 
 	/* ifsfree(); */
@@ -5973,10 +5792,10 @@ expari(int flag)
 	p = expdest - 1;
 	*p = '\0';
 	p--;
-	while (1) {
+	do {
 		int esc;
 
-		while ((unsigned char)*p != CTLARI) {
+		while (*p != CTLARI) {
 			p--;
 #if DEBUG
 			if (p < start) {
@@ -5991,20 +5810,22 @@ expari(int flag)
 		}
 
 		p -= esc + 1;
-	}
+	} while (1);
 
 	begoff = p - start;
 
 	removerecordregions(begoff);
 
+	flag = p[1];
+
 	expdest = p;
 
-	if (flag & QUOTES_ESC)
-		rmescapes(p + 1, 0);
+	if (quotes)
+		rmescapes(p + 2, 0);
 
-	len = cvtnum(ash_arith(p + 1));
+	len = cvtnum(ash_arith(p + 2));
 
-	if (!(flag & EXP_QUOTED))
+	if (flag != '"')
 		recordregion(begoff, begoff + len, 0);
 }
 #endif
@@ -6032,13 +5853,16 @@ argstr(char *p, int flags, struct strlist *var_str_list)
 		CTLESC,
 		CTLVAR,
 		CTLBACKQ,
+		CTLBACKQ | CTLQUOTE,
 #if ENABLE_SH_MATH_SUPPORT
 		CTLENDARI,
 #endif
-		'\0'
+		0
 	};
 	const char *reject = spclchars;
-	int breakall = (flags & (EXP_WORD | EXP_QUOTED)) == EXP_WORD;
+	int c;
+	int quotes = flags & (EXP_FULL | EXP_CASE | EXP_REDIR); /* do CTLESC */
+	int breakall = flags & EXP_WORD;
 	int inquotes;
 	size_t length;
 	int startloc;
@@ -6056,19 +5880,21 @@ argstr(char *p, int flags, struct strlist *var_str_list)
 		flags &= ~EXP_TILDE;
  tilde:
 		q = p;
+		if (*q == CTLESC && (flags & EXP_QWORD))
+			q++;
 		if (*q == '~')
 			p = exptilde(p, q, flags);
 	}
  start:
 	startloc = expdest - (char *)stackblock();
 	for (;;) {
-		unsigned char c;
-
 		length += strcspn(p + length, reject);
-		c = p[length];
+		c = (unsigned char) p[length];
 		if (c) {
 			if (!(c & 0x80)
-			IF_SH_MATH_SUPPORT(|| c == CTLENDARI)
+#if ENABLE_SH_MATH_SUPPORT
+			 || c == CTLENDARI
+#endif
 			) {
 				/* c == '=' || c == ':' || c == CTLENDARI */
 				length++;
@@ -6112,14 +5938,19 @@ argstr(char *p, int flags, struct strlist *var_str_list)
 		case CTLENDVAR: /* ??? */
 			goto breakloop;
 		case CTLQUOTEMARK:
-			inquotes ^= EXP_QUOTED;
 			/* "$@" syntax adherence hack */
-			if (inquotes && !memcmp(p, dolatstr + 1, DOLATSTRLEN - 1)) {
-				p = evalvar(p + 1, flags | inquotes, /* var_str_list: */ NULL) + 1;
+			if (!inquotes
+			 && memcmp(p, dolatstr, 4) == 0
+			 && (  p[4] == CTLQUOTEMARK
+			    || (p[4] == CTLENDVAR && p[5] == CTLQUOTEMARK)
+			    )
+			) {
+				p = evalvar(p + 1, flags, /* var_str_list: */ NULL) + 1;
 				goto start;
 			}
+			inquotes = !inquotes;
  addquote:
-			if (flags & QUOTES_ESC) {
+			if (quotes) {
 				p--;
 				length++;
 				startloc++;
@@ -6128,48 +5959,65 @@ argstr(char *p, int flags, struct strlist *var_str_list)
 		case CTLESC:
 			startloc++;
 			length++;
-
-			/*
-			 * Quoted parameter expansion pattern: remove quote
-			 * unless inside inner quotes or we have a literal
-			 * backslash.
-			 */
-			if (((flags | inquotes) & (EXP_QPAT | EXP_QUOTED)) ==
-			    EXP_QPAT && *p != '\\')
-				break;
-
 			goto addquote;
 		case CTLVAR:
-			TRACE(("argstr: evalvar('%s')\n", p));
-			p = evalvar(p, flags | inquotes, var_str_list);
-			TRACE(("argstr: evalvar:'%s'\n", (char *)stackblock()));
+			p = evalvar(p, flags, var_str_list);
 			goto start;
 		case CTLBACKQ:
-			expbackq(argbackq->n, flags | inquotes);
+			c = '\0';
+		case CTLBACKQ|CTLQUOTE:
+			expbackq(argbackq->n, c, quotes);
 			argbackq = argbackq->next;
 			goto start;
 #if ENABLE_SH_MATH_SUPPORT
 		case CTLENDARI:
 			p--;
-			expari(flags | inquotes);
+			expari(quotes);
 			goto start;
 #endif
 		}
 	}
- breakloop: ;
+ breakloop:
+	;
 }
 
 static char *
-scanleft(char *startp, char *rmesc, char *rmescend UNUSED_PARAM,
-		char *pattern, int quotes, int zero)
+scanleft(char *startp, char *rmesc, char *rmescend UNUSED_PARAM, char *str, int quotes,
+	int zero)
 {
-	char *loc, *loc2;
+// This commented out code was added by James Simmons <jsimmons@infradead.org>
+// as part of a larger change when he added support for ${var/a/b}.
+// However, it broke # and % operators:
+//
+//var=ababcdcd
+//                 ok       bad
+//echo ${var#ab}   abcdcd   abcdcd
+//echo ${var##ab}  abcdcd   abcdcd
+//echo ${var#a*b}  abcdcd   ababcdcd  (!)
+//echo ${var##a*b} cdcd     cdcd
+//echo ${var#?}    babcdcd  ababcdcd  (!)
+//echo ${var##?}   babcdcd  babcdcd
+//echo ${var#*}    ababcdcd babcdcd   (!)
+//echo ${var##*}
+//echo ${var%cd}   ababcd   ababcd
+//echo ${var%%cd}  ababcd   abab      (!)
+//echo ${var%c*d}  ababcd   ababcd
+//echo ${var%%c*d} abab     ababcdcd  (!)
+//echo ${var%?}    ababcdc  ababcdc
+//echo ${var%%?}   ababcdc  ababcdcd  (!)
+//echo ${var%*}    ababcdcd ababcdcd
+//echo ${var%%*}
+//
+// Commenting it back out helped. Remove it completely if it really
+// is not needed.
+
+	char *loc, *loc2; //, *full;
 	char c;
 
 	loc = startp;
 	loc2 = rmesc;
 	do {
-		int match;
+		int match; // = strlen(str);
 		const char *s = loc2;
 
 		c = *loc2;
@@ -6177,76 +6025,53 @@ scanleft(char *startp, char *rmesc, char *rmescend UNUSED_PARAM,
 			*loc2 = '\0';
 			s = rmesc;
 		}
-		match = pmatch(pattern, s);
+		match = pmatch(str, s); // this line was deleted
 
+//		// chop off end if its '*'
+//		full = strrchr(str, '*');
+//		if (full && full != str)
+//			match--;
+//
+//		// If str starts with '*' replace with s.
+//		if ((*str == '*') && strlen(s) >= match) {
+//			full = xstrdup(s);
+//			strncpy(full+strlen(s)-match+1, str+1, match-1);
+//		} else
+//			full = xstrndup(str, match);
+//		match = strncmp(s, full, strlen(full));
+//		free(full);
+//
 		*loc2 = c;
-		if (match)
+		if (match) // if (!match)
 			return loc;
-		if (quotes && (unsigned char)*loc == CTLESC)
+		if (quotes && *loc == CTLESC)
 			loc++;
 		loc++;
 		loc2++;
 	} while (c);
-	return NULL;
+	return 0;
 }
 
 static char *
-scanright(char *startp, char *rmesc, char *rmescend,
-		char *pattern, int quotes, int match_at_start)
+scanright(char *startp, char *rmesc, char *rmescend, char *str, int quotes,
+	int zero)
 {
-#if !ENABLE_ASH_OPTIMIZE_FOR_SIZE
-	int try2optimize = match_at_start;
-#endif
 	int esc = 0;
 	char *loc;
 	char *loc2;
 
-	/* If we called by "${v/pattern/repl}" or "${v//pattern/repl}":
-	 * startp="escaped_value_of_v" rmesc="raw_value_of_v"
-	 * rmescend=""(ptr to NUL in rmesc) pattern="pattern" quotes=match_at_start=1
-	 * Logic:
-	 * loc starts at NUL at the end of startp, loc2 starts at the end of rmesc,
-	 * and on each iteration they go back two/one char until they reach the beginning.
-	 * We try to find a match in "raw_value_of_v", "raw_value_of_", "raw_value_of" etc.
-	 */
-	/* TODO: document in what other circumstances we are called. */
-
-	for (loc = pattern - 1, loc2 = rmescend; loc >= startp; loc2--) {
+	for (loc = str - 1, loc2 = rmescend; loc >= startp; loc2--) {
 		int match;
 		char c = *loc2;
 		const char *s = loc2;
-		if (match_at_start) {
+		if (zero) {
 			*loc2 = '\0';
 			s = rmesc;
 		}
-		match = pmatch(pattern, s);
-		//bb_error_msg("pmatch(pattern:'%s',s:'%s'):%d", pattern, s, match);
+		match = pmatch(str, s);
 		*loc2 = c;
 		if (match)
 			return loc;
-#if !ENABLE_ASH_OPTIMIZE_FOR_SIZE
-		if (try2optimize) {
-			/* Maybe we can optimize this:
-			 * if pattern ends with unescaped *, we can avoid checking
-			 * shorter strings: if "foo*" doesnt match "raw_value_of_v",
-			 * it wont match truncated "raw_value_of_" strings too.
-			 */
-			unsigned plen = strlen(pattern);
-			/* Does it end with "*"? */
-			if (plen != 0 && pattern[--plen] == '*') {
-				/* "xxxx*" is not escaped */
-				/* "xxx\*" is escaped */
-				/* "xx\\*" is not escaped */
-				/* "x\\\*" is escaped */
-				int slashes = 0;
-				while (plen != 0 && pattern[--plen] == '\\')
-					slashes++;
-				if (!(slashes & 1))
-					break; /* ends with unescaped "*" */
-			}
-			try2optimize = 0;
-		}
-#endif
 		loc--;
 		if (quotes) {
 			if (--esc < 0) {
@@ -6258,7 +6083,7 @@ scanright(char *startp, char *rmesc, char *rmescend,
 			}
 		}
 	}
-	return NULL;
+	return 0;
 }
 
 static void varunset(const char *, const char *, const char *, int) NORETURN;
@@ -6271,40 +6096,64 @@ varunset(const char *end, const char *var, const char *umsg, int varflags)
 	tail = nullstr;
 	msg = "parameter not set";
 	if (umsg) {
-		if ((unsigned char)*end == CTLENDVAR) {
+		if (*end == CTLENDVAR) {
 			if (varflags & VSNUL)
 				tail = " or null";
 		} else {
 			msg = umsg;
 		}
 	}
-	ash_msg_and_raise_error("%.*s: %s%s", (int)(end - var - 1), var, msg, tail);
+	ash_msg_and_raise_error("%.*s: %s%s", end - var - 1, var, msg, tail);
 }
 
+#if ENABLE_ASH_BASH_COMPAT
+static char *
+parse_sub_pattern(char *arg, int inquotes)
+{
+	char *idx, *repl = NULL;
+	unsigned char c;
+
+	idx = arg;
+	while (1) {
+		c = *arg;
+		if (!c)
+			break;
+		if (c == '/') {
+			/* Only the first '/' seen is our separator */
+			if (!repl) {
+				repl = idx + 1;
+				c = '\0';
+			}
+		}
+		*idx++ = c;
+		if (!inquotes && c == '\\' && arg[1] == '\\')
+			arg++; /* skip both \\, not just first one */
+		arg++;
+	}
+	*idx = c; /* NUL */
+
+	return repl;
+}
+#endif /* ENABLE_ASH_BASH_COMPAT */
+
 static const char *
-subevalvar(char *p, char *varname, int strloc, int subtype,
-		int startloc, int varflags, int flag, struct strlist *var_str_list)
+subevalvar(char *p, char *str, int strloc, int subtype,
+		int startloc, int varflags, int quotes, struct strlist *var_str_list)
 {
 	struct nodelist *saveargbackq = argbackq;
-	int quotes = flag & QUOTES_ESC;
 	char *startp;
 	char *loc;
 	char *rmesc, *rmescend;
-	char *str;
 	IF_ASH_BASH_COMPAT(char *repl = NULL;)
+	IF_ASH_BASH_COMPAT(char null = '\0';)
 	IF_ASH_BASH_COMPAT(int pos, len, orig_len;)
 	int saveherefd = herefd;
-	int amount, resetloc;
-	IF_ASH_BASH_COMPAT(int workloc;)
+	int amount, workloc, resetloc;
 	int zero;
 	char *(*scan)(char*, char*, char*, char*, int, int);
 
-	//bb_error_msg("subevalvar(p:'%s',varname:'%s',strloc:%d,subtype:%d,startloc:%d,varflags:%x,quotes:%d)",
-	//		p, varname, strloc, subtype, startloc, varflags, quotes);
-
 	herefd = -1;
-	argstr(p, EXP_TILDE | (subtype != VSASSIGN && subtype != VSQUESTION ?
-			(flag & (EXP_QUOTED | EXP_QPAT) ? EXP_QPAT : EXP_CASE) : 0),
+	argstr(p, (subtype != VSASSIGN && subtype != VSQUESTION) ? EXP_CASE : 0,
 			var_str_list);
 	STPUTC('\0', expdest);
 	herefd = saveherefd;
@@ -6313,14 +6162,10 @@ subevalvar(char *p, char *varname, int strloc, int subtype,
 
 	switch (subtype) {
 	case VSASSIGN:
-		setvar0(varname, startp);
+		setvar(str, startp, 0);
 		amount = startp - expdest;
 		STADJUST(amount, expdest);
 		return startp;
-
-	case VSQUESTION:
-		varunset(p, varname, startp, varflags);
-		/* NOTREACHED */
 
 #if ENABLE_ASH_BASH_COMPAT
 	case VSSUBSTR:
@@ -6335,7 +6180,7 @@ subevalvar(char *p, char *varname, int strloc, int subtype,
 
 			/* Adjust the length by the number of escapes */
 			for (ptr = startp; ptr < (str - 1); ptr++) {
-				if ((unsigned char)*ptr == CTLESC) {
+				if (*ptr == CTLESC) {
 					len--;
 					ptr++;
 				}
@@ -6361,15 +6206,7 @@ subevalvar(char *p, char *varname, int strloc, int subtype,
 				len = number(loc);
 			}
 		}
-		if (pos < 0) {
-			/* ${VAR:$((-n)):l} starts n chars from the end */
-			pos = orig_len + pos;
-		}
-		if ((unsigned)pos >= orig_len) {
-			/* apart from obvious ${VAR:999999:l},
-			 * covers ${VAR:$((-9999999)):l} - result is ""
-			 * (bash-compat)
-			 */
+		if (pos >= orig_len) {
 			pos = 0;
 			len = 0;
 		}
@@ -6377,11 +6214,11 @@ subevalvar(char *p, char *varname, int strloc, int subtype,
 			len = orig_len - pos;
 
 		for (str = startp; pos; str++, pos--) {
-			if (quotes && (unsigned char)*str == CTLESC)
+			if (quotes && *str == CTLESC)
 				str++;
 		}
 		for (loc = startp; len; len--) {
-			if (quotes && (unsigned char)*str == CTLESC)
+			if (quotes && *str == CTLESC)
 				*loc++ = *str++;
 			*loc++ = *str++;
 		}
@@ -6390,8 +6227,11 @@ subevalvar(char *p, char *varname, int strloc, int subtype,
 		STADJUST(amount, expdest);
 		return loc;
 #endif
-	}
 
+	case VSQUESTION:
+		varunset(p, str, startp, varflags);
+		/* NOTREACHED */
+	}
 	resetloc = expdest - (char *)stackblock();
 
 	/* We'll comeback here if we grow the stack while handling
@@ -6416,48 +6256,33 @@ subevalvar(char *p, char *varname, int strloc, int subtype,
 	}
 	rmescend--;
 	str = (char *)stackblock() + strloc;
-	/*
-	 * Example: v='a\bc'; echo ${v/\\b/_\\_\z_}
-	 * The result is a_\_z_c (not a\_\_z_c)!
-	 *
-	 * The search pattern and replace string treat backslashes differently!
-	 * RMESCAPE_SLASH causes preglob to work differently on the pattern
-	 * and string.  It's only used on the first call.
-	 */
-	preglob(str, IF_ASH_BASH_COMPAT(
-		(subtype == VSREPLACE || subtype == VSREPLACEALL) && !repl ?
-			RMESCAPE_SLASH :) 0);
+	preglob(str, varflags & VSQUOTE, 0);
+	workloc = expdest - (char *)stackblock();
 
 #if ENABLE_ASH_BASH_COMPAT
-	workloc = expdest - (char *)stackblock();
 	if (subtype == VSREPLACE || subtype == VSREPLACEALL) {
-		char *idx, *end;
+		char *idx, *end, *restart_detect;
 
 		if (!repl) {
-			if ((repl=strchr(str, CTLESC)))
-				*repl++ = '\0';
-			else
-				repl = nullstr;
+			repl = parse_sub_pattern(str, varflags & VSQUOTE);
+			if (!repl)
+				repl = &null;
 		}
-		//bb_error_msg("str:'%s' repl:'%s'", str, repl);
 
 		/* If there's no pattern to match, return the expansion unmolested */
-		if (str[0] == '\0')
-			return NULL;
+		if (*str == '\0')
+			return 0;
 
 		len = 0;
 		idx = startp;
 		end = str - 1;
 		while (idx < end) {
- try_to_match:
 			loc = scanright(idx, rmesc, rmescend, str, quotes, 1);
-			//bb_error_msg("scanright('%s'):'%s'", str, loc);
 			if (!loc) {
 				/* No match, advance */
-				char *restart_detect = stackblock();
- skip_matching:
+				restart_detect = stackblock();
 				STPUTC(*idx, expdest);
-				if (quotes && (unsigned char)*idx == CTLESC) {
+				if (quotes && *idx == CTLESC) {
 					idx++;
 					len++;
 					STPUTC(*idx, expdest);
@@ -6467,21 +6292,12 @@ subevalvar(char *p, char *varname, int strloc, int subtype,
 				idx++;
 				len++;
 				rmesc++;
-				/* continue; - prone to quadratic behavior, smarter code: */
-				if (idx >= end)
-					break;
-				if (str[0] == '*') {
-					/* Pattern is "*foo". If "*foo" does not match "long_string",
-					 * it would never match "ong_string" etc, no point in trying.
-					 */
-					goto skip_matching;
-				}
-				goto try_to_match;
+				continue;
 			}
 
 			if (subtype == VSREPLACEALL) {
 				while (idx < loc) {
-					if (quotes && (unsigned char)*idx == CTLESC)
+					if (quotes && *idx == CTLESC)
 						idx++;
 					idx++;
 					rmesc++;
@@ -6490,13 +6306,8 @@ subevalvar(char *p, char *varname, int strloc, int subtype,
 				idx = loc;
 			}
 
-			//bb_error_msg("repl:'%s'", repl);
-			for (loc = (char*)repl; *loc; loc++) {
-				char *restart_detect = stackblock();
-				if (quotes && *loc == '\\') {
-					STPUTC(CTLESC, expdest);
-					len++;
-				}
+			for (loc = repl; *loc; loc++) {
+				restart_detect = stackblock();
 				STPUTC(*loc, expdest);
 				if (stackblock() != restart_detect)
 					goto restart;
@@ -6504,9 +6315,8 @@ subevalvar(char *p, char *varname, int strloc, int subtype,
 			}
 
 			if (subtype == VSREPLACE) {
-				//bb_error_msg("tail:'%s', quotes:%x", idx, quotes);
 				while (*idx) {
-					char *restart_detect = stackblock();
+					restart_detect = stackblock();
 					STPUTC(*idx, expdest);
 					if (stackblock() != restart_detect)
 						goto restart;
@@ -6520,11 +6330,11 @@ subevalvar(char *p, char *varname, int strloc, int subtype,
 		/* We've put the replaced text into a buffer at workloc, now
 		 * move it to the right place and adjust the stack.
 		 */
+		startp = stackblock() + startloc;
 		STPUTC('\0', expdest);
-		startp = (char *)stackblock() + startloc;
-		memmove(startp, (char *)stackblock() + workloc, len + 1);
-		//bb_error_msg("startp:'%s'", startp);
-		amount = expdest - (startp + len);
+		memmove(startp, stackblock() + workloc, len);
+		startp[len++] = '\0';
+		amount = expdest - ((char *)stackblock() + startloc + len - 1);
 		STADJUST(-amount, expdest);
 		return startp;
 	}
@@ -6535,7 +6345,7 @@ subevalvar(char *p, char *varname, int strloc, int subtype,
 	if (subtype < 0 || subtype > 7)
 		abort();
 #endif
-	/* zero = (subtype == VSTRIMLEFT || subtype == VSTRIMLEFTMAX) */
+	/* zero = subtype == VSTRIMLEFT || subtype == VSTRIMLEFTMAX */
 	zero = subtype >> 1;
 	/* VSTRIMLEFT/VSTRIMRIGHTMAX -> scanleft */
 	scan = (subtype & 1) ^ zero ? scanleft : scanright;
@@ -6555,33 +6365,26 @@ subevalvar(char *p, char *varname, int strloc, int subtype,
 
 /*
  * Add the value of a specialized variable to the stack string.
- * name parameter (examples):
- * ash -c 'echo $1'      name:'1='
- * ash -c 'echo $qwe'    name:'qwe='
- * ash -c 'echo $$'      name:'$='
- * ash -c 'echo ${$}'    name:'$='
- * ash -c 'echo ${$##q}' name:'$=q'
- * ash -c 'echo ${#$}'   name:'$='
- * note: examples with bad shell syntax:
- * ash -c 'echo ${#$1}'  name:'$=1'
- * ash -c 'echo ${#1#}'  name:'1=#'
  */
-static NOINLINE ssize_t
+static ssize_t
 varvalue(char *name, int varflags, int flags, struct strlist *var_str_list)
 {
-	const char *p;
 	int num;
+	const char *p;
 	int i;
+	int sep = 0;
+	int sepq = 0;
 	ssize_t len = 0;
-	int sep;
-	int quoted = flags & EXP_QUOTED;
+	char **ap;
+	int syntax;
+	int quoted = varflags & VSQUOTE;
 	int subtype = varflags & VSTYPE;
-	int discard = subtype == VSPLUS || subtype == VSLENGTH;
-	int quotes = (discard ? 0 : (flags & QUOTES_ESC)) | QUOTES_KEEPNUL;
-	int syntax = quoted ? DQSYNTAX : BASESYNTAX;
+	int quotes = flags & (EXP_FULL | EXP_CASE | EXP_REDIR);
 
-	sep = quoted ? ((flags & EXP_FULL) << CHAR_BIT) : 0;
+	if (quoted && (flags & EXP_FULL))
+		sep = 1 << CHAR_BIT;
 
+	syntax = quoted ? DQSYNTAX : BASESYNTAX;
 	switch (*name) {
 	case '$':
 		num = rootpid;
@@ -6598,7 +6401,7 @@ varvalue(char *name, int varflags, int flags, struct strlist *var_str_list)
 			return -1;
  numvar:
 		len = cvtnum(num);
-		goto check_1char_name;
+		break;
 	case '-':
 		expdest = makestrspace(NOPTS, expdest);
 		for (i = NOPTS - 1; i >= 0; i--) {
@@ -6607,40 +6410,43 @@ varvalue(char *name, int varflags, int flags, struct strlist *var_str_list)
 				len++;
 			}
 		}
- check_1char_name:
-#if 0
-		/* handles cases similar to ${#$1} */
-		if (name[2] != '\0')
-			raise_error_syntax("bad substitution");
-#endif
 		break;
-	case '@': {
-		char **ap;
-		char sepc;
-
-		if (quoted && (flags & EXP_FULL)) {
-			/* note: this is not meant as PEOF value */
-			sep = 1 << CHAR_BIT;
+	case '@':
+		if (sep)
 			goto param;
-		}
 		/* fall through */
 	case '*':
-		sep = ifsset() ? (unsigned char)(ifsval()[0]) : ' ';
+		sep = ifsset() ? signed_char2int(ifsval()[0]) : ' ';
+		if (quotes && (SIT(sep, syntax) == CCTL || SIT(sep, syntax) == CBACK))
+			sepq = 1;
  param:
 		ap = shellparam.p;
-		sepc = sep;
 		if (!ap)
 			return -1;
 		while ((p = *ap++) != NULL) {
-			len += strtodest(p, syntax, quotes);
+			size_t partlen;
+
+			partlen = strlen(p);
+			len += partlen;
+
+			if (!(subtype == VSPLUS || subtype == VSLENGTH))
+				memtodest(p, partlen, syntax, quotes);
 
 			if (*ap && sep) {
+				char *q;
+
 				len++;
-				memtodest(&sepc, 1, syntax, quotes);
+				if (subtype == VSPLUS || subtype == VSLENGTH) {
+					continue;
+				}
+				q = expdest;
+				if (sepq)
+					STPUTC(CTLESC, q);
+				STPUTC(sep, q);
+				expdest = q;
 			}
 		}
-		break;
-	} /* case '@' and '*' */
+		return len;
 	case '0':
 	case '1':
 	case '2':
@@ -6672,8 +6478,7 @@ varvalue(char *name, int varflags, int flags, struct strlist *var_str_list)
 					break;
 				eq++;
 				if (name_len == (unsigned)(eq - str)
-				 && strncmp(str, name, name_len) == 0
-				) {
+				 && strncmp(str, name, name_len) == 0) {
 					p = eq;
 					/* goto value; - WRONG! */
 					/* think "A=1 A=2 B=$A" */
@@ -6688,19 +6493,13 @@ varvalue(char *name, int varflags, int flags, struct strlist *var_str_list)
 		if (!p)
 			return -1;
 
-		len = strtodest(p, syntax, quotes);
-#if ENABLE_UNICODE_SUPPORT
-		if (subtype == VSLENGTH && len > 0) {
-			reinit_unicode_for_ash();
-			if (unicode_status == UNICODE_ON) {
-				len = unicode_strlen(p);
-			}
-		}
-#endif
-		break;
+		len = strlen(p);
+		if (!(subtype == VSPLUS || subtype == VSLENGTH))
+			memtodest(p, len, syntax, quotes);
+		return len;
 	}
 
-	if (discard)
+	if (subtype == VSPLUS || subtype == VSLENGTH)
 		STADJUST(-len, expdest);
 	return len;
 }
@@ -6714,7 +6513,7 @@ evalvar(char *p, int flags, struct strlist *var_str_list)
 {
 	char varflags;
 	char subtype;
-	int quoted;
+	char quoted;
 	char easy;
 	char *var;
 	int patloc;
@@ -6723,11 +6522,11 @@ evalvar(char *p, int flags, struct strlist *var_str_list)
 
 	varflags = (unsigned char) *p++;
 	subtype = varflags & VSTYPE;
-	quoted = flags & EXP_QUOTED;
+	quoted = varflags & VSQUOTE;
 	var = p;
 	easy = (!quoted || (*var == '@' && shellparam.nparam));
 	startloc = expdest - (char *)stackblock();
-	p = strchr(p, '=') + 1; //TODO: use var_end(p)?
+	p = strchr(p, '=') + 1;
 
  again:
 	varlen = varvalue(var, varflags, flags, var_str_list);
@@ -6743,8 +6542,8 @@ evalvar(char *p, int flags, struct strlist *var_str_list)
  vsplus:
 		if (varlen < 0) {
 			argstr(
-				p,
-				flags | EXP_TILDE | EXP_WORD,
+				p, flags | EXP_TILDE |
+					(quoted ? EXP_QWORD : EXP_WORD),
 				var_str_list
 			);
 			goto end;
@@ -6758,7 +6557,7 @@ evalvar(char *p, int flags, struct strlist *var_str_list)
 		if (varlen < 0) {
 			if (subevalvar(p, var, /* strloc: */ 0,
 					subtype, startloc, varflags,
-					/* quotes: */ flags & ~QUOTES_ESC,
+					/* quotes: */ 0,
 					var_str_list)
 			) {
 				varflags &= ~VSNUL;
@@ -6814,8 +6613,12 @@ evalvar(char *p, int flags, struct strlist *var_str_list)
 		 */
 		STPUTC('\0', expdest);
 		patloc = expdest - (char *)stackblock();
-		if (NULL == subevalvar(p, /* varname: */ NULL, patloc, subtype,
-				startloc, varflags, flags, var_str_list)) {
+		if (0 == subevalvar(p, /* str: */ NULL, patloc, subtype,
+				startloc, varflags,
+//TODO: | EXP_REDIR too? All other such places do it too
+				/* quotes: */ flags & (EXP_FULL | EXP_CASE),
+				var_str_list)
+		) {
 			int amount = expdest - (
 				(char *)stackblock() + patloc - 1
 			);
@@ -6831,10 +6634,10 @@ evalvar(char *p, int flags, struct strlist *var_str_list)
 	if (subtype != VSNORMAL) {      /* skip to end of alternative */
 		int nesting = 1;
 		for (;;) {
-			unsigned char c = *p++;
+			char c = *p++;
 			if (c == CTLESC)
 				p++;
-			else if (c == CTLBACKQ) {
+			else if (c == CTLBACKQ || c == (CTLBACKQ|CTLQUOTE)) {
 				if (varlen >= 0)
 					argbackq = argbackq->next;
 			} else if (c == CTLVAR) {
@@ -6879,7 +6682,7 @@ ifsbreakup(char *string, struct arglist *arglist)
 			ifsspc = 0;
 			while (p < string + ifsp->endoff) {
 				q = p;
-				if ((unsigned char)*p == CTLESC)
+				if (*p == CTLESC)
 					p++;
 				if (!strchr(ifs, *p)) {
 					p++;
@@ -6905,7 +6708,7 @@ ifsbreakup(char *string, struct arglist *arglist)
 							break;
 						}
 						q = p;
-						if ((unsigned char)*p == CTLESC)
+						if (*p == CTLESC)
 							p++;
 						if (strchr(ifs, *p) == NULL) {
 							p = q;
@@ -6973,11 +6776,13 @@ addfname(const char *name)
 	exparg.lastp = &sp->next;
 }
 
+static char *expdir;
+
 /*
  * Do metacharacter (i.e. *, ?, [...]) expansion.
  */
 static void
-expmeta(char *expdir, char *enddir, char *name)
+expmeta(char *enddir, char *name)
 {
 	char *p;
 	const char *cp;
@@ -6989,11 +6794,10 @@ expmeta(char *expdir, char *enddir, char *name)
 	struct dirent *dp;
 	int atend;
 	int matchdot;
-	int esc;
 
 	metaflag = 0;
 	start = name;
-	for (p = name; esc = 0, *p; p += esc + 1) {
+	for (p = name; *p; p++) {
 		if (*p == '*' || *p == '?')
 			metaflag = 1;
 		else if (*p == '[') {
@@ -7010,16 +6814,15 @@ expmeta(char *expdir, char *enddir, char *name)
 					break;
 				}
 			}
-		} else {
-			if (*p == '\\')
-				esc++;
-			if (p[esc] == '/') {
-				if (metaflag)
-					break;
-				start = p + esc + 1;
-			}
+		} else if (*p == '\\')
+			p++;
+		else if (*p == '/') {
+			if (metaflag)
+				goto out;
+			start = p + 1;
 		}
 	}
+ out:
 	if (metaflag == 0) {    /* we've reached the end of the file name */
 		if (enddir != expdir)
 			metaflag++;
@@ -7059,8 +6862,7 @@ expmeta(char *expdir, char *enddir, char *name)
 		atend = 1;
 	} else {
 		atend = 0;
-		*endname = '\0';
-		endname += esc + 1;
+		*endname++ = '\0';
 	}
 	matchdot = 0;
 	p = start;
@@ -7079,13 +6881,13 @@ expmeta(char *expdir, char *enddir, char *name)
 				for (p = enddir, cp = dp->d_name; (*p++ = *cp++) != '\0';)
 					continue;
 				p[-1] = '/';
-				expmeta(expdir, p, endname);
+				expmeta(p, endname);
 			}
 		}
 	}
 	closedir(dirp);
 	if (!atend)
-		endname[-esc - 1] = esc ? '\\' : '/';
+		endname[-1] = '/';
 }
 
 static struct strlist *
@@ -7161,7 +6963,6 @@ expandmeta(struct strlist *str /*, int flag*/)
 	/* TODO - EXP_REDIR */
 
 	while (str) {
-		char *expdir;
 		struct strlist **savelastp;
 		struct strlist *sp;
 		char *p;
@@ -7173,12 +6974,13 @@ expandmeta(struct strlist *str /*, int flag*/)
 		savelastp = exparg.lastp;
 
 		INT_OFF;
-		p = preglob(str->text, RMESCAPE_ALLOC | RMESCAPE_HEAP);
+		p = preglob(str->text, 0, RMESCAPE_ALLOC | RMESCAPE_HEAP);
 		{
 			int i = strlen(str->text);
 			expdir = ckmalloc(i < 2048 ? 2048 : i); /* XXX */
 		}
-		expmeta(expdir, expdir, p);
+
+		expmeta(expdir, p);
 		free(expdir);
 		if (p != str->text)
 			free(p);
@@ -7218,7 +7020,6 @@ expandarg(union node *arg, struct arglist *arglist, int flag)
 	STARTSTACKSTR(expdest);
 	ifsfirst.next = NULL;
 	ifslastp = NULL;
-	TRACE(("expandarg: argstr('%s',flags:%x)\n", arg->narg.text, flag));
 	argstr(arg->narg.text, flag,
 			/* var_str_list: */ arglist ? arglist->list : NULL);
 	p = _STPUTC('\0', expdest);
@@ -7227,7 +7028,6 @@ expandarg(union node *arg, struct arglist *arglist, int flag)
 		return;                 /* here document expanded */
 	}
 	p = grabstackstr(p);
-	TRACE(("expandarg: p:'%s'\n", p));
 	exparg.lastp = &exparg.list;
 	/*
 	 * TODO - EXP_REDIR
@@ -7238,10 +7038,8 @@ expandarg(union node *arg, struct arglist *arglist, int flag)
 		exparg.lastp = &exparg.list;
 		expandmeta(exparg.list /*, flag*/);
 	} else {
-		if (flag & EXP_REDIR) { /*XXX - for now, just remove escapes */
+		if (flag & EXP_REDIR) /*XXX - for now, just remove escapes */
 			rmescapes(p, 0);
-			TRACE(("expandarg: rmescapes:'%s'\n", p));
-		}
 		sp = stzalloc(sizeof(*sp));
 		sp->text = p;
 		*exparg.lastp = sp;
@@ -7263,7 +7061,7 @@ static void
 expandhere(union node *arg, int fd)
 {
 	herefd = fd;
-	expandarg(arg, (struct arglist *)NULL, EXP_QUOTED);
+	expandarg(arg, (struct arglist *)NULL, 0);
 	full_write(fd, stackblock(), expdest - (char *)stackblock());
 }
 
@@ -7273,7 +7071,7 @@ expandhere(union node *arg, int fd)
 static int
 patmatch(char *pattern, const char *string)
 {
-	return pmatch(preglob(pattern, 0), string);
+	return pmatch(preglob(pattern, 0, 0), string);
 }
 
 /*
@@ -7369,10 +7167,11 @@ static int builtinloc = -1;     /* index in path of %builtin, or -1 */
 static void
 tryexec(IF_FEATURE_SH_STANDALONE(int applet_no,) char *cmd, char **argv, char **envp)
 {
+	int repeated = 0;
+
 #if ENABLE_FEATURE_SH_STANDALONE
 	if (applet_no >= 0) {
 		if (APPLET_IS_NOEXEC(applet_no)) {
-			clearenv();
 			while (*envp)
 				putenv(*envp++);
 			run_applet_no_and_exit(applet_no, argv);
@@ -7392,42 +7191,25 @@ tryexec(IF_FEATURE_SH_STANDALONE(int applet_no,) char *cmd, char **argv, char **
 #else
 	execve(cmd, argv, envp);
 #endif
-	if (cmd == (char*) bb_busybox_exec_path) {
-		/* We already visited ENOEXEC branch below, don't do it again */
-//TODO: try execve(initial_argv0_of_shell, argv, envp) before giving up?
+	if (repeated) {
 		free(argv);
 		return;
 	}
 	if (errno == ENOEXEC) {
-		/* Run "cmd" as a shell script:
-		 * http://pubs.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html
-		 * "If the execve() function fails with ENOEXEC, the shell
-		 * shall execute a command equivalent to having a shell invoked
-		 * with the command name as its first operand,
-		 * with any remaining arguments passed to the new shell"
-		 *
-		 * That is, do not use $SHELL, user's shell, or /bin/sh;
-		 * just call ourselves.
-		 *
-		 * Note that bash reads ~80 chars of the file, and if it sees
-		 * a zero byte before it sees newline, it doesn't try to
-		 * interpret it, but fails with "cannot execute binary file"
-		 * message and exit code 126. For one, this prevents attempts
-		 * to interpret foreign ELF binaries as shell scripts.
-		 */
 		char **ap;
 		char **new;
 
 		for (ap = argv; *ap; ap++)
 			continue;
-		new = ckmalloc((ap - argv + 2) * sizeof(new[0]));
-		new[0] = (char*) "ash";
-		new[1] = cmd;
-		ap = new + 2;
-		while ((*ap++ = *++argv) != NULL)
+		ap = new = ckmalloc((ap - argv + 2) * sizeof(ap[0]));
+		ap[1] = cmd;
+		ap[0] = cmd = (char *)DEFAULT_SHELL;
+		ap += 2;
+		argv++;
+		while ((*ap++ = *argv++) != NULL)
 			continue;
-		cmd = (char*) bb_busybox_exec_path;
 		argv = new;
+		repeated++;
 		goto repeat;
 	}
 }
@@ -7444,26 +7226,20 @@ shellexec(char **argv, const char *path, int idx)
 	int e;
 	char **envp;
 	int exerrno;
-	int applet_no = -1; /* used only by FEATURE_SH_STANDALONE */
+#if ENABLE_FEATURE_SH_STANDALONE
+	int applet_no = -1;
+#endif
 
 	clearredir(/*drop:*/ 1);
-	envp = listvars(VEXPORT, VUNSET, /*end:*/ NULL);
+	envp = listvars(VEXPORT, VUNSET, 0);
 	if (strchr(argv[0], '/') != NULL
 #if ENABLE_FEATURE_SH_STANDALONE
 	 || (applet_no = find_applet_by_name(argv[0])) >= 0
 #endif
 	) {
 		tryexec(IF_FEATURE_SH_STANDALONE(applet_no,) argv[0], argv, envp);
-		if (applet_no >= 0) {
-			/* We tried execing ourself, but it didn't work.
-			 * Maybe /proc/self/exe doesn't exist?
-			 * Try $PATH search.
-			 */
-			goto try_PATH;
-		}
 		e = errno;
 	} else {
- try_PATH:
 		e = ENOENT;
 		while ((cmdname = path_advance(&path, argv[0])) != NULL) {
 			if (--idx < 0 && pathopt == NULL) {
@@ -7673,7 +7449,7 @@ hashcd(void)
 		for (cmdp = *pp; cmdp; cmdp = cmdp->next) {
 			if (cmdp->cmdtype == CMDNORMAL
 			 || (cmdp->cmdtype == CMDBUILTIN
-			     && !IS_BUILTIN_REGULAR(cmdp->param.cmd)
+			     &&	!IS_BUILTIN_REGULAR(cmdp->param.cmd)
 			     && builtinloc > 0)
 			) {
 				cmdp->rehash = 1;
@@ -7704,10 +7480,8 @@ changepath(const char *new)
 		if (*old != *new) {
 			firstchange = idx;
 			if ((*old == '\0' && *new == ':')
-			 || (*old == ':' && *new == '\0')
-			) {
+			 || (*old == ':' && *new == '\0'))
 				firstchange++;
-			}
 			old = new;      /* ignore subsequent differences */
 		}
 		if (*new == '\0')
@@ -7716,8 +7490,7 @@ changepath(const char *new)
 			idx_bltin = idx;
 		if (*new == ':')
 			idx++;
-		new++;
-		old++;
+		new++, old++;
 	}
 	if (builtinloc < 0 && idx_bltin >= 0)
 		builtinloc = idx_bltin;             /* zap builtins */
@@ -7792,6 +7565,23 @@ static const char *const tokname_array[] = {
 	"\0{",
 	"\1}",
 };
+
+static const char *
+tokname(int tok)
+{
+	static char buf[16];
+
+//try this:
+//if (tok < TSEMI) return tokname_array[tok] + 1;
+//sprintf(buf, "\"%s\"", tokname_array[tok] + 1);
+//return buf;
+
+	if (tok >= TSEMI)
+		buf[0] = '"';
+	sprintf(buf + (tok >= TSEMI), "%s%c",
+			tokname_array[tok] + 1, (tok >= TSEMI ? '"' : 0));
+	return buf;
+}
 
 /* Wrapper around strcmp for qsort/bsearch/... */
 static int
@@ -7902,7 +7692,7 @@ describe_command(char *command, int describe_command_verbose)
 		return 127;
 	}
  out:
-	out1str("\n");
+	outstr("\n", stdout);
 	return 0;
 }
 
@@ -7965,7 +7755,7 @@ static char *funcstring;        /* block to allocate strings from */
 #define EV_TESTED  02           /* exit status is checked; ignore -e flag */
 #define EV_BACKCMD 04           /* command executing within back quotes */
 
-static const uint8_t nodesize[N_NUMBER] = {
+static const short nodesize[N_NUMBER] = {
 	[NCMD     ] = SHELL_ALIGN(sizeof(struct ncmd)),
 	[NPIPE    ] = SHELL_ALIGN(sizeof(struct npipe)),
 	[NREDIR   ] = SHELL_ALIGN(sizeof(struct nredir)),
@@ -8264,7 +8054,7 @@ static int evalstring(char *s, int mask);
 
 /* Called to execute a trap.
  * Single callsite - at the end of evaltree().
- * If we return non-zero, evaltree raises EXEXIT exception.
+ * If we return non-zero, exaltree raises EXEXIT exception.
  *
  * Perhaps we should avoid entering new trap handlers
  * while we are executing a trap handler. [is it a TODO?]
@@ -8364,7 +8154,7 @@ evaltree(union node *n, int flags)
 	default:
 #if DEBUG
 		out1fmt("Node type = %d\n", n->type);
-		fflush_all();
+		fflush(stdout);
 		break;
 #endif
 	case NNOT:
@@ -8454,15 +8244,11 @@ evaltree(union node *n, int flags)
 
  out:
 	exception_handler = savehandler;
-
  out1:
-	/* Order of checks below is important:
-	 * signal handlers trigger before exit caused by "set -e".
-	 */
-	if (pending_sig && dotrap())
-		goto exexit;
 	if (checkexit & exitstatus)
 		evalskip |= SKIPEVAL;
+	else if (pending_sig && dotrap())
+		goto exexit;
 
 	if (flags & EV_EXIT) {
  exexit:
@@ -8526,7 +8312,7 @@ evalfor(union node *n, int flags)
 	arglist.list = NULL;
 	arglist.lastp = &arglist.list;
 	for (argp = n->nfor.args; argp; argp = argp->narg.next) {
-		expandarg(argp, &arglist, EXP_FULL | EXP_TILDE);
+		expandarg(argp, &arglist, EXP_FULL | EXP_TILDE | EXP_RECORD);
 		/* XXX */
 		if (evalskip)
 			goto out;
@@ -8537,7 +8323,7 @@ evalfor(union node *n, int flags)
 	loopnest++;
 	flags &= EV_TESTED;
 	for (sp = arglist.list; sp; sp = sp->next) {
-		setvar0(n->nfor.var, sp->text);
+		setvar(n->nfor.var, sp->text, 0);
 		evaltree(n->nfor.body, flags);
 		if (evalskip) {
 			if (evalskip == SKIPCONT && --skipcount <= 0) {
@@ -8592,16 +8378,15 @@ evalsubshell(union node *n, int flags)
 	int status;
 
 	expredir(n->nredir.redirect);
-	if (!backgnd && (flags & EV_EXIT) && !may_have_traps)
+	if (!backgnd && flags & EV_EXIT && !trap[0])
 		goto nofork;
 	INT_OFF;
 	jp = makejob(/*n,*/ 1);
 	if (forkshell(jp, n, backgnd) == 0) {
-		/* child */
 		INT_ON;
 		flags |= EV_EXIT;
 		if (backgnd)
-			flags &= ~EV_TESTED;
+			flags &=~ EV_TESTED;
  nofork:
 		redirect(n->nredir.redirect, 0);
 		evaltreenr(n->nredir.n, flags);
@@ -8638,20 +8423,8 @@ expredir(union node *n)
 		case NCLOBBER:
 		case NAPPEND:
 			expandarg(redir->nfile.fname, &fn, EXP_TILDE | EXP_REDIR);
-			TRACE(("expredir expanded to '%s'\n", fn.list->text));
 #if ENABLE_ASH_BASH_COMPAT
  store_expfname:
-#endif
-#if 0
-// By the design of stack allocator, the loop of this kind:
-//	while true; do while true; do break; done </dev/null; done
-// will look like a memory leak: ash plans to free expfname's
-// of "/dev/null" as soon as it finishes running the loop
-// (in this case, never).
-// This "fix" is wrong:
-			if (redir->nfile.expfname)
-				stunalloc(redir->nfile.expfname);
-// It results in corrupted state of stacked allocations.
 #endif
 			redir->nfile.expfname = fn.list->text;
 			break;
@@ -8760,13 +8533,12 @@ setinteractive(int on)
 		static smallint did_banner;
 
 		if (!did_banner) {
-			/* note: ash and hush share this string */
-			out1fmt("\n\n%s %s\n"
-				IF_ASH_HELP("Enter 'help' for a list of built-in commands.\n")
-				"\n",
-				bb_banner,
-				"built-in shell (ash)"
-			);
+			out1fmt(
+				"\n\n"
+				"%s built-in shell (ash)\n"
+				"Enter 'help' for a list of built-in commands."
+				"\n\n",
+				bb_banner);
 			did_banner = 1;
 		}
 	}
@@ -8806,20 +8578,20 @@ poplocalvars(void)
 	while ((lvp = localvars) != NULL) {
 		localvars = lvp->next;
 		vp = lvp->vp;
-		TRACE(("poplocalvar %s\n", vp ? vp->var_text : "-"));
+		TRACE(("poplocalvar %s\n", vp ? vp->text : "-"));
 		if (vp == NULL) {       /* $- saved */
 			memcpy(optlist, lvp->text, sizeof(optlist));
 			free((char*)lvp->text);
 			optschanged();
 		} else if ((lvp->flags & (VUNSET|VSTRFIXED)) == VUNSET) {
-			unsetvar(vp->var_text);
+			unsetvar(vp->text);
 		} else {
-			if (vp->var_func)
-				vp->var_func(var_end(lvp->text));
+			if (vp->func)
+				(*vp->func)(strchrnul(lvp->text, '=') + 1);
 			if ((vp->flags & (VTEXTFIXED|VSTACK)) == 0)
-				free((char*)vp->var_text);
+				free((char*)vp->text);
 			vp->flags = lvp->flags;
-			vp->var_text = lvp->text;
+			vp->text = lvp->text;
 		}
 		free(lvp);
 	}
@@ -8908,8 +8680,7 @@ parse_command_args(char **argv, const char **path)
  * Make a variable a local variable.  When a variable is made local, it's
  * value and flags are saved in a localvar structure.  The saved values
  * will be restored when the shell function returns.  We handle the name
- * "-" as a special case: it makes changes to "set +-options" local
- * (options will be restored on return from the function).
+ * "-" as a special case.
  */
 static void
 mklocal(char *name)
@@ -8917,37 +8688,21 @@ mklocal(char *name)
 	struct localvar *lvp;
 	struct var **vpp;
 	struct var *vp;
-	char *eq = strchr(name, '=');
 
 	INT_OFF;
-	/* Cater for duplicate "local". Examples:
-	 * x=0; f() { local x=1; echo $x; local x; echo $x; }; f; echo $x
-	 * x=0; f() { local x=1; echo $x; local x=2; echo $x; }; f; echo $x
-	 */
-	lvp = localvars;
-	while (lvp) {
-		if (lvp->vp && varcmp(lvp->vp->var_text, name) == 0) {
-			if (eq)
-				setvareq(name, 0);
-			/* else:
-			 * it's a duplicate "local VAR" declaration, do nothing
-			 */
-			return;
-		}
-		lvp = lvp->next;
-	}
-
-	lvp = ckzalloc(sizeof(*lvp));
+	lvp = ckzalloc(sizeof(struct localvar));
 	if (LONE_DASH(name)) {
 		char *p;
 		p = ckmalloc(sizeof(optlist));
 		lvp->text = memcpy(p, optlist, sizeof(optlist));
 		vp = NULL;
 	} else {
+		char *eq;
+
 		vpp = hashvar(name);
 		vp = *findvar(vpp, name);
+		eq = strchr(name, '=');
 		if (vp == NULL) {
-			/* variable did not exist yet */
 			if (eq)
 				setvareq(name, VSTRFIXED);
 			else
@@ -8955,17 +8710,11 @@ mklocal(char *name)
 			vp = *vpp;      /* the new variable */
 			lvp->flags = VUNSET;
 		} else {
-			lvp->text = vp->var_text;
+			lvp->text = vp->text;
 			lvp->flags = vp->flags;
-			/* make sure neither "struct var" nor string gets freed
-			 * during (un)setting:
-			 */
 			vp->flags |= VSTRFIXED|VTEXTFIXED;
 			if (eq)
 				setvareq(name, 0);
-			else
-				/* "local VAR" unsets VAR: */
-				setvar0(name, NULL);
 		}
 	}
 	lvp->vp = vp;
@@ -9036,11 +8785,8 @@ static int exportcmd(int, char **) FAST_FUNC;
 #if ENABLE_ASH_GETOPTS
 static int getoptscmd(int, char **) FAST_FUNC;
 #endif
-#if ENABLE_ASH_HELP
+#if !ENABLE_FEATURE_SH_EXTRA_QUIET
 static int helpcmd(int, char **) FAST_FUNC;
-#endif
-#if MAX_HISTORY
-static int historycmd(int, char **) FAST_FUNC;
 #endif
 #if ENABLE_SH_MATH_SUPPORT
 static int letcmd(int, char **) FAST_FUNC;
@@ -9076,82 +8822,77 @@ static int FAST_FUNC testcmd(int argc, char **argv)   { return test_main(argc, a
 
 /* Keep these in proper order since it is searched via bsearch() */
 static const struct builtincmd builtintab[] = {
-	{ BUILTIN_SPEC_REG      "."       , dotcmd     },
-	{ BUILTIN_SPEC_REG      ":"       , truecmd    },
+	{ BUILTIN_SPEC_REG      ".", dotcmd },
+	{ BUILTIN_SPEC_REG      ":", truecmd },
 #if ENABLE_ASH_BUILTIN_TEST
-	{ BUILTIN_REGULAR       "["       , testcmd    },
+	{ BUILTIN_REGULAR       "[", testcmd },
 #if ENABLE_ASH_BASH_COMPAT
-	{ BUILTIN_REGULAR       "[["      , testcmd    },
+	{ BUILTIN_REGULAR       "[[", testcmd },
 #endif
 #endif
 #if ENABLE_ASH_ALIAS
-	{ BUILTIN_REG_ASSG      "alias"   , aliascmd   },
+	{ BUILTIN_REG_ASSG      "alias", aliascmd },
 #endif
 #if JOBS
-	{ BUILTIN_REGULAR       "bg"      , fg_bgcmd   },
+	{ BUILTIN_REGULAR       "bg", fg_bgcmd },
 #endif
-	{ BUILTIN_SPEC_REG      "break"   , breakcmd   },
-	{ BUILTIN_REGULAR       "cd"      , cdcmd      },
-	{ BUILTIN_NOSPEC        "chdir"   , cdcmd      },
+	{ BUILTIN_SPEC_REG      "break", breakcmd },
+	{ BUILTIN_REGULAR       "cd", cdcmd },
+	{ BUILTIN_NOSPEC        "chdir", cdcmd },
 #if ENABLE_ASH_CMDCMD
-	{ BUILTIN_REGULAR       "command" , commandcmd },
+	{ BUILTIN_REGULAR       "command", commandcmd },
 #endif
-	{ BUILTIN_SPEC_REG      "continue", breakcmd   },
+	{ BUILTIN_SPEC_REG      "continue", breakcmd },
 #if ENABLE_ASH_BUILTIN_ECHO
-	{ BUILTIN_REGULAR       "echo"    , echocmd    },
+	{ BUILTIN_REGULAR       "echo", echocmd },
 #endif
-	{ BUILTIN_SPEC_REG      "eval"    , evalcmd    },
-	{ BUILTIN_SPEC_REG      "exec"    , execcmd    },
-	{ BUILTIN_SPEC_REG      "exit"    , exitcmd    },
-	{ BUILTIN_SPEC_REG_ASSG "export"  , exportcmd  },
-	{ BUILTIN_REGULAR       "false"   , falsecmd   },
+	{ BUILTIN_SPEC_REG      "eval", evalcmd },
+	{ BUILTIN_SPEC_REG      "exec", execcmd },
+	{ BUILTIN_SPEC_REG      "exit", exitcmd },
+	{ BUILTIN_SPEC_REG_ASSG "export", exportcmd },
+	{ BUILTIN_REGULAR       "false", falsecmd },
 #if JOBS
-	{ BUILTIN_REGULAR       "fg"      , fg_bgcmd   },
+	{ BUILTIN_REGULAR       "fg", fg_bgcmd },
 #endif
 #if ENABLE_ASH_GETOPTS
-	{ BUILTIN_REGULAR       "getopts" , getoptscmd },
+	{ BUILTIN_REGULAR       "getopts", getoptscmd },
 #endif
-	{ BUILTIN_NOSPEC        "hash"    , hashcmd    },
-#if ENABLE_ASH_HELP
-	{ BUILTIN_NOSPEC        "help"    , helpcmd    },
-#endif
-#if MAX_HISTORY
-	{ BUILTIN_NOSPEC        "history" , historycmd },
+	{ BUILTIN_NOSPEC        "hash", hashcmd },
+#if !ENABLE_FEATURE_SH_EXTRA_QUIET
+	{ BUILTIN_NOSPEC        "help", helpcmd },
 #endif
 #if JOBS
-	{ BUILTIN_REGULAR       "jobs"    , jobscmd    },
-	{ BUILTIN_REGULAR       "kill"    , killcmd    },
+	{ BUILTIN_REGULAR       "jobs", jobscmd },
+	{ BUILTIN_REGULAR       "kill", killcmd },
 #endif
 #if ENABLE_SH_MATH_SUPPORT
-	{ BUILTIN_NOSPEC        "let"     , letcmd     },
+	{ BUILTIN_NOSPEC        "let", letcmd },
 #endif
-	{ BUILTIN_ASSIGN        "local"   , localcmd   },
+	{ BUILTIN_ASSIGN        "local", localcmd },
 #if ENABLE_ASH_BUILTIN_PRINTF
-	{ BUILTIN_REGULAR       "printf"  , printfcmd  },
+	{ BUILTIN_REGULAR       "printf", printfcmd },
 #endif
-	{ BUILTIN_NOSPEC        "pwd"     , pwdcmd     },
-	{ BUILTIN_REGULAR       "read"    , readcmd    },
-	{ BUILTIN_SPEC_REG_ASSG "readonly", exportcmd  },
-	{ BUILTIN_SPEC_REG      "return"  , returncmd  },
-	{ BUILTIN_SPEC_REG      "set"     , setcmd     },
-	{ BUILTIN_SPEC_REG      "shift"   , shiftcmd   },
-#if ENABLE_ASH_BASH_COMPAT
-	{ BUILTIN_SPEC_REG      "source"  , dotcmd     },
-#endif
+	{ BUILTIN_NOSPEC        "pwd", pwdcmd },
+	{ BUILTIN_REGULAR       "read", readcmd },
+	{ BUILTIN_SPEC_REG_ASSG "readonly", exportcmd },
+	{ BUILTIN_SPEC_REG      "return", returncmd },
+	{ BUILTIN_SPEC_REG      "set", setcmd },
+	{ BUILTIN_SPEC_REG      "shift", shiftcmd },
+	{ BUILTIN_SPEC_REG      "source", dotcmd },
 #if ENABLE_ASH_BUILTIN_TEST
-	{ BUILTIN_REGULAR       "test"    , testcmd    },
+	{ BUILTIN_REGULAR       "test", testcmd },
 #endif
-	{ BUILTIN_SPEC_REG      "times"   , timescmd   },
-	{ BUILTIN_SPEC_REG      "trap"    , trapcmd    },
-	{ BUILTIN_REGULAR       "true"    , truecmd    },
-	{ BUILTIN_NOSPEC        "type"    , typecmd    },
-	{ BUILTIN_NOSPEC        "ulimit"  , ulimitcmd  },
-	{ BUILTIN_REGULAR       "umask"   , umaskcmd   },
+	{ BUILTIN_SPEC_REG      "times", timescmd },
+	{ BUILTIN_SPEC_REG      "trap", trapcmd },
+	{ BUILTIN_REGULAR       "true", truecmd },
+	{ BUILTIN_NOSPEC        "type", typecmd },
+	{ BUILTIN_NOSPEC        "ulimit", ulimitcmd },
+	{ BUILTIN_REGULAR       "umask", umaskcmd },
 #if ENABLE_ASH_ALIAS
-	{ BUILTIN_REGULAR       "unalias" , unaliascmd },
+	{ BUILTIN_REGULAR       "unalias", unaliascmd },
 #endif
-	{ BUILTIN_SPEC_REG      "unset"   , unsetcmd   },
-	{ BUILTIN_REGULAR       "wait"    , waitcmd    },
+	{ BUILTIN_SPEC_REG      "unset", unsetcmd },
+	{ BUILTIN_REGULAR       "wait", waitcmd },
 };
 
 /* Should match the above table! */
@@ -9277,7 +9018,7 @@ evalcommand(union node *cmd, int flags)
 	expredir(cmd->ncmd.redirect);
 	status = redirectsafe(cmd->ncmd.redirect, REDIR_PUSH | REDIR_SAVEFD2);
 
-	path = vpath.var_text;
+	path = vpath.text;
 	for (argp = cmd->ncmd.assign; argp; argp = argp->narg.next) {
 		struct strlist **spp;
 		char *p;
@@ -9290,22 +9031,26 @@ evalcommand(union node *cmd, int flags)
 		 * is present
 		 */
 		p = (*spp)->text;
-		if (varcmp(p, path) == 0)
+		if (varequal(p, path))
 			path = p;
 	}
 
 	/* Print the command if xflag is set. */
 	if (xflag) {
 		int n;
-		const char *p = " %s" + 1;
+		const char *p = " %s";
 
+		p++;
 		fdprintf(preverrout_fd, p, expandstr(ps4val()));
+
 		sp = varlist.list;
 		for (n = 0; n < 2; n++) {
 			while (sp) {
 				fdprintf(preverrout_fd, p, sp->text);
 				sp = sp->next;
-				p = " %s";
+				if (*p == '%') {
+					p--;
+				}
 			}
 			sp = arglist.list;
 		}
@@ -9317,15 +9062,15 @@ evalcommand(union node *cmd, int flags)
 
 	/* Now locate the command. */
 	if (argc) {
+		const char *oldpath;
 		int cmd_flag = DO_ERR;
-#if ENABLE_ASH_CMDCMD
-		const char *oldpath = path + 5;
-#endif
+
 		path += 5;
+		oldpath = path;
 		for (;;) {
 			find_command(argv[0], &cmdentry, cmd_flag, path);
 			if (cmdentry.cmdtype == CMDUNKNOWN) {
-				flush_stdout_stderr();
+				flush_stderr();
 				status = 127;
 				goto bail;
 			}
@@ -9363,14 +9108,12 @@ evalcommand(union node *cmd, int flags)
 
 	/* Execute the command. */
 	switch (cmdentry.cmdtype) {
-	default: {
+	default:
 
 #if ENABLE_FEATURE_SH_NOFORK
-/* (1) BUG: if variables are set, we need to fork, or save/restore them
- *     around run_nofork_applet() call.
- * (2) Should this check also be done in forkshell()?
- *     (perhaps it should, so that "VAR=VAL nofork" at least avoids exec...)
- */
+/* Hmmm... shouldn't it happen somewhere in forkshell() instead?
+ * Why "fork off a child process if necessary" doesn't apply to NOFORK? */
+	{
 		/* find_command() encodes applet_no as (-2 - applet_no) */
 		int applet_no = (- cmdentry.u.index - 2);
 		if (applet_no >= 0 && APPLET_IS_NOFORK(applet_no)) {
@@ -9379,30 +9122,24 @@ evalcommand(union node *cmd, int flags)
 			exitstatus = run_nofork_applet(applet_no, argv);
 			break;
 		}
+	}
 #endif
-		/* Can we avoid forking off? For example, very last command
-		 * in a script or a subshell does not need forking,
-		 * we can just exec it.
-		 */
-		if (!(flags & EV_EXIT) || may_have_traps) {
-			/* No, forking off a child is necessary */
+		/* Fork off a child process if necessary. */
+		if (!(flags & EV_EXIT) || trap[0]) {
 			INT_OFF;
 			jp = makejob(/*cmd,*/ 1);
 			if (forkshell(jp, cmd, FORK_FG) != 0) {
-				/* parent */
 				exitstatus = waitforjob(jp);
 				INT_ON;
 				TRACE(("forked child exited with %d\n", exitstatus));
 				break;
 			}
-			/* child */
 			FORCE_INT_ON;
-			/* fall through to exec'ing external program */
 		}
 		listsetvar(varlist.list, VEXPORT|VSTACK);
 		shellexec(argv, path, cmdentry.u.index);
 		/* NOTREACHED */
-	} /* default */
+
 	case CMDBUILTIN:
 		cmdenviron = varlist.list;
 		if (cmdenviron) {
@@ -9447,7 +9184,7 @@ evalcommand(union node *cmd, int flags)
 		if (evalfun(cmdentry.u.func, argc, argv, flags))
 			goto raise;
 		break;
-	} /* switch */
+	}
 
  out:
 	popredir(/*drop:*/ cmd_is_exec, /*restore:*/ cmd_is_exec);
@@ -9456,7 +9193,7 @@ evalcommand(union node *cmd, int flags)
 		 * '_' in 'vi' command mode during line editing...
 		 * However I implemented that within libedit itself.
 		 */
-		setvar0("_", lastarg);
+		setvar("_", lastarg, 0);
 	}
 	popstackmark(&smark);
 }
@@ -9492,7 +9229,7 @@ evalbltin(const struct builtincmd *cmd, int argc, char **argv)
 static int
 goodname(const char *p)
 {
-	return endofname(p)[0] == '\0';
+	return !*endofname(p);
 }
 
 
@@ -9641,25 +9378,13 @@ preadfd(void)
 	g_parsefile->next_to_pgetc = buf;
 #if ENABLE_FEATURE_EDITING
  retry:
-	if (!iflag || g_parsefile->pf_fd != STDIN_FILENO)
-		nr = nonblock_immune_read(g_parsefile->pf_fd, buf, IBUFSIZ - 1);
+	if (!iflag || g_parsefile->fd != STDIN_FILENO)
+		nr = nonblock_safe_read(g_parsefile->fd, buf, BUFSIZ - 1);
 	else {
-		int timeout = -1;
-# if ENABLE_ASH_IDLE_TIMEOUT
-		if (iflag) {
-			const char *tmout_var = lookupvar("TMOUT");
-			if (tmout_var) {
-				timeout = atoi(tmout_var) * 1000;
-				if (timeout <= 0)
-					timeout = -1;
-			}
-		}
-# endif
-# if ENABLE_FEATURE_TAB_COMPLETION
+#if ENABLE_FEATURE_TAB_COMPLETION
 		line_input_state->path_lookup = pathval();
-# endif
-		reinit_unicode_for_ash();
-		nr = read_line_input(line_input_state, cmdedit_prompt, buf, IBUFSIZ, timeout);
+#endif
+		nr = read_line_input(cmdedit_prompt, buf, BUFSIZ, line_input_state);
 		if (nr == 0) {
 			/* Ctrl+C pressed */
 			if (trap[SIGINT]) {
@@ -9670,24 +9395,17 @@ preadfd(void)
 			}
 			goto retry;
 		}
-		if (nr < 0) {
-			if (errno == 0) {
-				/* Ctrl+D pressed */
-				nr = 0;
-			}
-# if ENABLE_ASH_IDLE_TIMEOUT
-			else if (errno == EAGAIN && timeout > 0) {
-				puts("\007timed out waiting for input: auto-logout");
-				exitshell();
-			}
-# endif
+		if (nr < 0 && errno == 0) {
+			/* Ctrl+D pressed */
+			nr = 0;
 		}
 	}
 #else
-	nr = nonblock_immune_read(g_parsefile->pf_fd, buf, IBUFSIZ - 1);
+	nr = nonblock_safe_read(g_parsefile->fd, buf, BUFSIZ - 1);
 #endif
 
-#if 0 /* disabled: nonblock_immune_read() handles this problem */
+#if 0
+/* nonblock_safe_read() handles this problem */
 	if (nr < 0) {
 		if (parsefile->fd == 0 && errno == EWOULDBLOCK) {
 			int flags = fcntl(0, F_GETFL);
@@ -9716,6 +9434,12 @@ preadfd(void)
  */
 //#define pgetc_debug(...) bb_error_msg(__VA_ARGS__)
 #define pgetc_debug(...) ((void)0)
+/*
+ * NB: due to SIT(c) internals (syntax_index_table[] vector),
+ * pgetc() and related functions must return chars SIGN-EXTENDED into ints,
+ * not zero-extended. Seems fragile to me. Affects only !USE_SIT_FUNCTION case,
+ * so we can fix it by ditching !USE_SIT_FUNCTION if Unicode requires that.
+ */
 static int
 preadbuffer(void)
 {
@@ -9816,12 +9540,12 @@ preadbuffer(void)
 			g_parsefile->left_in_line,
 			g_parsefile->next_to_pgetc,
 			g_parsefile->next_to_pgetc);
-	return (unsigned char)*g_parsefile->next_to_pgetc++;
+	return signed_char2int(*g_parsefile->next_to_pgetc++);
 }
 
 #define pgetc_as_macro() \
 	(--g_parsefile->left_in_line >= 0 \
-	? (unsigned char)*g_parsefile->next_to_pgetc++ \
+	? signed_char2int(*g_parsefile->next_to_pgetc++) \
 	: preadbuffer() \
 	)
 
@@ -9836,14 +9560,17 @@ pgetc(void)
 }
 
 #if ENABLE_ASH_OPTIMIZE_FOR_SIZE
-# define pgetc_fast() pgetc()
+#define pgetc_fast() pgetc()
 #else
-# define pgetc_fast() pgetc_as_macro()
+#define pgetc_fast() pgetc_as_macro()
 #endif
 
+/*
+ * Same as pgetc(), but ignores PEOA.
+ */
 #if ENABLE_ASH_ALIAS
 static int
-pgetc_without_PEOA(void)
+pgetc2(void)
 {
 	int c;
 	do {
@@ -9856,7 +9583,7 @@ pgetc_without_PEOA(void)
 	return c;
 }
 #else
-# define pgetc_without_PEOA() pgetc()
+#define pgetc2() pgetc()
 #endif
 
 /*
@@ -9870,7 +9597,7 @@ pfgets(char *line, int len)
 	int c;
 
 	while (--nleft > 0) {
-		c = pgetc_without_PEOA();
+		c = pgetc2();
 		if (c == PEOF) {
 			if (p == line)
 				return NULL;
@@ -9910,7 +9637,7 @@ pushfile(void)
 
 	pf = ckzalloc(sizeof(*pf));
 	pf->prev = g_parsefile;
-	pf->pf_fd = -1;
+	pf->fd = -1;
 	/*pf->strpush = NULL; - ckzalloc did it */
 	/*pf->basestrpush.prev = NULL;*/
 	g_parsefile = pf;
@@ -9922,8 +9649,8 @@ popfile(void)
 	struct parsefile *pf = g_parsefile;
 
 	INT_OFF;
-	if (pf->pf_fd >= 0)
-		close(pf->pf_fd);
+	if (pf->fd >= 0)
+		close(pf->fd);
 	free(pf->buf);
 	while (pf->strpush)
 		popstring();
@@ -9950,9 +9677,9 @@ static void
 closescript(void)
 {
 	popallfiles();
-	if (g_parsefile->pf_fd > 0) {
-		close(g_parsefile->pf_fd);
-		g_parsefile->pf_fd = 0;
+	if (g_parsefile->fd > 0) {
+		close(g_parsefile->fd);
+		g_parsefile->fd = 0;
 	}
 }
 
@@ -9968,7 +9695,7 @@ setinputfd(int fd, int push)
 		pushfile();
 		g_parsefile->buf = NULL;
 	}
-	g_parsefile->pf_fd = fd;
+	g_parsefile->fd = fd;
 	if (g_parsefile->buf == NULL)
 		g_parsefile->buf = ckmalloc(IBUFSIZ);
 	g_parsefile->left_in_buffer = 0;
@@ -10029,8 +9756,10 @@ setinputstring(char *string)
 
 #if ENABLE_ASH_MAIL
 
-/* Hash of mtimes of mailboxes */
-static unsigned mailtime_hash;
+#define MAXMBOXES 10
+
+/* times of mailboxes */
+static time_t mailtime[MAXMBOXES];
 /* Set if MAIL or MAILPATH is changed. */
 static smallint mail_var_path_changed;
 
@@ -10046,14 +9775,13 @@ chkmail(void)
 	const char *mpath;
 	char *p;
 	char *q;
-	unsigned new_hash;
+	time_t *mtp;
 	struct stackmark smark;
 	struct stat statb;
 
 	setstackmark(&smark);
 	mpath = mpathset() ? mpathval() : mailval();
-	new_hash = 0;
-	for (;;) {
+	for (mtp = mailtime; mtp < mailtime + MAXMBOXES; mtp++) {
 		p = path_advance(&mpath, nullstr);
 		if (p == NULL)
 			break;
@@ -10067,15 +9795,16 @@ chkmail(void)
 #endif
 		q[-1] = '\0';                   /* delete trailing '/' */
 		if (stat(p, &statb) < 0) {
+			*mtp = 0;
 			continue;
 		}
-		/* Very simplistic "hash": just a sum of all mtimes */
-		new_hash += (unsigned)statb.st_mtime;
-	}
-	if (!mail_var_path_changed && mailtime_hash != new_hash) {
-		if (mailtime_hash != 0)
-			out2str("you have mail\n");
-		mailtime_hash = new_hash;
+		if (!mail_var_path_changed && statb.st_mtime != *mtp) {
+			fprintf(
+				stderr, snlfmt,
+				pathopt ? pathopt : "you have mail"
+			);
+		}
+		*mtp = statb.st_mtime;
 	}
 	mail_var_path_changed = 0;
 	popstackmark(&smark);
@@ -10204,7 +9933,7 @@ options(int cmdline)
 					else if (*argptr == NULL)
 						setparam(argptr);
 				}
-				break;    /* "-" or "--" terminates options */
+				break;    /* "-" or  "--" terminates options */
 			}
 		}
 		/* first char was + or - */
@@ -10306,10 +10035,10 @@ setcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 
 	if (!argv[1])
 		return showvars(nullstr, 0, VUNSET);
-
 	INT_OFF;
-	retval = options(/*cmdline:*/ 0);
-	if (retval == 0) { /* if no parse error... */
+	retval = 1;
+	if (!options(0)) { /* if no parse error... */
+		retval = 0;
 		optschanged();
 		if (*argptr != NULL) {
 			setparam(argptr);
@@ -10323,18 +10052,34 @@ setcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 static void FAST_FUNC
 change_random(const char *value)
 {
-	uint32_t t;
+	/* Galois LFSR parameter */
+	/* Taps at 32 31 29 1: */
+	enum { MASK = 0x8000000b };
+	/* Another example - taps at 32 31 30 10: */
+	/* MASK = 0x00400007 */
 
 	if (value == NULL) {
 		/* "get", generate */
-		t = next_random(&random_gen);
+		uint32_t t;
+
+		/* LCG has period of 2^32 and alternating lowest bit */
+		random_LCG = 1664525 * random_LCG + 1013904223;
+		/* Galois LFSR has period of 2^32-1 = 3 * 5 * 17 * 257 * 65537 */
+		t = (random_galois_LFSR << 1);
+		if (random_galois_LFSR < 0) /* if we just shifted 1 out of msb... */
+			t ^= MASK;
+		random_galois_LFSR = t;
+		/* Both are weak, combining them gives better randomness
+		 * and ~2^64 period. & 0x7fff is probably bash compat
+		 * for $RANDOM range. Combining with subtraction is
+		 * just for fun. + and ^ would work equally well. */
+		t = (t - random_LCG) & 0x7fff;
 		/* set without recursion */
-		setvar(vrandom.var_text, utoa(t), VNOFUNC);
+		setvar(vrandom.text, utoa(t), VNOFUNC);
 		vrandom.flags &= ~VNOFUNC;
 	} else {
 		/* set/reset */
-		t = strtoul(value, NULL, 10);
-		INIT_RANDOM_T(&random_gen, (t ? t : 1), t);
+		random_galois_LFSR = random_LCG = strtoul(value, NULL, 10);
 	}
 }
 #endif
@@ -10347,10 +10092,8 @@ getopts(char *optstr, char *optvar, char **optfirst, int *param_optind, int *opt
 	char c = '?';
 	int done = 0;
 	int err = 0;
-	char sbuf[2];
+	char s[12];
 	char **optnext;
-
-	sbuf[1] = '\0';
 
 	if (*param_optind < 1)
 		return 1;
@@ -10378,9 +10121,9 @@ getopts(char *optstr, char *optvar, char **optfirst, int *param_optind, int *opt
 	for (q = optstr; *q != c;) {
 		if (*q == '\0') {
 			if (optstr[0] == ':') {
-				sbuf[0] = c;
-				/*sbuf[1] = '\0'; - already is */
-				err |= setvarsafe("OPTARG", sbuf, 0);
+				s[0] = c;
+				s[1] = '\0';
+				err |= setvarsafe("OPTARG", s, 0);
 			} else {
 				fprintf(stderr, "Illegal option -%c\n", c);
 				unsetvar("OPTARG");
@@ -10395,9 +10138,9 @@ getopts(char *optstr, char *optvar, char **optfirst, int *param_optind, int *opt
 	if (*++q == ':') {
 		if (*p == '\0' && (p = *optnext) == NULL) {
 			if (optstr[0] == ':') {
-				sbuf[0] = c;
-				/*sbuf[1] = '\0'; - already is */
-				err |= setvarsafe("OPTARG", sbuf, 0);
+				s[0] = c;
+				s[1] = '\0';
+				err |= setvarsafe("OPTARG", s, 0);
 				c = ':';
 			} else {
 				fprintf(stderr, "No arg for -%c option\n", c);
@@ -10416,10 +10159,11 @@ getopts(char *optstr, char *optvar, char **optfirst, int *param_optind, int *opt
  out:
 	*optoff = p ? p - *(optnext - 1) : -1;
 	*param_optind = optnext - optfirst + 1;
-	err |= setvarsafe("OPTIND", itoa(*param_optind), VNOFUNC);
-	sbuf[0] = c;
-	/*sbuf[1] = '\0'; - already is */
-	err |= setvarsafe(optvar, sbuf, 0);
+	fmtstr(s, sizeof(s), "%d", *param_optind);
+	err |= setvarsafe("OPTIND", s, VNOFUNC);
+	s[0] = c;
+	s[1] = '\0';
+	err |= setvarsafe(optvar, s, 0);
 	if (err) {
 		*param_optind = 1;
 		*optoff = -1;
@@ -10472,6 +10216,7 @@ struct heredoc {
 };
 
 static smallint tokpushback;           /* last token pushed back */
+static smallint parsebackquote;        /* nonzero if we are inside backquotes */
 static smallint quoteflag;             /* set if (part of) last token was quoted */
 static token_id_t lasttoken;           /* last token read (integer id Txxx) */
 static struct heredoc *heredoclist;    /* list of here documents to read */
@@ -10480,16 +10225,7 @@ static struct nodelist *backquotelist;
 static union node *redirnode;
 static struct heredoc *heredoc;
 
-static const char *
-tokname(char *buf, int tok)
-{
-	if (tok < TSEMI)
-		return tokname_array[tok] + 1;
-	sprintf(buf, "\"%s\"", tokname_array[tok] + 1);
-	return buf;
-}
-
-/* raise_error_unexpected_syntax:
+/*
  * Called when an unexpected token is read during the parse.  The argument
  * is the token that is expected, or -1 if more than one type of token can
  * occur at this point.
@@ -10499,12 +10235,11 @@ static void
 raise_error_unexpected_syntax(int token)
 {
 	char msg[64];
-	char buf[16];
 	int l;
 
-	l = sprintf(msg, "unexpected %s", tokname(buf, lasttoken));
+	l = sprintf(msg, "unexpected %s", tokname(lasttoken));
 	if (token >= 0)
-		sprintf(msg + l, " (expecting %s)", tokname(buf, token));
+		sprintf(msg + l, " (expecting %s)", tokname(token));
 	raise_error_syntax(msg);
 	/* NOTREACHED */
 }
@@ -10516,7 +10251,7 @@ static union node *andor(void);
 static union node *pipeline(void);
 static union node *parse_command(void);
 static void parseheredoc(void);
-static char nexttoken_ends_list(void);
+static char peektoken(void);
 static int readtoken(void);
 
 static union node *
@@ -10526,7 +10261,7 @@ list(int nlflag)
 	int tok;
 
 	checkkwd = CHKNL | CHKKWD | CHKALIAS;
-	if (nlflag == 2 && nexttoken_ends_list())
+	if (nlflag == 2 && peektoken())
 		return NULL;
 	n1 = NULL;
 	for (;;) {
@@ -10568,15 +10303,8 @@ list(int nlflag)
 				tokpushback = 1;
 			}
 			checkkwd = CHKNL | CHKKWD | CHKALIAS;
-			if (nexttoken_ends_list()) {
-				/* Testcase: "<<EOF; then <W".
-				 * It used to segfault w/o this check:
-				 */
-				if (heredoclist) {
-					raise_error_unexpected_syntax(-1);
-				}
+			if (peektoken())
 				return n1;
-			}
 			break;
 		case TEOF:
 			if (heredoclist)
@@ -10703,14 +10431,16 @@ fixredir(union node *n, const char *text, int err)
 static int
 noexpand(const char *text)
 {
-	unsigned char c;
+	const char *p;
+	char c;
 
-	while ((c = *text++) != '\0') {
+	p = text;
+	while ((c = *p++) != '\0') {
 		if (c == CTLQUOTEMARK)
 			continue;
 		if (c == CTLESC)
-			text++;
-		else if (SIT(c, BASESYNTAX) == CCTL)
+			p++;
+		else if (SIT((signed char)c, BASESYNTAX) == CCTL)
 			return 0;
 	}
 	return 1;
@@ -10899,7 +10629,7 @@ parse_command(void)
 		n1->nbinary.ch1 = list(0);
 		got = readtoken();
 		if (got != TDO) {
-			TRACE(("expecting DO got '%s' %s\n", tokname_array[got] + 1,
+			TRACE(("expecting DO got %s %s\n", tokname(got),
 					got == TWORD ? wordtext : ""));
 			raise_error_unexpected_syntax(TDO);
 		}
@@ -11095,7 +10825,7 @@ static int decode_dollar_squote(void)
  * If eofmark is NULL, read a word or a redirection symbol.  If eofmark
  * is not NULL, read a here document.  In the latter case, eofmark is the
  * word which marks the end of the document and striptabs is true if
- * leading tabs should be stripped from the document.  The argument c
+ * leading tabs should be stripped from the document.  The argument firstc
  * is the first character of the input token or document.
  *
  * Because C does not have internal subroutines, I have simulated them
@@ -11109,10 +10839,10 @@ static int decode_dollar_squote(void)
 #define PARSEBACKQNEW() {oldstyle = 0; goto parsebackq; parsebackq_newreturn:;}
 #define PARSEARITH()    {goto parsearith; parsearith_return:;}
 static int
-readtoken1(int c, int syntax, char *eofmark, int striptabs)
+readtoken1(int firstc, int syntax, char *eofmark, int striptabs)
 {
 	/* NB: syntax parameter fits into smallint */
-	/* c parameter is an unsigned char or PEOF or PEOA */
+	int c = firstc;
 	char *out;
 	int len;
 	char line[EOFMARKLEN + 1];
@@ -11131,9 +10861,23 @@ readtoken1(int c, int syntax, char *eofmark, int striptabs)
 
 	IF_ASH_BASH_COMPAT(smallint bash_dollar_squote = 0;)
 
+#if __GNUC__
+	/* Avoid longjmp clobbering */
+	(void) &out;
+	(void) &quotef;
+	(void) &dblquote;
+	(void) &varnest;
+	(void) &arinest;
+	(void) &parenlevel;
+	(void) &dqvarnest;
+	(void) &oldstyle;
+	(void) &prevsyntax;
+	(void) &syntax;
+#endif
 	startlinno = g_parsefile->linno;
 	bqlist = NULL;
 	quotef = 0;
+	oldstyle = 0;
 	prevsyntax = 0;
 #if ENABLE_ASH_EXPAND_PRMT
 	pssyntax = (syntax == PSSYNTAX);
@@ -11149,156 +10893,167 @@ readtoken1(int c, int syntax, char *eofmark, int striptabs)
 	STARTSTACKSTR(out);
  loop:
 	/* For each line, until end of word */
-	CHECKEND();     /* set c to PEOF if at end of here document */
-	for (;;) {      /* until end of line or end of word */
-		CHECKSTRSPACE(4, out);  /* permit 4 calls to USTPUTC */
-		switch (SIT(c, syntax)) {
-		case CNL:       /* '\n' */
-			if (syntax == BASESYNTAX)
-				goto endword;   /* exit outer loop */
-			USTPUTC(c, out);
-			g_parsefile->linno++;
-			setprompt_if(doprompt, 2);
-			c = pgetc();
-			goto loop;              /* continue outer loop */
-		case CWORD:
-			USTPUTC(c, out);
-			break;
-		case CCTL:
-			if (eofmark == NULL || dblquote)
-				USTPUTC(CTLESC, out);
+	{
+		CHECKEND();     /* set c to PEOF if at end of here document */
+		for (;;) {      /* until end of line or end of word */
+			CHECKSTRSPACE(4, out);  /* permit 4 calls to USTPUTC */
+			switch (SIT(c, syntax)) {
+			case CNL:       /* '\n' */
+				if (syntax == BASESYNTAX)
+					goto endword;   /* exit outer loop */
+				USTPUTC(c, out);
+				g_parsefile->linno++;
+				if (doprompt)
+					setprompt(2);
+				c = pgetc();
+				goto loop;              /* continue outer loop */
+			case CWORD:
+				USTPUTC(c, out);
+				break;
+			case CCTL:
+				if (eofmark == NULL || dblquote)
+					USTPUTC(CTLESC, out);
 #if ENABLE_ASH_BASH_COMPAT
-			if (c == '\\' && bash_dollar_squote) {
-				c = decode_dollar_squote();
-				if (c & 0x100) {
-					USTPUTC('\\', out);
-					c = (unsigned char)c;
+				if (c == '\\' && bash_dollar_squote) {
+					c = decode_dollar_squote();
+					if (c & 0x100) {
+						USTPUTC('\\', out);
+						c = (unsigned char)c;
+					}
 				}
-			}
 #endif
-			USTPUTC(c, out);
-			break;
-		case CBACK:     /* backslash */
-			c = pgetc_without_PEOA();
-			if (c == PEOF) {
-				USTPUTC(CTLESC, out);
-				USTPUTC('\\', out);
-				pungetc();
-			} else if (c == '\n') {
-				setprompt_if(doprompt, 2);
-			} else {
-#if ENABLE_ASH_EXPAND_PRMT
-				if (c == '$' && pssyntax) {
+				USTPUTC(c, out);
+				break;
+			case CBACK:     /* backslash */
+				c = pgetc2();
+				if (c == PEOF) {
 					USTPUTC(CTLESC, out);
 					USTPUTC('\\', out);
-				}
-#endif
-				/* Backslash is retained if we are in "str" and next char isn't special */
-				if (dblquote
-				 && c != '\\'
-				 && c != '`'
-				 && c != '$'
-				 && (c != '"' || eofmark != NULL)
-				) {
-					USTPUTC('\\', out);
-				}
-				USTPUTC(CTLESC, out);
-				USTPUTC(c, out);
-				quotef = 1;
-			}
-			break;
-		case CSQUOTE:
-			syntax = SQSYNTAX;
- quotemark:
-			if (eofmark == NULL) {
-				USTPUTC(CTLQUOTEMARK, out);
-			}
-			break;
-		case CDQUOTE:
-			syntax = DQSYNTAX;
-			dblquote = 1;
-			goto quotemark;
-		case CENDQUOTE:
-			IF_ASH_BASH_COMPAT(bash_dollar_squote = 0;)
-			if (eofmark != NULL && varnest == 0) {
-				USTPUTC(c, out);
-			} else {
-				if (dqvarnest == 0) {
-					syntax = BASESYNTAX;
-					dblquote = 0;
-				}
-				quotef = 1;
-				goto quotemark;
-			}
-			break;
-		case CVAR:      /* '$' */
-			PARSESUB();             /* parse substitution */
-			break;
-		case CENDVAR:   /* '}' */
-			if (varnest > 0) {
-				varnest--;
-				if (dqvarnest > 0) {
-					dqvarnest--;
-				}
-				c = CTLENDVAR;
-			}
-			USTPUTC(c, out);
-			break;
-#if ENABLE_SH_MATH_SUPPORT
-		case CLP:       /* '(' in arithmetic */
-			parenlevel++;
-			USTPUTC(c, out);
-			break;
-		case CRP:       /* ')' in arithmetic */
-			if (parenlevel > 0) {
-				parenlevel--;
-			} else {
-				if (pgetc() == ')') {
-					c = CTLENDARI;
-					if (--arinest == 0) {
-						syntax = prevsyntax;
-					}
+					pungetc();
+				} else if (c == '\n') {
+					if (doprompt)
+						setprompt(2);
 				} else {
-					/*
-					 * unbalanced parens
-					 * (don't 2nd guess - no error)
-					 */
-					pungetc();
-				}
-			}
-			USTPUTC(c, out);
-			break;
+#if ENABLE_ASH_EXPAND_PRMT
+					if (c == '$' && pssyntax) {
+						USTPUTC(CTLESC, out);
+						USTPUTC('\\', out);
+					}
 #endif
-		case CBQUOTE:   /* '`' */
-			PARSEBACKQOLD();
-			break;
-		case CENDFILE:
-			goto endword;           /* exit outer loop */
-		case CIGN:
-			break;
-		default:
-			if (varnest == 0) {
-#if ENABLE_ASH_BASH_COMPAT
-				if (c == '&') {
-					if (pgetc() == '>')
-						c = 0x100 + '>'; /* flag &> */
-					pungetc();
+					if (dblquote &&	c != '\\'
+					 && c != '`' &&	c != '$'
+					 && (c != '"' || eofmark != NULL)
+					) {
+						USTPUTC(CTLESC, out);
+						USTPUTC('\\', out);
+					}
+					if (SIT(c, SQSYNTAX) == CCTL)
+						USTPUTC(CTLESC, out);
+					USTPUTC(c, out);
+					quotef = 1;
 				}
-#endif
-				goto endword;   /* exit outer loop */
-			}
-			IF_ASH_ALIAS(if (c != PEOA))
+				break;
+			case CSQUOTE:
+				syntax = SQSYNTAX;
+ quotemark:
+				if (eofmark == NULL) {
+					USTPUTC(CTLQUOTEMARK, out);
+				}
+				break;
+			case CDQUOTE:
+				syntax = DQSYNTAX;
+				dblquote = 1;
+				goto quotemark;
+			case CENDQUOTE:
+				IF_ASH_BASH_COMPAT(bash_dollar_squote = 0;)
+				if (eofmark != NULL && arinest == 0
+				 && varnest == 0
+				) {
+					USTPUTC(c, out);
+				} else {
+					if (dqvarnest == 0) {
+						syntax = BASESYNTAX;
+						dblquote = 0;
+					}
+					quotef = 1;
+					goto quotemark;
+				}
+				break;
+			case CVAR:      /* '$' */
+				PARSESUB();             /* parse substitution */
+				break;
+			case CENDVAR:   /* '}' */
+				if (varnest > 0) {
+					varnest--;
+					if (dqvarnest > 0) {
+						dqvarnest--;
+					}
+					USTPUTC(CTLENDVAR, out);
+				} else {
+					USTPUTC(c, out);
+				}
+				break;
+#if ENABLE_SH_MATH_SUPPORT
+			case CLP:       /* '(' in arithmetic */
+				parenlevel++;
 				USTPUTC(c, out);
-		}
-		c = pgetc_fast();
-	} /* for (;;) */
- endword:
+				break;
+			case CRP:       /* ')' in arithmetic */
+				if (parenlevel > 0) {
+					USTPUTC(c, out);
+					--parenlevel;
+				} else {
+					if (pgetc() == ')') {
+						if (--arinest == 0) {
+							USTPUTC(CTLENDARI, out);
+							syntax = prevsyntax;
+							dblquote = (syntax == DQSYNTAX);
+						} else
+							USTPUTC(')', out);
+					} else {
+						/*
+						 * unbalanced parens
+						 *  (don't 2nd guess - no error)
+						 */
+						pungetc();
+						USTPUTC(')', out);
+					}
+				}
+				break;
+#endif
+			case CBQUOTE:   /* '`' */
+				PARSEBACKQOLD();
+				break;
+			case CENDFILE:
+				goto endword;           /* exit outer loop */
+			case CIGN:
+				break;
+			default:
+				if (varnest == 0) {
+#if ENABLE_ASH_BASH_COMPAT
+					if (c == '&') {
+						if (pgetc() == '>')
+							c = 0x100 + '>'; /* flag &> */
+						pungetc();
+					}
+#endif
+					goto endword;   /* exit outer loop */
+				}
+#if ENABLE_ASH_ALIAS
+				if (c != PEOA)
+#endif
+					USTPUTC(c, out);
 
+			}
+			c = pgetc_fast();
+		} /* for (;;) */
+	}
+ endword:
 #if ENABLE_SH_MATH_SUPPORT
 	if (syntax == ARISYNTAX)
 		raise_error_syntax("missing '))'");
 #endif
-	if (syntax != BASESYNTAX && eofmark == NULL)
+	if (syntax != BASESYNTAX && !parsebackquote && eofmark == NULL)
 		raise_error_syntax("unterminated quoted string");
 	if (varnest != 0) {
 		startlinno = g_parsefile->linno;
@@ -11338,12 +11093,13 @@ readtoken1(int c, int syntax, char *eofmark, int striptabs)
 checkend: {
 	if (eofmark) {
 #if ENABLE_ASH_ALIAS
-		if (c == PEOA)
-			c = pgetc_without_PEOA();
+		if (c == PEOA) {
+			c = pgetc2();
+		}
 #endif
 		if (striptabs) {
 			while (c == '\t') {
-				c = pgetc_without_PEOA();
+				c = pgetc2();
 			}
 		}
 		if (c == *eofmark) {
@@ -11451,12 +11207,14 @@ parseredir: {
 	(((unsigned)(c) - 33 < 32) \
 			&& ((0xc1ff920dU >> ((unsigned)(c) - 33)) & 1))
 parsesub: {
-	unsigned char subtype;
+	int subtype;
 	int typeloc;
 	int flags;
+	char *p;
+	static const char types[] ALIGN1 = "}-+?=";
 
 	c = pgetc();
-	if (c > 255 /* PEOA or PEOF */
+	if (c <= PEOA_OR_PEOF
 	 || (c != '(' && c != '{' && !is_name(c) && !is_special(c))
 	) {
 #if ENABLE_ASH_BASH_COMPAT
@@ -11466,8 +11224,7 @@ parsesub: {
 #endif
 			USTPUTC('$', out);
 		pungetc();
-	} else if (c == '(') {
-		/* $(command) or $((arith)) */
+	} else if (c == '(') {  /* $(command) or $((arith)) */
 		if (pgetc() == '(') {
 #if ENABLE_SH_MATH_SUPPORT
 			PARSEARITH();
@@ -11479,7 +11236,6 @@ parsesub: {
 			PARSEBACKQNEW();
 		}
 	} else {
-		/* $VAR, $<specialchar>, ${...}, or PEOA/PEOF */
 		USTPUTC(CTLVAR, out);
 		typeloc = out - (char *)stackblock();
 		USTPUTC(VSNORMAL, out);
@@ -11489,96 +11245,82 @@ parsesub: {
 			if (c == '#') {
 				c = pgetc();
 				if (c == '}')
-					c = '#'; /* ${#} - same as $# */
+					c = '#';
 				else
-					subtype = VSLENGTH; /* ${#VAR} */
-			} else {
+					subtype = VSLENGTH;
+			} else
 				subtype = 0;
-			}
 		}
-		if (c <= 255 /* not PEOA or PEOF */ && is_name(c)) {
-			/* $[{[#]]NAME[}] */
+		if (c > PEOA_OR_PEOF && is_name(c)) {
 			do {
 				STPUTC(c, out);
 				c = pgetc();
-			} while (c <= 255 /* not PEOA or PEOF */ && is_in_name(c));
+			} while (c > PEOA_OR_PEOF && is_in_name(c));
 		} else if (isdigit(c)) {
-			/* $[{[#]]NUM[}] */
 			do {
 				STPUTC(c, out);
 				c = pgetc();
 			} while (isdigit(c));
 		} else if (is_special(c)) {
-			/* $[{[#]]<specialchar>[}] */
 			USTPUTC(c, out);
 			c = pgetc();
 		} else {
  badsub:
 			raise_error_syntax("bad substitution");
 		}
-		if (c != '}' && subtype == VSLENGTH) {
-			/* ${#VAR didn't end with } */
-			goto badsub;
-		}
 
 		STPUTC('=', out);
 		flags = 0;
 		if (subtype == 0) {
-			/* ${VAR...} but not $VAR or ${#VAR} */
-			/* c == first char after VAR */
 			switch (c) {
 			case ':':
 				c = pgetc();
 #if ENABLE_ASH_BASH_COMPAT
 				if (c == ':' || c == '$' || isdigit(c)) {
-//TODO: support more general format ${v:EXPR:EXPR},
-// where EXPR follows $(()) rules
-					subtype = VSSUBSTR;
 					pungetc();
-					break; /* "goto do_pungetc" is bigger (!) */
+					subtype = VSSUBSTR;
+					break;
 				}
 #endif
 				flags = VSNUL;
 				/*FALLTHROUGH*/
-			default: {
-				static const char types[] ALIGN1 = "}-+?=";
-				const char *p = strchr(types, c);
+			default:
+				p = strchr(types, c);
 				if (p == NULL)
 					goto badsub;
 				subtype = p - types + VSNORMAL;
 				break;
-			}
 			case '%':
 			case '#': {
 				int cc = c;
-				subtype = (c == '#' ? VSTRIMLEFT : VSTRIMRIGHT);
+				subtype = c == '#' ? VSTRIMLEFT : VSTRIMRIGHT;
 				c = pgetc();
-				if (c != cc)
-					goto do_pungetc;
-				subtype++;
+				if (c == cc)
+					subtype++;
+				else
+					pungetc();
 				break;
 			}
 #if ENABLE_ASH_BASH_COMPAT
 			case '/':
-				/* ${v/[/]pattern/repl} */
-//TODO: encode pattern and repl separately.
-// Currently ${v/$var_with_slash/repl} is horribly broken
 				subtype = VSREPLACE;
 				c = pgetc();
-				if (c != '/')
-					goto do_pungetc;
-				subtype++; /* VSREPLACEALL */
+				if (c == '/')
+					subtype++; /* VSREPLACEALL */
+				else
+					pungetc();
 				break;
 #endif
 			}
 		} else {
- do_pungetc:
 			pungetc();
 		}
-		((unsigned char *)stackblock())[typeloc] = subtype | flags;
+		if (dblquote || arinest)
+			flags |= VSQUOTE;
+		*((char *)stackblock() + typeloc) = subtype | flags;
 		if (subtype != VSNORMAL) {
 			varnest++;
-			if (dblquote) {
+			if (dblquote || arinest) {
 				dqvarnest++;
 			}
 		}
@@ -11594,31 +11336,49 @@ parsesub: {
  */
 parsebackq: {
 	struct nodelist **nlpp;
+	smallint savepbq;
 	union node *n;
-	char *str;
+	char *volatile str;
+	struct jmploc jmploc;
+	struct jmploc *volatile savehandler;
 	size_t savelen;
 	smallint saveprompt = 0;
 
+#ifdef __GNUC__
+	(void) &saveprompt;
+#endif
+	savepbq = parsebackquote;
+	if (setjmp(jmploc.loc)) {
+		free(str);
+		parsebackquote = 0;
+		exception_handler = savehandler;
+		longjmp(exception_handler->loc, 1);
+	}
+	INT_OFF;
 	str = NULL;
 	savelen = out - (char *)stackblock();
 	if (savelen > 0) {
-		str = alloca(savelen);
+		str = ckmalloc(savelen);
 		memcpy(str, stackblock(), savelen);
 	}
+	savehandler = exception_handler;
+	exception_handler = &jmploc;
+	INT_ON;
 	if (oldstyle) {
 		/* We must read until the closing backquote, giving special
-		 * treatment to some slashes, and then push the string and
-		 * reread it as input, interpreting it normally.
-		 */
+		   treatment to some slashes, and then push the string and
+		   reread it as input, interpreting it normally.  */
 		char *pout;
+		int pc;
 		size_t psavelen;
 		char *pstr;
 
+
 		STARTSTACKSTR(pout);
 		for (;;) {
-			int pc;
-
-			setprompt_if(needprompt, 2);
+			if (needprompt) {
+				setprompt(2);
+			}
 			pc = pgetc();
 			switch (pc) {
 			case '`':
@@ -11628,7 +11388,8 @@ parsebackq: {
 				pc = pgetc();
 				if (pc == '\n') {
 					g_parsefile->linno++;
-					setprompt_if(doprompt, 2);
+					if (doprompt)
+						setprompt(2);
 					/*
 					 * If eating a newline, avoid putting
 					 * the newline into the new character
@@ -11638,17 +11399,17 @@ parsebackq: {
 					continue;
 				}
 				if (pc != '\\' && pc != '`' && pc != '$'
-				 && (!dblquote || pc != '"')
-				) {
+				 && (!dblquote || pc != '"'))
 					STPUTC('\\', pout);
-				}
-				if (pc <= 255 /* not PEOA or PEOF */) {
+				if (pc > PEOA_OR_PEOF) {
 					break;
 				}
 				/* fall through */
 
 			case PEOF:
-			IF_ASH_ALIAS(case PEOA:)
+#if ENABLE_ASH_ALIAS
+			case PEOA:
+#endif
 				startlinno = g_parsefile->linno;
 				raise_error_syntax("EOF in backquote substitution");
 
@@ -11675,6 +11436,7 @@ parsebackq: {
 		nlpp = &(*nlpp)->next;
 	*nlpp = stzalloc(sizeof(**nlpp));
 	/* (*nlpp)->next = NULL; - stzalloc did it */
+	parsebackquote = oldstyle;
 
 	if (oldstyle) {
 		saveprompt = doprompt;
@@ -11703,8 +11465,17 @@ parsebackq: {
 	if (str) {
 		memcpy(out, str, savelen);
 		STADJUST(savelen, out);
+		INT_OFF;
+		free(str);
+		str = NULL;
+		INT_ON;
 	}
-	USTPUTC(CTLBACKQ, out);
+	parsebackquote = savepbq;
+	exception_handler = savehandler;
+	if (arinest || dblquote)
+		USTPUTC(CTLBACKQ | CTLQUOTE, out);
+	else
+		USTPUTC(CTLBACKQ, out);
 	if (oldstyle)
 		goto parsebackq_oldreturn;
 	goto parsebackq_newreturn;
@@ -11718,11 +11489,22 @@ parsearith: {
 	if (++arinest == 1) {
 		prevsyntax = syntax;
 		syntax = ARISYNTAX;
+		USTPUTC(CTLARI, out);
+		if (dblquote)
+			USTPUTC('"', out);
+		else
+			USTPUTC(' ', out);
+	} else {
+		/*
+		 * we collapse embedded arithmetic expansion to
+		 * parenthesis, which should be equivalent
+		 */
+		USTPUTC('(', out);
 	}
-	USTPUTC(CTLARI, out);
 	goto parsearith_return;
 }
 #endif
+
 } /* end of readtoken */
 
 /*
@@ -11770,7 +11552,9 @@ xxreadtoken(void)
 		tokpushback = 0;
 		return lasttoken;
 	}
-	setprompt_if(needprompt, 2);
+	if (needprompt) {
+		setprompt(2);
+	}
 	startlinno = g_parsefile->linno;
 	for (;;) {                      /* until token or start of word found */
 		c = pgetc_fast();
@@ -11787,7 +11571,8 @@ xxreadtoken(void)
 				break; /* return readtoken1(...) */
 			}
 			startlinno = ++g_parsefile->linno;
-			setprompt_if(doprompt, 2);
+			if (doprompt)
+				setprompt(2);
 		} else {
 			const char *p;
 
@@ -11833,13 +11618,17 @@ xxreadtoken(void)
 		tokpushback = 0;
 		return lasttoken;
 	}
-	setprompt_if(needprompt, 2);
+	if (needprompt) {
+		setprompt(2);
+	}
 	startlinno = g_parsefile->linno;
 	for (;;) {      /* until token or start of word found */
 		c = pgetc_fast();
 		switch (c) {
 		case ' ': case '\t':
-		IF_ASH_ALIAS(case PEOA:)
+#if ENABLE_ASH_ALIAS
+		case PEOA:
+#endif
 			continue;
 		case '#':
 			while ((c = pgetc()) != '\n' && c != PEOF)
@@ -11849,7 +11638,8 @@ xxreadtoken(void)
 		case '\\':
 			if (pgetc() == '\n') {
 				startlinno = ++g_parsefile->linno;
-				setprompt_if(doprompt, 2);
+				if (doprompt)
+					setprompt(2);
 				continue;
 			}
 			pungetc();
@@ -11926,7 +11716,7 @@ readtoken(void)
 		pp = findkwd(wordtext);
 		if (pp) {
 			lasttoken = t = pp - tokname_array;
-			TRACE(("keyword '%s' recognized\n", tokname_array[t] + 1));
+			TRACE(("keyword %s recognized\n", tokname(t)));
 			goto out;
 		}
 	}
@@ -11947,15 +11737,15 @@ readtoken(void)
 	checkkwd = 0;
 #if DEBUG
 	if (!alreadyseen)
-		TRACE(("token '%s' %s\n", tokname_array[t] + 1, t == TWORD ? wordtext : ""));
+		TRACE(("token %s %s\n", tokname(t), t == TWORD ? wordtext : ""));
 	else
-		TRACE(("reread token '%s' %s\n", tokname_array[t] + 1, t == TWORD ? wordtext : ""));
+		TRACE(("reread token %s %s\n", tokname(t), t == TWORD ? wordtext : ""));
 #endif
 	return t;
 }
 
 static char
-nexttoken_ends_list(void)
+peektoken(void)
 {
 	int t;
 
@@ -11975,7 +11765,8 @@ parsecmd(int interact)
 
 	tokpushback = 0;
 	doprompt = interact;
-	setprompt_if(doprompt, doprompt);
+	if (doprompt)
+		setprompt(doprompt);
 	needprompt = 0;
 	t = readtoken();
 	if (t == TEOF)
@@ -11999,8 +11790,10 @@ parseheredoc(void)
 	heredoclist = NULL;
 
 	while (here) {
-		setprompt_if(needprompt, 2);
-		readtoken1(pgetc(), here->here->type == NHERE ? SQSYNTAX : DQSYNTAX,
+		if (needprompt) {
+			setprompt(2);
+		}
+		readtoken1(pgetc(), here->here->type == NHERE? SQSYNTAX : DQSYNTAX,
 				here->eofmark, here->striptabs);
 		n = stzalloc(sizeof(struct narg));
 		n->narg.type = NARG;
@@ -12033,7 +11826,7 @@ expandstr(const char *ps)
 	n.narg.text = wordtext;
 	n.narg.backquote = backquotelist;
 
-	expandarg(&n, NULL, EXP_QUOTED);
+	expandarg(&n, NULL, 0);
 	return stackblock();
 }
 #endif
@@ -12091,14 +11884,14 @@ evalcmd(int argc UNUSED_PARAM, char **argv)
 			p = grabstackstr(concat);
 		}
 		evalstring(p, ~SKIPEVAL);
+
 	}
 	return exitstatus;
 }
 
 /*
- * Read and execute commands.
- * "Top" is nonzero for the top level command loop;
- * it turns on prompting if the shell is interactive.
+ * Read and execute commands.  "Top" is nonzero for the top level command
+ * loop; it turns on prompting if the shell is interactive.
  */
 static int
 cmdloop(int top)
@@ -12115,12 +11908,14 @@ cmdloop(int top)
 		setstackmark(&smark);
 #if JOBS
 		if (doing_jobctl)
-			showjobs(SHOW_CHANGED|SHOW_STDERR);
+			showjobs(stderr, SHOW_CHANGED);
 #endif
 		inter = 0;
 		if (iflag && top) {
 			inter++;
+#if ENABLE_ASH_MAIL
 			chkmail();
+#endif
 		}
 		n = parsecmd(inter);
 #if DEBUG
@@ -12197,48 +11992,36 @@ find_dot_file(char *name)
 static int FAST_FUNC
 dotcmd(int argc, char **argv)
 {
-	char *fullname;
 	struct strlist *sp;
 	volatile struct shparam saveparam;
+	int status = 0;
 
 	for (sp = cmdenviron; sp; sp = sp->next)
 		setvareq(ckstrdup(sp->text), VSTRFIXED | VTEXTFIXED);
 
-	if (!argv[1]) {
-		/* bash says: "bash: .: filename argument required" */
-		return 2; /* bash compat */
+	if (argv[1]) {        /* That's what SVR2 does */
+		char *fullname = find_dot_file(argv[1]);
+		argv += 2;
+		argc -= 2;
+		if (argc) { /* argc > 0, argv[0] != NULL */
+			saveparam = shellparam;
+			shellparam.malloced = 0;
+			shellparam.nparam = argc;
+			shellparam.p = argv;
+		};
+
+		setinputfile(fullname, INPUT_PUSH_FILE);
+		commandname = fullname;
+		cmdloop(0);
+		popfile();
+
+		if (argc) {
+			freeparam(&shellparam);
+			shellparam = saveparam;
+		};
+		status = exitstatus;
 	}
-
-	/* "false; . empty_file; echo $?" should print 0, not 1: */
-	exitstatus = 0;
-
-	/* This aborts if file isn't found, which is POSIXly correct.
-	 * bash returns exitcode 1 instead.
-	 */
-	fullname = find_dot_file(argv[1]);
-	argv += 2;
-	argc -= 2;
-	if (argc) { /* argc > 0, argv[0] != NULL */
-		saveparam = shellparam;
-		shellparam.malloced = 0;
-		shellparam.nparam = argc;
-		shellparam.p = argv;
-	};
-
-	/* This aborts if file can't be opened, which is POSIXly correct.
-	 * bash returns exitcode 1 instead.
-	 */
-	setinputfile(fullname, INPUT_PUSH_FILE);
-	commandname = fullname;
-	cmdloop(0);
-	popfile();
-
-	if (argc) {
-		freeparam(&shellparam);
-		shellparam = saveparam;
-	};
-
-	return exitstatus;
+	return status;
 }
 
 static int FAST_FUNC
@@ -12385,7 +12168,7 @@ find_command(char *name, struct cmdentry *entry, int act, const char *path)
 			}
 			if ((act & DO_NOFUNC)
 			 || !prefix(pathopt, "func")
-			) {     /* ignore unimplemented options */
+			) {	/* ignore unimplemented options */
 				continue;
 			}
 		}
@@ -12470,7 +12253,7 @@ trapcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 {
 	char *action;
 	char **ap;
-	int signo, exitcode;
+	int signo;
 
 	nextopt(nullstr);
 	ap = argptr;
@@ -12503,15 +12286,10 @@ trapcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 	action = NULL;
 	if (ap[1])
 		action = *ap++;
-	exitcode = 0;
 	while (*ap) {
 		signo = get_signum(*ap);
-		if (signo < 0) {
-			/* Mimic bash message exactly */
-			ash_msg("%s: invalid signal specification", *ap);
-			exitcode = 1;
-			goto next;
-		}
+		if (signo < 0)
+			ash_msg_and_raise_error("%s: bad trap", *ap);
 		INT_OFF;
 		if (action) {
 			if (LONE_DASH(action))
@@ -12520,22 +12298,22 @@ trapcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 				action = ckstrdup(action);
 		}
 		free(trap[signo]);
-		if (action)
-			may_have_traps = 1;
 		trap[signo] = action;
 		if (signo != 0)
 			setsignal(signo);
 		INT_ON;
- next:
 		ap++;
 	}
-	return exitcode;
+	return 0;
 }
 
 
 /* ============ Builtins */
 
-#if ENABLE_ASH_HELP
+#if !ENABLE_FEATURE_SH_EXTRA_QUIET
+/*
+ * Lists available builtins
+ */
 static int FAST_FUNC
 helpcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 {
@@ -12553,7 +12331,7 @@ helpcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 			col = 0;
 		}
 	}
-# if ENABLE_FEATURE_SH_STANDALONE
+#if ENABLE_FEATURE_SH_STANDALONE
 	{
 		const char *a = applet_names;
 		while (*a) {
@@ -12565,20 +12343,11 @@ helpcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 			a += strlen(a) + 1;
 		}
 	}
-# endif
+#endif
 	out1fmt("\n\n");
 	return EXIT_SUCCESS;
 }
-#endif
-
-#if MAX_HISTORY
-static int FAST_FUNC
-historycmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
-{
-	show_history(line_input_state);
-	return EXIT_SUCCESS;
-}
-#endif
+#endif /* FEATURE_SH_EXTRA_QUIET */
 
 /*
  * The export and readonly commands.
@@ -12590,27 +12359,9 @@ exportcmd(int argc UNUSED_PARAM, char **argv)
 	char *name;
 	const char *p;
 	char **aptr;
-	char opt;
-	int flag;
-	int flag_off;
+	int flag = argv[0][0] == 'r' ? VREADONLY : VEXPORT;
 
-	/* "readonly" in bash accepts, but ignores -n.
-	 * We do the same: it saves a conditional in nextopt's param.
-	 */
-	flag_off = 0;
-	while ((opt = nextopt("np")) != '\0') {
-		if (opt == 'n')
-			flag_off = VEXPORT;
-	}
-	flag = VEXPORT;
-	if (argv[0][0] == 'r') {
-		flag = VREADONLY;
-		flag_off = 0; /* readonly ignores -n */
-	}
-	flag_off = ~flag_off;
-
-	/*if (opt_p_not_specified) - bash doesnt check this. Try "export -p NAME" */
-	{
+	if (nextopt("p") != 'p') {
 		aptr = argptr;
 		name = *aptr;
 		if (name) {
@@ -12621,19 +12372,15 @@ exportcmd(int argc UNUSED_PARAM, char **argv)
 				} else {
 					vp = *findvar(hashvar(name), name);
 					if (vp) {
-						vp->flags = ((vp->flags | flag) & flag_off);
+						vp->flags |= flag;
 						continue;
 					}
 				}
-				setvar(name, p, (flag & flag_off));
+				setvar(name, p, flag);
 			} while ((name = *++aptr) != NULL);
 			return 0;
 		}
 	}
-
-	/* No arguments. Show the list of exported or readonly vars.
-	 * -n is ignored.
-	 */
 	showvars(argv[0], flag, 0);
 	return 0;
 }
@@ -12647,7 +12394,7 @@ unsetfunc(const char *name)
 	struct tblentry *cmdp;
 
 	cmdp = cmdlookup(name, 0);
-	if (cmdp != NULL && cmdp->cmdtype == CMDFUNCTION)
+	if (cmdp!= NULL && cmdp->cmdtype == CMDFUNCTION)
 		delete_cmd_entry();
 }
 
@@ -12664,7 +12411,7 @@ unsetcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 	int flag = 0;
 	int ret = 0;
 
-	while ((i = nextopt("vf")) != 0) {
+	while ((i = nextopt("vf")) != '\0') {
 		flag = i;
 	}
 
@@ -12681,6 +12428,11 @@ unsetcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 	return ret & 1;
 }
 
+
+/*      setmode.c      */
+
+#include <sys/times.h>
+
 static const unsigned char timescmd_str[] ALIGN1 = {
 	' ',  offsetof(struct tms, tms_utime),
 	'\n', offsetof(struct tms, tms_stime),
@@ -12688,34 +12440,33 @@ static const unsigned char timescmd_str[] ALIGN1 = {
 	'\n', offsetof(struct tms, tms_cstime),
 	0
 };
+
 static int FAST_FUNC
 timescmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 {
-	unsigned long clk_tck, s, t;
+	long clk_tck, s, t;
 	const unsigned char *p;
 	struct tms buf;
 
-	clk_tck = bb_clk_tck();
+	clk_tck = sysconf(_SC_CLK_TCK);
 	times(&buf);
 
 	p = timescmd_str;
 	do {
 		t = *(clock_t *)(((char *) &buf) + p[1]);
 		s = t / clk_tck;
-		t = t % clk_tck;
-		out1fmt("%lum%lu.%03lus%c",
-			s / 60, s % 60,
-			(t * 1000) / clk_tck,
+		out1fmt("%ldm%ld.%.3lds%c",
+			s/60, s%60,
+			((t - s * clk_tck) * 1000) / clk_tck,
 			p[0]);
-		p += 2;
-	} while (*p);
+	} while (*(p += 2));
 
 	return 0;
 }
 
 #if ENABLE_SH_MATH_SUPPORT
 /*
- * The let builtin. Partially stolen from GNU Bash, the Bourne Again SHell.
+ * The let builtin. partial stolen from GNU Bash, the Bourne Again SHell.
  * Copyright (C) 1987, 1989, 1991 Free Software Foundation, Inc.
  *
  * Copyright (C) 2003 Vladimir Oleynik <dzo@simtreas.ru>
@@ -12734,6 +12485,18 @@ letcmd(int argc UNUSED_PARAM, char **argv)
 
 	return !i;
 }
+#endif /* SH_MATH_SUPPORT */
+
+
+/* ============ miscbltin.c
+ *
+ * Miscellaneous builtins.
+ */
+
+#undef rflag
+
+#if defined(__GLIBC__) && __GLIBC__ == 2 && __GLIBC_MINOR__ < 1
+typedef enum __rlimit_resource rlim_t;
 #endif
 
 /*
@@ -12753,66 +12516,229 @@ letcmd(int argc UNUSED_PARAM, char **argv)
 static int FAST_FUNC
 readcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 {
-	char *opt_n = NULL;
-	char *opt_p = NULL;
-	char *opt_t = NULL;
-	char *opt_u = NULL;
-	int read_flags = 0;
-	const char *r;
-	int i;
+	static const char *const arg_REPLY[] = { "REPLY", NULL };
 
-	while ((i = nextopt("p:u:rt:n:s")) != '\0') {
+	char **ap;
+	int backslash;
+	char c;
+	int rflag;
+	char *prompt;
+	const char *ifs;
+	char *p;
+	int startword;
+	int status;
+	int i;
+	int fd = 0;
+#if ENABLE_ASH_READ_NCHARS
+	int nchars = 0; /* if != 0, -n is in effect */
+	int silent = 0;
+	struct termios tty, old_tty;
+#endif
+#if ENABLE_ASH_READ_TIMEOUT
+	unsigned end_ms = 0;
+	unsigned timeout = 0;
+#endif
+
+	rflag = 0;
+	prompt = NULL;
+	while ((i = nextopt("p:u:r"
+		IF_ASH_READ_TIMEOUT("t:")
+		IF_ASH_READ_NCHARS("n:s")
+	)) != '\0') {
 		switch (i) {
 		case 'p':
-			opt_p = optionarg;
+			prompt = optionarg;
 			break;
+#if ENABLE_ASH_READ_NCHARS
 		case 'n':
-			opt_n = optionarg;
+			nchars = bb_strtou(optionarg, NULL, 10);
+			if (nchars < 0 || errno)
+				ash_msg_and_raise_error("invalid count");
+			/* nchars == 0: off (bash 3.2 does this too) */
 			break;
 		case 's':
-			read_flags |= BUILTIN_READ_SILENT;
+			silent = 1;
 			break;
+#endif
+#if ENABLE_ASH_READ_TIMEOUT
 		case 't':
-			opt_t = optionarg;
+			timeout = bb_strtou(optionarg, NULL, 10);
+			if (errno || timeout > UINT_MAX / 2048)
+				ash_msg_and_raise_error("invalid timeout");
+			timeout *= 1000;
+#if 0 /* even bash have no -t N.NNN support */
+			ts.tv_sec = bb_strtou(optionarg, &p, 10);
+			ts.tv_usec = 0;
+			/* EINVAL means number is ok, but not terminated by NUL */
+			if (*p == '.' && errno == EINVAL) {
+				char *p2;
+				if (*++p) {
+					int scale;
+					ts.tv_usec = bb_strtou(p, &p2, 10);
+					if (errno)
+						ash_msg_and_raise_error("invalid timeout");
+					scale = p2 - p;
+					/* normalize to usec */
+					if (scale > 6)
+						ash_msg_and_raise_error("invalid timeout");
+					while (scale++ < 6)
+						ts.tv_usec *= 10;
+				}
+			} else if (ts.tv_sec < 0 || errno) {
+				ash_msg_and_raise_error("invalid timeout");
+			}
+			if (!(ts.tv_sec | ts.tv_usec)) { /* both are 0? */
+				ash_msg_and_raise_error("invalid timeout");
+			}
+#endif /* if 0 */
 			break;
+#endif
 		case 'r':
-			read_flags |= BUILTIN_READ_RAW;
+			rflag = 1;
 			break;
 		case 'u':
-			opt_u = optionarg;
+			fd = bb_strtou(optionarg, NULL, 10);
+			if (fd < 0 || errno)
+				ash_msg_and_raise_error("invalid file descriptor");
 			break;
 		default:
 			break;
 		}
 	}
+	if (prompt && isatty(fd)) {
+		out2str(prompt);
+	}
+	ap = argptr;
+	if (*ap == NULL)
+		ap = (char**)arg_REPLY;
+	ifs = bltinlookup("IFS");
+	if (ifs == NULL)
+		ifs = defifs;
+#if ENABLE_ASH_READ_NCHARS
+	tcgetattr(fd, &tty);
+	old_tty = tty;
+	if (nchars || silent) {
+		if (nchars) {
+			tty.c_lflag &= ~ICANON;
+			tty.c_cc[VMIN] = nchars < 256 ? nchars : 255;
+		}
+		if (silent) {
+			tty.c_lflag &= ~(ECHO | ECHOK | ECHONL);
+		}
+		/* if tcgetattr failed, tcsetattr will fail too.
+		 * Ignoring, it's harmless. */
+		tcsetattr(fd, TCSANOW, &tty);
+	}
+#endif
 
-	/* "read -s" needs to save/restore termios, can't allow ^C
-	 * to jump out of it.
-	 */
-	INT_OFF;
-	r = shell_builtin_read(setvar0,
-		argptr,
-		bltinlookup("IFS"), /* can be NULL */
-		read_flags,
-		opt_n,
-		opt_p,
-		opt_t,
-		opt_u
-	);
-	INT_ON;
+	status = 0;
+	startword = 2;
+	backslash = 0;
+#if ENABLE_ASH_READ_TIMEOUT
+	if (timeout) /* NB: ensuring end_ms is nonzero */
+		end_ms = ((unsigned)(monotonic_us() / 1000) + timeout) | 1;
+#endif
+	STARTSTACKSTR(p);
+	do {
+		const char *is_ifs;
 
-	if ((uintptr_t)r > 1)
-		ash_msg_and_raise_error(r);
+#if ENABLE_ASH_READ_TIMEOUT
+		if (end_ms) {
+			struct pollfd pfd[1];
+			pfd[0].fd = fd;
+			pfd[0].events = POLLIN;
+			timeout = end_ms - (unsigned)(monotonic_us() / 1000);
+			if ((int)timeout <= 0 /* already late? */
+			 || safe_poll(pfd, 1, timeout) != 1 /* no? wait... */
+			) { /* timed out! */
+#if ENABLE_ASH_READ_NCHARS
+				tcsetattr(fd, TCSANOW, &old_tty);
+#endif
+				return 1;
+			}
+		}
+#endif
+		if (nonblock_safe_read(fd, &c, 1) != 1) {
+			status = 1;
+			break;
+		}
+		if (c == '\0')
+			continue;
+		if (backslash) {
+			backslash = 0;
+			if (c != '\n')
+				goto put;
+			continue;
+		}
+		if (!rflag && c == '\\') {
+			backslash = 1;
+			continue;
+		}
+		if (c == '\n')
+			break;
+		/* $IFS splitting */
+/* http://www.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html#tag_18_06_05 */
+		is_ifs = strchr(ifs, c);
+		if (startword && is_ifs) {
+			if (isspace(c))
+				continue;
+			/* it is a non-space ifs char */
+			startword--;
+			if (startword == 1) /* first one? */
+				continue; /* yes, it is not next word yet */
+		}
+		startword = 0;
+		if (ap[1] != NULL && is_ifs) {
+			const char *beg;
+			STACKSTRNUL(p);
+			beg = stackblock();
+			setvar(*ap, beg, 0);
+			ap++;
+			/* can we skip one non-space ifs char? (2: yes) */
+			startword = isspace(c) ? 2 : 1;
+			STARTSTACKSTR(p);
+			continue;
+		}
+ put:
+		STPUTC(c, p);
+	}
+/* end of do {} while: */
+#if ENABLE_ASH_READ_NCHARS
+	while (--nchars);
+#else
+	while (1);
+#endif
 
-	return (uintptr_t)r;
+#if ENABLE_ASH_READ_NCHARS
+	tcsetattr(fd, TCSANOW, &old_tty);
+#endif
+
+	STACKSTRNUL(p);
+	/* Remove trailing space ifs chars */
+	while ((char *)stackblock() <= --p && isspace(*p) && strchr(ifs, *p) != NULL)
+		*p = '\0';
+	setvar(*ap, stackblock(), 0);
+	while (*++ap != NULL)
+		setvar(*ap, nullstr, 0);
+	return status;
 }
 
 static int FAST_FUNC
-umaskcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
+umaskcmd(int argc UNUSED_PARAM, char **argv)
 {
-	static const char permuser[3] ALIGN1 = "ogu";
+	static const char permuser[3] ALIGN1 = "ugo";
+	static const char permmode[3] ALIGN1 = "rwx";
+	static const short permmask[] ALIGN2 = {
+		S_IRUSR, S_IWUSR, S_IXUSR,
+		S_IRGRP, S_IWGRP, S_IXGRP,
+		S_IROTH, S_IWOTH, S_IXOTH
+	};
 
+	/* TODO: use bb_parse_mode() instead */
+
+	char *ap;
 	mode_t mask;
+	int i;
 	int symbolic_mode = 0;
 
 	while (nextopt("S") != '\0') {
@@ -12824,51 +12750,264 @@ umaskcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 	umask(mask);
 	INT_ON;
 
-	if (*argptr == NULL) {
+	ap = *argptr;
+	if (ap == NULL) {
 		if (symbolic_mode) {
-			char buf[sizeof(",u=rwx,g=rwx,o=rwx")];
+			char buf[18];
 			char *p = buf;
-			int i;
 
-			i = 2;
-			for (;;) {
-				*p++ = ',';
+			for (i = 0; i < 3; i++) {
+				int j;
+
 				*p++ = permuser[i];
 				*p++ = '=';
-				/* mask is 0..0uuugggooo. i=2 selects uuu bits */
-				if (!(mask & 0400)) *p++ = 'r';
-				if (!(mask & 0200)) *p++ = 'w';
-				if (!(mask & 0100)) *p++ = 'x';
-				mask <<= 3;
-				if (--i < 0)
-					break;
+				for (j = 0; j < 3; j++) {
+					if ((mask & permmask[3 * i + j]) == 0) {
+						*p++ = permmode[j];
+					}
+				}
+				*p++ = ',';
 			}
-			*p = '\0';
-			puts(buf + 1);
+			*--p = 0;
+			puts(buf);
 		} else {
-			out1fmt("%04o\n", mask);
+			out1fmt("%.4o\n", mask);
 		}
 	} else {
-		char *modestr = *argptr;
-                /* numeric umasks are taken as-is */
-                /* symbolic umasks are inverted: "umask a=rx" calls umask(222) */
-		if (!isdigit(modestr[0]))
-			mask ^= 0777;
-		mask = bb_parse_mode(modestr, mask);
-		if ((unsigned)mask > 0777) {
-			ash_msg_and_raise_error("illegal mode: %s", modestr);
+		if (isdigit((unsigned char) *ap)) {
+			mask = 0;
+			do {
+				if (*ap >= '8' || *ap < '0')
+					ash_msg_and_raise_error(msg_illnum, argv[1]);
+				mask = (mask << 3) + (*ap - '0');
+			} while (*++ap != '\0');
+			umask(mask);
+		} else {
+			mask = ~mask & 0777;
+			if (!bb_parse_mode(ap, &mask)) {
+				ash_msg_and_raise_error("illegal mode: %s", ap);
+			}
+			umask(~mask & 0777);
 		}
-		if (!isdigit(modestr[0]))
-			mask ^= 0777;
-		umask(mask);
 	}
 	return 0;
 }
 
-static int FAST_FUNC
-ulimitcmd(int argc UNUSED_PARAM, char **argv)
+/*
+ * ulimit builtin
+ *
+ * This code, originally by Doug Gwyn, Doug Kingston, Eric Gisin, and
+ * Michael Rendell was ripped from pdksh 5.0.8 and hacked for use with
+ * ash by J.T. Conklin.
+ *
+ * Public domain.
+ */
+struct limits {
+	uint8_t cmd;          /* RLIMIT_xxx fit into it */
+	uint8_t factor_shift; /* shift by to get rlim_{cur,max} values */
+	char    option;
+};
+
+static const struct limits limits_tbl[] = {
+#ifdef RLIMIT_CPU
+	{ RLIMIT_CPU,        0, 't' },
+#endif
+#ifdef RLIMIT_FSIZE
+	{ RLIMIT_FSIZE,      9, 'f' },
+#endif
+#ifdef RLIMIT_DATA
+	{ RLIMIT_DATA,      10, 'd' },
+#endif
+#ifdef RLIMIT_STACK
+	{ RLIMIT_STACK,     10, 's' },
+#endif
+#ifdef RLIMIT_CORE
+	{ RLIMIT_CORE,       9, 'c' },
+#endif
+#ifdef RLIMIT_RSS
+	{ RLIMIT_RSS,       10, 'm' },
+#endif
+#ifdef RLIMIT_MEMLOCK
+	{ RLIMIT_MEMLOCK,   10, 'l' },
+#endif
+#ifdef RLIMIT_NPROC
+	{ RLIMIT_NPROC,      0, 'p' },
+#endif
+#ifdef RLIMIT_NOFILE
+	{ RLIMIT_NOFILE,     0, 'n' },
+#endif
+#ifdef RLIMIT_AS
+	{ RLIMIT_AS,        10, 'v' },
+#endif
+#ifdef RLIMIT_LOCKS
+	{ RLIMIT_LOCKS,      0, 'w' },
+#endif
+};
+static const char limits_name[] =
+#ifdef RLIMIT_CPU
+	"time(seconds)" "\0"
+#endif
+#ifdef RLIMIT_FSIZE
+	"file(blocks)" "\0"
+#endif
+#ifdef RLIMIT_DATA
+	"data(kb)" "\0"
+#endif
+#ifdef RLIMIT_STACK
+	"stack(kb)" "\0"
+#endif
+#ifdef RLIMIT_CORE
+	"coredump(blocks)" "\0"
+#endif
+#ifdef RLIMIT_RSS
+	"memory(kb)" "\0"
+#endif
+#ifdef RLIMIT_MEMLOCK
+	"locked memory(kb)" "\0"
+#endif
+#ifdef RLIMIT_NPROC
+	"process" "\0"
+#endif
+#ifdef RLIMIT_NOFILE
+	"nofiles" "\0"
+#endif
+#ifdef RLIMIT_AS
+	"vmemory(kb)" "\0"
+#endif
+#ifdef RLIMIT_LOCKS
+	"locks" "\0"
+#endif
+;
+
+enum limtype { SOFT = 0x1, HARD = 0x2 };
+
+static void
+printlim(enum limtype how, const struct rlimit *limit,
+			const struct limits *l)
 {
-	return shell_builtin_ulimit(argv);
+	rlim_t val;
+
+	val = limit->rlim_max;
+	if (how & SOFT)
+		val = limit->rlim_cur;
+
+	if (val == RLIM_INFINITY)
+		out1fmt("unlimited\n");
+	else {
+		val >>= l->factor_shift;
+		out1fmt("%lld\n", (long long) val);
+	}
+}
+
+static int FAST_FUNC
+ulimitcmd(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
+{
+	int c;
+	rlim_t val = 0;
+	enum limtype how = SOFT | HARD;
+	const struct limits *l;
+	int set, all = 0;
+	int optc, what;
+	struct rlimit limit;
+
+	what = 'f';
+	while ((optc = nextopt("HSa"
+#ifdef RLIMIT_CPU
+				"t"
+#endif
+#ifdef RLIMIT_FSIZE
+				"f"
+#endif
+#ifdef RLIMIT_DATA
+				"d"
+#endif
+#ifdef RLIMIT_STACK
+				"s"
+#endif
+#ifdef RLIMIT_CORE
+				"c"
+#endif
+#ifdef RLIMIT_RSS
+				"m"
+#endif
+#ifdef RLIMIT_MEMLOCK
+				"l"
+#endif
+#ifdef RLIMIT_NPROC
+				"p"
+#endif
+#ifdef RLIMIT_NOFILE
+				"n"
+#endif
+#ifdef RLIMIT_AS
+				"v"
+#endif
+#ifdef RLIMIT_LOCKS
+				"w"
+#endif
+					)) != '\0')
+		switch (optc) {
+		case 'H':
+			how = HARD;
+			break;
+		case 'S':
+			how = SOFT;
+			break;
+		case 'a':
+			all = 1;
+			break;
+		default:
+			what = optc;
+		}
+
+	for (l = limits_tbl; l->option != what; l++)
+		continue;
+
+	set = *argptr ? 1 : 0;
+	if (set) {
+		char *p = *argptr;
+
+		if (all || argptr[1])
+			ash_msg_and_raise_error("too many arguments");
+		if (strncmp(p, "unlimited\n", 9) == 0)
+			val = RLIM_INFINITY;
+		else {
+			val = (rlim_t) 0;
+
+			while ((c = *p++) >= '0' && c <= '9') {
+				val = (val * 10) + (long)(c - '0');
+				// val is actually 'unsigned long int' and can't get < 0
+				if (val < (rlim_t) 0)
+					break;
+			}
+			if (c)
+				ash_msg_and_raise_error("bad number");
+			val <<= l->factor_shift;
+		}
+	}
+	if (all) {
+		const char *lname = limits_name;
+		for (l = limits_tbl; l != &limits_tbl[ARRAY_SIZE(limits_tbl)]; l++) {
+			getrlimit(l->cmd, &limit);
+			out1fmt("%-20s ", lname);
+			lname += strlen(lname) + 1;
+			printlim(how, &limit, l);
+		}
+		return 0;
+	}
+
+	getrlimit(l->cmd, &limit);
+	if (set) {
+		if (how & HARD)
+			limit.rlim_max = val;
+		if (how & SOFT)
+			limit.rlim_cur = val;
+		if (setrlimit(l->cmd, &limit) < 0)
+			ash_msg_and_raise_error("error setting limit (%m)");
+	} else {
+		printlim(how, &limit, l);
+	}
+	return 0;
 }
 
 /* ============ main() and helpers */
@@ -12876,16 +13015,13 @@ ulimitcmd(int argc UNUSED_PARAM, char **argv)
 /*
  * Called to exit the shell.
  */
+static void exitshell(void) NORETURN;
 static void
 exitshell(void)
 {
 	struct jmploc loc;
 	char *p;
 	int status;
-
-#if ENABLE_FEATURE_EDITING_SAVE_ON_EXIT
-	save_history(line_input_state);
-#endif
 
 	status = exitstatus;
 	TRACE(("pid %d, exitshell(%d)\n", getpid(), status));
@@ -12916,19 +13052,15 @@ static void
 init(void)
 {
 	/* from input.c: */
-	/* we will never free this */
-	basepf.next_to_pgetc = basepf.buf = ckmalloc(IBUFSIZ);
+	basepf.next_to_pgetc = basepf.buf = basebuf;
 
 	/* from trap.c: */
 	signal(SIGCHLD, SIG_DFL);
-	/* bash re-enables SIGHUP which is SIG_IGNed on entry.
-	 * Try: "trap '' HUP; bash; echo RET" and type "kill -HUP $$"
-	 */
-	signal(SIGHUP, SIG_DFL);
 
 	/* from var.c: */
 	{
 		char **envp;
+		char ppid[sizeof(int)*3 + 2];
 		const char *p;
 		struct stat st1, st2;
 
@@ -12939,42 +13071,17 @@ init(void)
 			}
 		}
 
-		setvar0("PPID", utoa(getppid()));
-#if ENABLE_ASH_BASH_COMPAT
-		p = lookupvar("SHLVL");
-		setvar("SHLVL", utoa((p ? atoi(p) : 0) + 1), VEXPORT);
-		if (!lookupvar("HOSTNAME")) {
-			struct utsname uts;
-			uname(&uts);
-			setvar0("HOSTNAME", uts.nodename);
-		}
-#endif
+		sprintf(ppid, "%u", (unsigned) getppid());
+		setvar("PPID", ppid, 0);
+
 		p = lookupvar("PWD");
-		if (p) {
+		if (p)
 			if (*p != '/' || stat(p, &st1) || stat(".", &st2)
-			 || st1.st_dev != st2.st_dev || st1.st_ino != st2.st_ino
-			) {
+			 || st1.st_dev != st2.st_dev || st1.st_ino != st2.st_ino)
 				p = '\0';
-			}
-		}
 		setpwd(p, 0);
 	}
 }
-
-
-//usage:#define ash_trivial_usage
-//usage:	"[-/+OPTIONS] [-/+o OPT]... [-c 'SCRIPT' [ARG0 [ARGS]] / FILE [ARGS]]"
-//usage:#define ash_full_usage "\n\n"
-//usage:	"Unix shell interpreter"
-
-//usage:#if ENABLE_FEATURE_SH_IS_ASH
-//usage:# define sh_trivial_usage ash_trivial_usage
-//usage:# define sh_full_usage    ash_full_usage
-//usage:#endif
-//usage:#if ENABLE_FEATURE_BASH_IS_ASH
-//usage:# define bash_trivial_usage ash_trivial_usage
-//usage:# define bash_full_usage    ash_full_usage
-//usage:#endif
 
 /*
  * Process the shell command line arguments.
@@ -12993,7 +13100,7 @@ procargs(char **argv)
 	for (i = 0; i < NOPTS; i++)
 		optlist[i] = 2;
 	argptr = xargv;
-	if (options(/*cmdline:*/ 1)) {
+	if (options(1)) {
 		/* it already printed err message */
 		raise_exception(EXERROR);
 	}
@@ -13123,12 +13230,10 @@ int ash_main(int argc UNUSED_PARAM, char **argv)
 		if (e == EXERROR)
 			exitstatus = 2;
 		s = state;
-		if (e == EXEXIT || s == 0 || iflag == 0 || shlvl) {
+		if (e == EXEXIT || s == 0 || iflag == 0 || shlvl)
 			exitshell();
-		}
-		if (e == EXINT) {
-			newline_and_flush(stderr);
-		}
+		if (e == EXINT)
+			outcslow('\n', stderr);
 
 		popstackmark(&smark);
 		FORCE_INT_ON; /* enable interrupts */
@@ -13148,25 +13253,37 @@ int ash_main(int argc UNUSED_PARAM, char **argv)
 #endif
 	rootpid = getpid();
 
+#if ENABLE_ASH_RANDOM_SUPPORT
+	/* Can use monotonic_ns() for better randomness but for now it is
+	 * not used anywhere else in busybox... so avoid bloat */
+	random_galois_LFSR = random_LCG = rootpid + monotonic_us();
+#endif
 	init();
 	setstackmark(&smark);
 	procargs(argv);
 
-	if (argv[0] && argv[0][0] == '-')
+#if ENABLE_FEATURE_EDITING_SAVEHISTORY
+	if (iflag) {
+		const char *hp = lookupvar("HISTFILE");
+
+		if (hp == NULL) {
+			hp = lookupvar("HOME");
+			if (hp != NULL) {
+				char *defhp = concat_path_file(hp, ".ash_history");
+				setvar("HISTFILE", defhp, 0);
+				free(defhp);
+			}
+		}
+	}
+#endif
+	if (/* argv[0] && */ argv[0][0] == '-')
 		isloginsh = 1;
 	if (isloginsh) {
-		const char *hp;
-
 		state = 1;
 		read_profile("/etc/profile");
  state1:
 		state = 2;
-		hp = lookupvar("HOME");
-		if (hp) {
-			hp = concat_path_file(hp, ".profile");
-			read_profile(hp);
-			free((char*)hp);
-		}
+		read_profile(".profile");
 	}
  state2:
 	state = 3;
@@ -13188,9 +13305,8 @@ int ash_main(int argc UNUSED_PARAM, char **argv)
 		 * Ensure we don't falsely claim that 0 (stdin)
 		 * is one of stacked source fds.
 		 * Testcase: ash -c 'exec 1>&0' must not complain. */
-		// if (!sflag) g_parsefile->pf_fd = -1;
-		// ^^ not necessary since now we special-case fd 0
-		// in is_hidden_fd() to not be considered "hidden fd"
+		if (!sflag)
+			g_parsefile->fd = -1;
 		evalstring(minusc, 0);
 	}
 
@@ -13198,21 +13314,8 @@ int ash_main(int argc UNUSED_PARAM, char **argv)
 #if MAX_HISTORY > 0 && ENABLE_FEATURE_EDITING_SAVEHISTORY
 		if (iflag) {
 			const char *hp = lookupvar("HISTFILE");
-			if (!hp) {
-				hp = lookupvar("HOME");
-				if (hp) {
-					hp = concat_path_file(hp, ".ash_history");
-					setvar0("HISTFILE", hp);
-					free((char*)hp);
-					hp = lookupvar("HISTFILE");
-				}
-			}
 			if (hp)
 				line_input_state->hist_file = hp;
-# if ENABLE_FEATURE_SH_HISTFILESIZE
-			hp = lookupvar("HISTFILESIZE");
-			line_input_state->max_history = size_from_HISTFILESIZE(hp);
-# endif
 		}
 #endif
  state4: /* XXX ??? - why isn't this before the "if" statement */
@@ -13227,7 +13330,6 @@ int ash_main(int argc UNUSED_PARAM, char **argv)
 		_mcleanup();
 	}
 #endif
-	TRACE(("End of main reached\n"));
 	exitshell();
 	/* NOTREACHED */
 }
