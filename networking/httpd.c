@@ -5,33 +5,32 @@
  * Copyright (C) 2002,2003 Glenn Engel <glenne@engel.org>
  * Copyright (C) 2003-2006 Vladimir Oleynik <dzo@simtreas.ru>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * simplify patch stolen from libbb without using strdup
+ *
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  *
  *****************************************************************************
  *
  * Typical usage:
- * For non root user:
- *      httpd -p 8080 -h $HOME/public_html
- * For daemon start from rc script with uid=0:
- *      httpd -u www
- * which is equivalent to (assuming user www has uid 80):
- *      httpd -p 80 -u 80 -h $PWD -c /etc/httpd.conf -r "Web Server Authentication"
+ *   for non root user
+ * httpd -p 8080 -h $HOME/public_html
+ *   or for daemon start from rc script with uid=0:
+ * httpd -u www
+ * This is equivalent if www user have uid=80 to
+ * httpd -p 80 -u 80 -h /www -c /etc/httpd.conf -r "Web Server Authentication"
  *
- * When an url starts with "/cgi-bin/" it is assumed to be a cgi script.
- * The server changes directory to the location of the script and executes it
+ *
+ * When an url starts by "/cgi-bin/" it is assumed to be a cgi script.  The
+ * server changes directory to the location of the script and executes it
  * after setting QUERY_STRING and other environment variables.
- *
- * If directory URL is given, no index.html is found and CGI support is enabled,
- * cgi-bin/index.cgi will be run. Directory to list is ../$QUERY_STRING.
- * See httpd_indexcgi.c for an example GCI code.
  *
  * Doc:
  * "CGI Environment Variables": http://hoohoo.ncsa.uiuc.edu/cgi/env.html
  *
  * The applet can also be invoked as an url arg decoder and html text encoder
  * as follows:
- *      foo=`httpd -d $foo`             # decode "Hello%20World" as "Hello World"
- *      bar=`httpd -e "<Hello World>"`  # encode as "&#60Hello&#32World&#62"
+ *  foo=`httpd -d $foo`           # decode "Hello%20World" as "Hello World"
+ *  bar=`httpd -e "<Hello World>"`  # encode as "&#60Hello&#32World&#62"
  * Note that url encoding for arguments is not the same as html encoding for
  * presentation.  -d decodes an url-encoded argument while -e encodes in html
  * for page display.
@@ -75,7 +74,7 @@
  *     D:2.3.4.        # deny from 2.3.4.0 - 2.3.4.255
  *     A:*             # (optional line added for clarity)
  *
- * If a sub directory contains config file, it is parsed and merged with
+ * If a sub directory contains a config file it is parsed and merged with
  * any existing settings as if it was appended to the original configuration.
  *
  * subdir paths are relative to the containing subdir and thus cannot
@@ -97,43 +96,19 @@
  */
  /* TODO: use TCP_CORK, parse_config() */
 
-//usage:#define httpd_trivial_usage
-//usage:       "[-ifv[v]]"
-//usage:       " [-c CONFFILE]"
-//usage:       " [-p [IP:]PORT]"
-//usage:	IF_FEATURE_HTTPD_SETUID(" [-u USER[:GRP]]")
-//usage:	IF_FEATURE_HTTPD_BASIC_AUTH(" [-r REALM]")
-//usage:       " [-h HOME]\n"
-//usage:       "or httpd -d/-e" IF_FEATURE_HTTPD_AUTH_MD5("/-m") " STRING"
-//usage:#define httpd_full_usage "\n\n"
-//usage:       "Listen for incoming HTTP requests\n"
-//usage:     "\n	-i		Inetd mode"
-//usage:     "\n	-f		Don't daemonize"
-//usage:     "\n	-v[v]		Verbose"
-//usage:     "\n	-p [IP:]PORT	Bind to IP:PORT (default *:80)"
-//usage:	IF_FEATURE_HTTPD_SETUID(
-//usage:     "\n	-u USER[:GRP]	Set uid/gid after binding to port")
-//usage:	IF_FEATURE_HTTPD_BASIC_AUTH(
-//usage:     "\n	-r REALM	Authentication Realm for Basic Authentication")
-//usage:     "\n	-h HOME		Home directory (default .)"
-//usage:     "\n	-c FILE		Configuration file (default {/etc,HOME}/httpd.conf)"
-//usage:	IF_FEATURE_HTTPD_AUTH_MD5(
-//usage:     "\n	-m STRING	MD5 crypt STRING")
-//usage:     "\n	-e STRING	HTML encode STRING"
-//usage:     "\n	-d STRING	URL decode STRING"
-
 #include "libbb.h"
 #if ENABLE_FEATURE_HTTPD_USE_SENDFILE
 # include <sys/sendfile.h>
 #endif
+
+#define DEBUG 0
+
+#define IOBUF_SIZE 8192    /* IO buffer */
+
 /* amount of buffering in a pipe */
 #ifndef PIPE_BUF
 # define PIPE_BUF 4096
 #endif
-
-#define DEBUG 0
-
-#define IOBUF_SIZE 8192
 #if PIPE_BUF >= IOBUF_SIZE
 # error "PIPE_BUF >= IOBUF_SIZE"
 #endif
@@ -143,7 +118,6 @@
 static const char DEFAULT_PATH_HTTPD_CONF[] ALIGN1 = "/etc";
 static const char HTTPD_CONF[] ALIGN1 = "httpd.conf";
 static const char HTTP_200[] ALIGN1 = "HTTP/1.0 200 OK\r\n";
-static const char index_html[] ALIGN1 = "index.html";
 
 typedef struct has_next_ptr {
 	struct has_next_ptr *next;
@@ -196,6 +170,7 @@ enum {
 	HTTP_PAYMENT_REQUIRED = 402,
 	HTTP_BAD_GATEWAY = 502,
 	HTTP_SERVICE_UNAVAILABLE = 503, /* overload, maintenance */
+	HTTP_RESPONSE_SETSIZE = 0xffffffff
 #endif
 };
 
@@ -256,11 +231,14 @@ static const struct {
 #endif
 };
 
+static const char index_html[] ALIGN1 = "index.html";
+
+
 struct globals {
 	int verbose;            /* must be int (used by getopt32) */
 	smallint flg_deny_all;
 
-	unsigned rmt_ip;        /* used for IP-based allow/deny rules */
+	unsigned rmt_ip;	/* used for IP-based allow/deny rules */
 	time_t last_mod;
 	char *rmt_ip_str;       /* for $REMOTE_ADDR and $REMOTE_PORT */
 	const char *bind_addr_or_port;
@@ -296,7 +274,7 @@ struct globals {
 #if ENABLE_FEATURE_HTTPD_CONFIG_WITH_SCRIPT_INTERPR
 	Htaccess *script_i;     /* config script interpreters */
 #endif
-	char *iobuf;            /* [IOBUF_SIZE] */
+	char *iobuf;	        /* [IOBUF_SIZE] */
 #define hdr_buf bb_common_bufsiz1
 	char *hdr_ptr;
 	int hdr_cnt;
@@ -305,10 +283,6 @@ struct globals {
 #endif
 #if ENABLE_FEATURE_HTTPD_PROXY
 	Htaccess_Proxy *proxy;
-#endif
-#if ENABLE_FEATURE_HTTPD_GZIP
-	/* client can handle gzip / we are going to send gzip */
-	smallint content_gzip;
 #endif
 };
 #define G (*ptr_to_globals)
@@ -352,11 +326,6 @@ enum {
 #define hdr_cnt           (G.hdr_cnt          )
 #define http_error_page   (G.http_error_page  )
 #define proxy             (G.proxy            )
-#if ENABLE_FEATURE_HTTPD_GZIP
-# define content_gzip     (G.content_gzip     )
-#else
-# define content_gzip     0
-#endif
 #define INIT_G() do { \
 	SET_PTR_TO_GLOBALS(xzalloc(sizeof(G))); \
 	IF_FEATURE_HTTPD_BASIC_AUTH(g_realm = "Web Server Authentication";) \
@@ -808,7 +777,7 @@ static char *encodeString(const char *string)
 	char *p = out;
 	char ch;
 
-	while ((ch = *string++) != '\0') {
+	while ((ch = *string++)) {
 		/* very simple check for what to encode */
 		if (isalnum(ch))
 			*p++ = ch;
@@ -818,7 +787,7 @@ static char *encodeString(const char *string)
 	*p = '\0';
 	return out;
 }
-#endif
+#endif          /* FEATURE_HTTPD_ENCODE_URL_STR */
 
 /*
  * Given a URL encoded string, convert it to plain ascii.
@@ -845,12 +814,12 @@ static unsigned hex_to_bin(unsigned char c)
 	if (v <= 5)
 		return v + 10;
 	return ~0;
+}
 /* For testing:
 void t(char c) { printf("'%c'(%u) %u\n", c, c, hex_to_bin(c)); }
 int main() { t(0x10); t(0x20); t('0'); t('9'); t('A'); t('F'); t('a'); t('f');
 t('0'-1); t('9'+1); t('A'-1); t('F'+1); t('a'-1); t('f'+1); return 0; }
 */
-}
 static char *decodeString(char *orig, int option_d)
 {
 	/* note that decoded string is always shorter than original */
@@ -1065,14 +1034,10 @@ static void send_headers(int responseNum)
 #endif
 			"Last-Modified: %s\r\n%s %"OFF_FMT"u\r\n",
 				tmp_str,
-				content_gzip ? "Transfer-length:" : "Content-length:",
+				"Content-length:",
 				file_size
 		);
 	}
-
-	if (content_gzip)
-		len += sprintf(iobuf + len, "Content-Encoding: gzip\r\n");
-
 	iobuf[len++] = '\r';
 	iobuf[len++] = '\n';
 	if (infoString) {
@@ -1094,7 +1059,6 @@ static void send_headers(int responseNum)
 static void send_headers_and_exit(int responseNum) NORETURN;
 static void send_headers_and_exit(int responseNum)
 {
-	IF_FEATURE_HTTPD_GZIP(content_gzip = 0;)
 	send_headers(responseNum);
 	log_and_exit();
 }
@@ -1543,23 +1507,7 @@ static NOINLINE void send_file_and_exit(const char *url, int what)
 	int fd;
 	ssize_t count;
 
-	if (content_gzip) {
-		/* does <url>.gz exist? Then use it instead */
-		char *gzurl = xasprintf("%s.gz", url);
-		fd = open(gzurl, O_RDONLY);
-		free(gzurl);
-		if (fd != -1) {
-			struct stat sb;
-			fstat(fd, &sb);
-			file_size = sb.st_size;
-			last_mod = sb.st_mtime;
-		} else {
-			IF_FEATURE_HTTPD_GZIP(content_gzip = 0;)
-			fd = open(url, O_RDONLY);
-		}
-	} else {
-		fd = open(url, O_RDONLY);
-	}
+	fd = open(url, O_RDONLY);
 	if (fd < 0) {
 		if (DEBUG)
 			bb_perror_msg("can't open '%s'", url);
@@ -1642,11 +1590,8 @@ static NOINLINE void send_file_and_exit(const char *url, int what)
 			url, found_mime_type);
 
 #if ENABLE_FEATURE_HTTPD_RANGES
-	if (what == SEND_BODY /* err pages and ranges don't mix */
-	 || content_gzip /* we are sending compressed page: can't do ranges */  ///why?
-	) {
-		range_start = 0;
-	}
+	if (what == SEND_BODY)
+		range_start = 0; /* err pages and ranges don't mix */
 	range_len = MAXINT(off_t);
 	if (range_start) {
 		if (!range_end) {
@@ -2019,7 +1964,7 @@ static void handle_incoming_and_exit(const len_and_sockaddr *fromAddr)
 	if (http_major_version >= '0') {
 		/* Request was with "... HTTP/nXXX", and n >= 0 */
 
-		/* Read until blank line */
+		/* Read until blank line for HTTP version specified, else parse immediate */
 		while (1) {
 			if (!get_line())
 				break; /* EOF or error or empty line */
@@ -2046,9 +1991,9 @@ static void handle_incoming_and_exit(const len_and_sockaddr *fromAddr)
 			if ((STRNCASECMP(iobuf, "Content-length:") == 0)) {
 				/* extra read only for POST */
 				if (prequest != request_GET
-# if ENABLE_FEATURE_HTTPD_CGI
+#if ENABLE_FEATURE_HTTPD_CGI
 				 && prequest != request_HEAD
-# endif
+#endif
 				) {
 					tptr = skip_whitespace(iobuf + sizeof("Content-length:") - 1);
 					if (!tptr[0])
@@ -2107,23 +2052,6 @@ static void handle_incoming_and_exit(const len_and_sockaddr *fromAddr)
 						if (errno || range_end < range_start)
 							range_start = 0;
 					}
-				}
-			}
-#endif
-#if ENABLE_FEATURE_HTTPD_GZIP
-			if (STRNCASECMP(iobuf, "Accept-Encoding:") == 0) {
-				/* Note: we do not support "gzip;q=0"
-				 * method of _disabling_ gzip
-				 * delivery. No one uses that, though */
-				const char *s = strstr(iobuf, "gzip");
-				if (s) {
-					// want more thorough checks?
-					//if (s[-1] == ' '
-					// || s[-1] == ','
-					// || s[-1] == ':'
-					//) {
-						content_gzip = 1;
-					//}
 				}
 			}
 #endif
@@ -2255,9 +2183,9 @@ static void mini_httpd(int server_socket)
 		/* Wait for connections... */
 		fromAddr.len = LSA_SIZEOF_SA;
 		n = accept(server_socket, &fromAddr.u.sa, &fromAddr.len);
+
 		if (n < 0)
 			continue;
-
 		/* set the KEEPALIVE option to cull dead connections */
 		setsockopt(n, SOL_SOCKET, SO_KEEPALIVE, &const_int_1, sizeof(const_int_1));
 
@@ -2298,9 +2226,9 @@ static void mini_httpd_nommu(int server_socket, int argc, char **argv)
 		/* Wait for connections... */
 		fromAddr.len = LSA_SIZEOF_SA;
 		n = accept(server_socket, &fromAddr.u.sa, &fromAddr.len);
+
 		if (n < 0)
 			continue;
-
 		/* set the KEEPALIVE option to cull dead connections */
 		setsockopt(n, SOL_SOCKET, SO_KEEPALIVE, &const_int_1, sizeof(const_int_1));
 
@@ -2423,7 +2351,7 @@ int httpd_main(int argc UNUSED_PARAM, char **argv)
 		salt[0] = '$';
 		salt[1] = '1';
 		salt[2] = '$';
-		crypt_make_salt(salt + 3, 4);
+		crypt_make_salt(salt + 3, 4, 0);
 		puts(pw_encrypt(pass, salt, 1));
 		return 0;
 	}

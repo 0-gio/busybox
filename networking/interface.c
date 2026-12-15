@@ -19,7 +19,7 @@
  * Author:      Fred N. van Kempen, <waltje@uwalt.nl.mugnet.org>
  *              and others.  Copyright 1993 MicroWalt Corporation
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  *
  * Patched to support 'add' and 'del' keywords for INET(4) addresses
  * by Mrs. Brisby <mrs.brisby@nimh.org>
@@ -30,14 +30,20 @@
  *	    20001008 - Bernd Eckenfels, Patch from RH for setting mtu
  *			(default AF was wrong)
  */
-
-#include "libbb.h"
-#include "inet_common.h"
 #include <net/if.h>
 #include <net/if_arp.h>
-#ifdef HAVE_NET_ETHERNET_H
+
+
+#define _LINUX_IF_H
+#include <bcm_local_kernel_include/linux/netdevice.h>
+
+#if (defined(__GLIBC__) && __GLIBC__ >= 2 && __GLIBC_MINOR__ >= 1) || defined(_NEWLIB_VERSION)
 # include <net/ethernet.h>
+#else
+# include <linux/if_ether.h>
 #endif
+#include "libbb.h"
+#include "inet_common.h"
 
 #if ENABLE_FEATURE_HWIB
 /* #include <linux/if_infiniband.h> */
@@ -52,7 +58,9 @@
 #endif
 
 #define _PATH_PROCNET_DEV               "/proc/net/dev"
+#define _PATH_PROCNET_DEVEXTSTATS       "/proc/net/dev_extstats"
 #define _PATH_PROCNET_IFINET6           "/proc/net/if_inet6"
+#define _PATH_NETDEV_FEATURES            "/sys/class/net/%s/features"
 
 #ifdef HAVE_AFINET6
 # ifndef _LINUX_IN6_H
@@ -305,6 +313,18 @@ struct user_net_device_stats {
 	unsigned long rx_dropped;	/* no space in linux buffers    */
 	unsigned long tx_dropped;	/* no space available in linux  */
 	unsigned long rx_multicast;	/* multicast packets received   */
+
+#if defined(BRCM_CMS_BUILD)
+    unsigned long   tx_multicast_packets;  /* multicast packets transmitted */
+    unsigned long   rx_multicast_bytes;  /* multicast bytes recieved */ 
+    unsigned long   tx_multicast_bytes;  /* multicast bytes transmitted */
+    unsigned long   rx_unicast_packets;  /* unicast packets recieved */
+    unsigned long   tx_unicast_packets;  /* unicast packets transmitted */
+    unsigned long   rx_broadcast_packets;  /* broadcast packets recieved */
+    unsigned long   tx_broadcast_packets;  /* broadcast packets transmitted */
+    unsigned long   rx_unknown_packets;  /* unknown protocol packets recieved */
+#endif
+	
 	unsigned long rx_compressed;
 	unsigned long tx_compressed;
 	unsigned long collisions;
@@ -341,6 +361,11 @@ struct interface {
 	char hwaddr[32];                        /* HW address            */
 	int statistics_valid;
 	struct user_net_device_stats stats;     /* statistics            */
+
+#if defined(BRCM_CMS_BUILD)
+    int procnetdev_vsn;                     /* Format of statistics */
+    int procnetdev_num_fields_read;         /* Number of statistics fields parsed */
+#endif
 	int keepalive;                          /* keepalive value for SLIP */
 	int outfill;                            /* outfill value for SLIP */
 };
@@ -451,53 +476,112 @@ static char *get_name(char *name, char *p)
 static const char *const ss_fmt[] = {
 	"%n%llu%u%u%u%u%n%n%n%llu%u%u%u%u%u",
 	"%llu%llu%u%u%u%u%n%n%llu%llu%u%u%u%u%u",
-	"%llu%llu%u%u%u%u%u%u%llu%llu%u%u%u%u%u%u"
+	"%llu%llu%u%u%u%u%u%u%llu%llu%u%u%u%u%u%u",
+	
+#if defined(BRCM_CMS_BUILD)
+    /* Extended statstics format */
+    "%llu%llu%u%u%u%u%u%u%llu%llu%u%u%u%u%u%u%u%u%u%u%u%u%u%u"
+#endif
 };
 #else
 static const char *const ss_fmt[] = {
 	"%n%llu%lu%lu%lu%lu%n%n%n%llu%lu%lu%lu%lu%lu",
 	"%llu%llu%lu%lu%lu%lu%n%n%llu%llu%lu%lu%lu%lu%lu",
-	"%llu%llu%lu%lu%lu%lu%lu%lu%llu%llu%lu%lu%lu%lu%lu%lu"
+	"%llu%llu%lu%lu%lu%lu%lu%lu%llu%llu%lu%lu%lu%lu%lu%lu",
+
+#if defined(BRCM_CMS_BUILD)
+    /* Extended statstics format */
+	"%llu%llu%lu%lu%lu%lu%lu%lu%llu%llu%lu%lu%lu%lu%lu%lu%lu%lu%lu%lu%lu%lu%lu%lu"
+#endif
 };
 
 #endif
 
+#if defined(BRCM_CMS_BUILD)
+#define NUM_SS_FMT_FIELDS_BASE 16       /* Fields parsed in base format */
+#define NUM_SS_FMT_FIELDS_EXTSTATS 24   /* Fields parsed in extended format */
+#endif
+
 static void get_dev_fields(char *bp, struct interface *ife, int procnetdev_vsn)
 {
+    /* Clear the statistics structure */
 	memset(&ife->stats, 0, sizeof(struct user_net_device_stats));
 
-	sscanf(bp, ss_fmt[procnetdev_vsn],
-		   &ife->stats.rx_bytes, /* missing for 0 */
-		   &ife->stats.rx_packets,
-		   &ife->stats.rx_errors,
-		   &ife->stats.rx_dropped,
-		   &ife->stats.rx_fifo_errors,
-		   &ife->stats.rx_frame_errors,
-		   &ife->stats.rx_compressed, /* missing for <= 1 */
-		   &ife->stats.rx_multicast, /* missing for <= 1 */
-		   &ife->stats.tx_bytes, /* missing for 0 */
-		   &ife->stats.tx_packets,
-		   &ife->stats.tx_errors,
-		   &ife->stats.tx_dropped,
-		   &ife->stats.tx_fifo_errors,
-		   &ife->stats.collisions,
-		   &ife->stats.tx_carrier_errors,
-		   &ife->stats.tx_compressed /* missing for <= 1 */
-		   );
+#if defined(BRCM_CMS_BUILD)
+    /* Record what format is being used (so we can print it out appropriately) */
+    ife->procnetdev_vsn = procnetdev_vsn;
+#endif
+    
+    /* Parse depending on the format of the file */
+    if(procnetdev_vsn < 3) {
+	
+        sscanf(bp, ss_fmt[procnetdev_vsn],
+               &ife->stats.rx_bytes, /* missing for 0 */
+               &ife->stats.rx_packets,
+               &ife->stats.rx_errors,
+               &ife->stats.rx_dropped,
+               &ife->stats.rx_fifo_errors,
+               &ife->stats.rx_frame_errors,
+               &ife->stats.rx_compressed, /* missing for <= 1 */
+               &ife->stats.rx_multicast, /* missing for <= 1 */
+               &ife->stats.tx_bytes, /* missing for 0 */
+               &ife->stats.tx_packets,
+               &ife->stats.tx_errors,
+               &ife->stats.tx_dropped,
+               &ife->stats.tx_fifo_errors,
+               &ife->stats.collisions,
+               &ife->stats.tx_carrier_errors,
+               &ife->stats.tx_compressed /* missing for <= 1 */
+               );
 
-	if (procnetdev_vsn <= 1) {
-		if (procnetdev_vsn == 0) {
-			ife->stats.rx_bytes = 0;
-			ife->stats.tx_bytes = 0;
-		}
-		ife->stats.rx_multicast = 0;
-		ife->stats.rx_compressed = 0;
-		ife->stats.tx_compressed = 0;
-	}
+        if (procnetdev_vsn <= 1) {
+            if (procnetdev_vsn == 0) {
+                ife->stats.rx_bytes = 0;
+                ife->stats.tx_bytes = 0;
+            }
+            ife->stats.rx_multicast = 0;
+            ife->stats.rx_compressed = 0;
+            ife->stats.tx_compressed = 0;
+        }
+    }
+
+#if defined(BRCM_CMS_BUILD)
+    else {
+        /* Read format from extended output, including multi/uni/broadcast data */
+        ife->procnetdev_num_fields_read = sscanf(bp, ss_fmt[procnetdev_vsn],
+                /* Basic statistics, just like procnetdev_vsn == 2 */
+               &ife->stats.rx_bytes, 
+               &ife->stats.rx_packets,
+               &ife->stats.rx_errors,
+               &ife->stats.rx_dropped,
+               &ife->stats.rx_fifo_errors,
+               &ife->stats.rx_frame_errors,
+               &ife->stats.rx_compressed, 
+               &ife->stats.rx_multicast, 
+               &ife->stats.tx_bytes, 
+               &ife->stats.tx_packets,
+               &ife->stats.tx_errors,
+               &ife->stats.tx_dropped,
+               &ife->stats.tx_fifo_errors,
+               &ife->stats.collisions,
+               &ife->stats.tx_carrier_errors,
+               &ife->stats.tx_compressed,       
+               
+               /* extended statistics */
+               &ife->stats.tx_multicast_packets, &ife->stats.rx_multicast_bytes, &ife->stats.tx_multicast_bytes, 
+               &ife->stats.rx_unicast_packets, &ife->stats.tx_unicast_packets, &ife->stats.rx_broadcast_packets, &ife->stats.tx_broadcast_packets, 
+               &ife->stats.rx_unknown_packets
+               );
+    }
+#endif
+    
 }
 
 static int procnetdev_version(char *buf)
 {
+    /* Look for labels in the heading that indicate what format is being used */    
+	if (strstr(buf, "unicast"))
+		return 3;
 	if (strstr(buf, "compressed"))
 		return 2;
 	if (strstr(buf, "bytes"))
@@ -565,14 +649,26 @@ static int if_readlist_proc(char *target)
 	if (!target)
 		proc_read = 1;
 
+#if defined(BRCM_CMS_BUILD)
+    /* Try to read extended statistics first */
+    if((fh = fopen(_PATH_PROCNET_DEVEXTSTATS, "r")) == NULL)
+#endif        
 	fh = fopen_or_warn(_PATH_PROCNET_DEV, "r");
+    
 	if (!fh) {
 		return if_readconf();
 	}
-	fgets(buf, sizeof buf, fh);	/* eat line */
-	fgets(buf, sizeof buf, fh);
+	fgets(buf, sizeof buf, fh);	/* eat first line */
+	fgets(buf, sizeof buf, fh); /* read second line */
 
 	procnetdev_vsn = procnetdev_version(buf);
+    
+
+#if defined(BRCM_CMS_BUILD)
+    /* For some formats, there's a third line of header that needs to be ignored */
+    if(procnetdev_vsn == 3)
+        fgets(buf, sizeof buf, fh);	/* eat third line */
+#endif
 
 	err = 0;
 	while (fgets(buf, sizeof buf, fh)) {
@@ -586,7 +682,11 @@ static int if_readlist_proc(char *target)
 			break;
 	}
 	if (ferror(fh)) {
+#if defined(BRCM_CMS_BUILD)    
+		bb_perror_msg(_PATH_PROCNET_DEVEXTSTATS);
+#else
 		bb_perror_msg(_PATH_PROCNET_DEV);
+#endif        
 		err = -1;
 		proc_read = 0;
 	}
@@ -881,7 +981,7 @@ static int hw_null_address(const struct hwtype *hw, void *ap)
 
 static const char TRext[] ALIGN1 = "\0\0\0Ki\0Mi\0Gi\0Ti";
 
-static void print_bytes_scaled(unsigned long long ull, const char *end)
+static void print_bytes_scaled(unsigned long long ull)
 {
 	unsigned long long int_part;
 	const char *ext;
@@ -900,8 +1000,7 @@ static void print_bytes_scaled(unsigned long long ull, const char *end)
 		}
 		--i;
 	} while (i);
-
-	printf("X bytes:%llu (%llu.%u %sB)%s", ull, int_part, frac_part, ext, end);
+	printf("%llu (%llu.%u %sB)", ull, int_part, frac_part, ext);
 }
 
 
@@ -926,6 +1025,7 @@ static void print_bytes_scaled(unsigned long long ull, const char *end)
 
 static void ife_print6(struct interface *ptr)
 {
+
 	FILE *f;
 	char addr6[40], devname[20];
 	struct sockaddr_in6 sap;
@@ -980,6 +1080,7 @@ static void ife_print6(struct interface *ptr)
 #define ife_print6(a) ((void)0)
 #endif
 
+
 static void ife_print(struct interface *ptr)
 {
 	const struct aftype *ap;
@@ -999,7 +1100,7 @@ static void ife_print(struct interface *ptr)
 	hw = get_hwntype(hf);
 	if (hw == NULL)
 		hw = get_hwntype(-1);
-
+        
 	printf("%-9s Link encap:%s  ", ptr->name, hw->title);
 	/* For some hardware types (eg Ash, ATM) we don't print the
 	   hardware address if it's null.  */
@@ -1095,32 +1196,113 @@ static void ife_print(struct interface *ptr)
 	/* If needed, display the interface statistics. */
 
 	if (ptr->statistics_valid) {
-		/* XXX: statistics are currently only printed for the primary address,
-		 *      not for the aliases, although strictly speaking they're shared
-		 *      by all addresses.
-		 */
-		printf("          ");
 
-		printf("RX packets:%llu errors:%lu dropped:%lu overruns:%lu frame:%lu\n",
-			   ptr->stats.rx_packets, ptr->stats.rx_errors,
-			   ptr->stats.rx_dropped, ptr->stats.rx_fifo_errors,
-			   ptr->stats.rx_frame_errors);
-		if (can_compress)
-			printf("             compressed:%lu\n",
-				   ptr->stats.rx_compressed);
-		printf("          ");
-		printf("TX packets:%llu errors:%lu dropped:%lu overruns:%lu carrier:%lu\n",
-			   ptr->stats.tx_packets, ptr->stats.tx_errors,
-			   ptr->stats.tx_dropped, ptr->stats.tx_fifo_errors,
-			   ptr->stats.tx_carrier_errors);
-		printf("          collisions:%lu ", ptr->stats.collisions);
-		if (can_compress)
-			printf("compressed:%lu ", ptr->stats.tx_compressed);
-		if (ptr->tx_queue_len != -1)
-			printf("txqueuelen:%d ", ptr->tx_queue_len);
-		printf("\n          R");
-		print_bytes_scaled(ptr->stats.rx_bytes, "  T");
-		print_bytes_scaled(ptr->stats.tx_bytes, "\n");
+#if defined(BRCM_CMS_BUILD)
+        /* Depending on the format read in and whether or not the interface supports
+           extended stats, output the statistics */
+        if(ptr->procnetdev_vsn <= 2 || ptr->procnetdev_num_fields_read < NUM_SS_FMT_FIELDS_EXTSTATS) {
+#endif
+            /* Legacy formats */
+            
+            /* XXX: statistics are currently only printed for the primary address,
+             *      not for the aliases, although strictly speaking they're shared
+             *      by all addresses.
+             */
+            printf("          ");
+
+            printf("RX packets:%llu errors:%lu dropped:%lu overruns:%lu frame:%lu\n",
+                   ptr->stats.rx_packets, ptr->stats.rx_errors,
+                   ptr->stats.rx_dropped, ptr->stats.rx_fifo_errors,
+                   ptr->stats.rx_frame_errors);               
+            
+            printf("          ");
+            printf("TX packets:%llu errors:%lu dropped:%lu overruns:%lu carrier:%lu\n",
+                   ptr->stats.tx_packets, ptr->stats.tx_errors,
+                   ptr->stats.tx_dropped, ptr->stats.tx_fifo_errors,
+                   ptr->stats.tx_carrier_errors);
+            printf("          collisions:%lu ", ptr->stats.collisions);
+            if (can_compress)
+                printf("compressed:%lu ", ptr->stats.tx_compressed);
+                
+            if (ptr->tx_queue_len != -1)
+                {
+                printf("          ");
+                printf("txqueuelen:%d ", ptr->tx_queue_len);
+                }
+                
+            // Byte counts
+            printf("\n");
+            printf("          ");
+            printf("RX bytes:");
+            print_bytes_scaled(ptr->stats.rx_bytes);
+            printf(" TX bytes:");        
+            print_bytes_scaled(ptr->stats.tx_bytes);
+            printf("\n");
+
+#if defined(BRCM_CMS_BUILD)
+        }
+    else {
+            /* Extended formats, including multi/uni/broadcast data */
+            
+            /* XXX: statistics are currently only printed for the primary address,
+             *      not for the aliases, although strictly speaking they're shared
+             *      by all addresses.
+             */              
+
+            // RX packet counts
+            printf("          ");
+            printf("RX packets:%llu multicast:%lu unicast:%lu broadcast:%lu",
+                   ptr->stats.rx_packets, ptr->stats.rx_multicast,
+                   ptr->stats.rx_unicast_packets, ptr->stats.rx_broadcast_packets);
+            if (can_compress)
+                printf(" compressed:%lu\n", ptr->stats.rx_compressed);
+            else
+                printf("\n");
+                
+            // RX error counts
+            printf("          ");
+            printf("RX errors:%lu dropped:%lu overruns:%lu frame:%lu\n",
+                   ptr->stats.rx_errors,
+                   ptr->stats.rx_dropped, ptr->stats.rx_fifo_errors,
+                   ptr->stats.rx_frame_errors);
+
+            // TX packet counts
+            printf("          ");
+            printf("TX packets:%llu multicast:%lu unicast:%lu broadcast:%lu",
+                   ptr->stats.tx_packets, ptr->stats.tx_multicast_packets,
+                   ptr->stats.tx_unicast_packets, ptr->stats.tx_broadcast_packets);
+            if (can_compress)
+                printf(" compressed:%lu\n", ptr->stats.tx_compressed);
+            else
+                printf("\n");
+                              
+            // TX error counts
+            printf("          ");
+            printf("TX errors:%lu dropped:%lu overruns:%lu carrier:%lu collisions:%lu\n",
+                   ptr->stats.tx_errors,
+                   ptr->stats.tx_dropped, ptr->stats.tx_fifo_errors,
+                   ptr->stats.tx_carrier_errors, ptr->stats.collisions);             
+                
+            if (ptr->tx_queue_len != -1)
+                {
+                printf("          ");
+                printf("txqueuelen:%d\n", ptr->tx_queue_len);
+                }
+                
+            // Byte counts
+            printf("          ");
+            printf("RX bytes:");
+            print_bytes_scaled(ptr->stats.rx_bytes);
+            printf(" TX bytes:");        
+            print_bytes_scaled(ptr->stats.tx_bytes);
+            printf("\n          ");
+            printf("RX multicast bytes:");
+            print_bytes_scaled(ptr->stats.rx_multicast_bytes);
+            printf(" TX multicast bytes:");        
+            print_bytes_scaled(ptr->stats.tx_multicast_bytes);
+            printf("\n");
+        }
+#endif
 	}
 
 	if (ptr->map.irq || ptr->map.mem_start
