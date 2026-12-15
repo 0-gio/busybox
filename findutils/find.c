@@ -231,13 +231,12 @@
 //kbuild:lib-$(CONFIG_FIND) += find.o
 
 //usage:#define find_trivial_usage
-//usage:       "[-HL] [PATH]... [OPTIONS] [ACTIONS]"
+//usage:       "[PATH]... [OPTIONS] [ACTIONS]"
 //usage:#define find_full_usage "\n\n"
 //usage:       "Search for files and perform actions on them.\n"
 //usage:       "First failed action stops processing of current file.\n"
 //usage:       "Defaults: PATH is current directory, action is '-print'\n"
-//usage:     "\n	-L,-follow	Follow symlinks"
-//usage:     "\n	-H		...on command line only"
+//usage:     "\n	-follow		Follow symlinks"
 //usage:	IF_FEATURE_FIND_XDEV(
 //usage:     "\n	-xdev		Don't descend directories on other filesystems"
 //usage:	)
@@ -729,27 +728,10 @@ static int FAST_FUNC fileAction(const char *fileName,
 		int depth IF_NOT_FEATURE_FIND_MAXDEPTH(UNUSED_PARAM))
 {
 	int r;
-	int same_fs = 1;
-
-#if ENABLE_FEATURE_FIND_XDEV
-	if (S_ISDIR(statbuf->st_mode) && G.xdev_count) {
-		int i;
-		for (i = 0; i < G.xdev_count; i++) {
-			if (G.xdev_dev[i] == statbuf->st_dev)
-				goto found;
-		}
-		//bb_error_msg("'%s': not same fs", fileName);
-		same_fs = 0;
- found: ;
-	}
-#endif
 
 #if ENABLE_FEATURE_FIND_MAXDEPTH
-	if (depth < G.minmaxdepth[0]) {
-		if (same_fs)
-			return TRUE; /* skip this, continue recursing */
-		return SKIP; /* stop recursing */
-	}
+	if (depth < G.minmaxdepth[0])
+		return TRUE; /* skip this, continue recursing */
 	if (depth > G.minmaxdepth[1])
 		return SKIP; /* stop recursing */
 #endif
@@ -765,11 +747,21 @@ static int FAST_FUNC fileAction(const char *fileName,
 			return SKIP;
 	}
 #endif
+#if ENABLE_FEATURE_FIND_XDEV
 	/* -xdev stops on mountpoints, but AFTER mountpoit itself
 	 * is processed as usual */
-	if (!same_fs) {
-		return SKIP;
+	if (S_ISDIR(statbuf->st_mode)) {
+		if (G.xdev_count) {
+			int i;
+			for (i = 0; i < G.xdev_count; i++) {
+				if (G.xdev_dev[i] == statbuf->st_dev)
+					goto found;
+			}
+			return SKIP;
+ found: ;
+		}
 	}
+#endif
 
 	/* Cannot return 0: our caller, recursive_action(),
 	 * will perror() and skip dirs (if called on dir) */
@@ -812,31 +804,6 @@ static const char* plus_minus_num(const char* str)
 	if (*str == '-' || *str == '+')
 		str++;
 	return str;
-}
-#endif
-
-/* Say no to GCCism */
-#define USE_NESTED_FUNCTION 0
-
-#if !USE_NESTED_FUNCTION
-struct pp_locals {
-	action*** appp;
-	unsigned cur_group;
-	unsigned cur_action;
-	IF_FEATURE_FIND_NOT( bool invert_flag; )
-};
-static action* alloc_action(struct pp_locals *ppl, int sizeof_struct, action_fp f)
-{
-	action *ap = xzalloc(sizeof_struct);
-	action **app;
-	action ***group = &ppl->appp[ppl->cur_group];
-	*group = app = xrealloc(*group, (ppl->cur_action+2) * sizeof(ppl->appp[0][0]));
-	app[ppl->cur_action++] = ap;
-	app[ppl->cur_action] = NULL;
-	ap->f = f;
-	IF_FEATURE_FIND_NOT( ap->invert = ppl->invert_flag; )
-	IF_FEATURE_FIND_NOT( ppl->invert_flag = 0; )
-	return ap;
 }
 #endif
 
@@ -904,8 +871,8 @@ static action*** parse_params(char **argv)
 	IF_FEATURE_FIND_EXEC(   "-exec\0"   )
 	IF_FEATURE_FIND_PAREN(  "(\0"       )
 	/* All options/actions starting from here require argument */
-	                        "-name\0"
-	                        "-iname\0"
+	                         "-name\0"
+	                         "-iname\0"
 	IF_FEATURE_FIND_PATH(   "-path\0"   )
 #if ENABLE_DESKTOP
 	IF_FEATURE_FIND_PATH(   "-wholename\0")
@@ -926,18 +893,10 @@ static action*** parse_params(char **argv)
 	IF_FEATURE_FIND_MAXDEPTH("-mindepth\0""-maxdepth\0")
 	;
 
-#if !USE_NESTED_FUNCTION
-	struct pp_locals ppl;
-#define appp        (ppl.appp       )
-#define cur_group   (ppl.cur_group  )
-#define cur_action  (ppl.cur_action )
-#define invert_flag (ppl.invert_flag)
-#define ALLOC_ACTION(name) (action_##name*)alloc_action(&ppl, sizeof(action_##name), (action_fp) func_##name)
-#else
 	action*** appp;
-	unsigned cur_group;
-	unsigned cur_action;
-	IF_FEATURE_FIND_NOT( bool invert_flag; )
+	unsigned cur_group = 0;
+	unsigned cur_action = 0;
+	IF_FEATURE_FIND_NOT( bool invert_flag = 0; )
 
 	/* This is the only place in busybox where we use nested function.
 	 * So far more standard alternatives were bigger. */
@@ -946,7 +905,7 @@ static action*** parse_params(char **argv)
 	action* alloc_action(int sizeof_struct, action_fp f)
 	{
 		action *ap;
-		appp[cur_group] = xrealloc(appp[cur_group], (cur_action+2) * sizeof(appp[0][0]));
+		appp[cur_group] = xrealloc(appp[cur_group], (cur_action+2) * sizeof(*appp));
 		appp[cur_group][cur_action++] = ap = xzalloc(sizeof_struct);
 		appp[cur_group][cur_action] = NULL;
 		ap->f = f;
@@ -954,12 +913,9 @@ static action*** parse_params(char **argv)
 		IF_FEATURE_FIND_NOT( invert_flag = 0; )
 		return ap;
 	}
-#define ALLOC_ACTION(name) (action_##name*)alloc_action(sizeof(action_##name), (action_fp) func_##name)
-#endif
 
-	cur_group = 0;
-	cur_action = 0;
-	IF_FEATURE_FIND_NOT( invert_flag = 0; )
+#define ALLOC_ACTION(name) (action_##name*)alloc_action(sizeof(action_##name), (action_fp) func_##name)
+
 	appp = xzalloc(2 * sizeof(appp[0])); /* appp[0],[1] == NULL */
 
 	while (*argv) {
@@ -985,8 +941,8 @@ static action*** parse_params(char **argv)
  */
 		/* Options */
 		if (parm == OPT_FOLLOW) {
-			dbg("follow enabled: %d", __LINE__);
-			G.recurse_flags |= ACTION_FOLLOWLINKS | ACTION_DANGLING_OK;
+                        dbg("follow enabled: %d", __LINE__);
+                        G.recurse_flags |= ACTION_FOLLOWLINKS | ACTION_DANGLING_OK;
 		}
 #if ENABLE_FEATURE_FIND_XDEV
 		else if (parm == OPT_XDEV) {
@@ -1024,7 +980,7 @@ static action*** parse_params(char **argv)
 			dbg("%d", __LINE__);
 			/* start new OR group */
 			cur_group++;
-			appp = xrealloc(appp, (cur_group+2) * sizeof(appp[0]));
+			appp = xrealloc(appp, (cur_group+2) * sizeof(*appp));
 			/*appp[cur_group] = NULL; - already NULL */
 			appp[cur_group+1] = NULL;
 			cur_action = 0;
@@ -1282,46 +1238,16 @@ static action*** parse_params(char **argv)
 	dbg("exiting %s", __func__);
 	return appp;
 #undef ALLOC_ACTION
-#undef appp
-#undef cur_action
-#undef invert_flag
 }
 
 int find_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int find_main(int argc UNUSED_PARAM, char **argv)
 {
 	int i, firstopt, status = EXIT_SUCCESS;
-	char **past_HLP, *saved;
 
 	INIT_G();
 
-	/* "find -type f" + getopt("+HLP") => disaster.
-	 * Need to avoid getopt running into a non-HLP option.
-	 * Do this by temporarily storing NULL there:
-	 */
-	past_HLP = argv;
-	for (;;) {
-		saved = *++past_HLP;
-		if (!saved)
-			break;
-		if (saved[0] != '-')
-			break;
-		if (!saved[1])
-			break; /* it is "-" */
-		if ((saved+1)[strspn(saved+1, "HLP")] != '\0')
-			break;
-	}
-	*past_HLP = NULL;
-	/* "+": stop on first non-option */
-	i = getopt32(argv, "+HLP");
-	if (i & (1<<0))
-		G.recurse_flags |= ACTION_FOLLOWLINKS_L0 | ACTION_DANGLING_OK;
-	if (i & (1<<1))
-		G.recurse_flags |= ACTION_FOLLOWLINKS | ACTION_DANGLING_OK;
-	/* -P is default and is ignored */
-	argv = past_HLP; /* same result as "argv += optind;" */
-	*past_HLP = saved;
-
+	argv++;
 	for (firstopt = 0; argv[firstopt]; firstopt++) {
 		if (argv[firstopt][0] == '-')
 			break;
