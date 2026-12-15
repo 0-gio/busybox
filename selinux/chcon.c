@@ -19,14 +19,14 @@
 //kbuild:lib-$(CONFIG_CHCON) += chcon.o
 
 //usage:#define chcon_trivial_usage
-//usage:       "[-chfRv] CONTEXT FILE..."
-//usage:       "\n	chcon [-chfRv] [-u USER] [-r ROLE] [-l RANGE] [-t TYPE] FILE..."
+//usage:       "[OPTIONS] CONTEXT FILE..."
+//usage:       "\n	chcon [OPTIONS] [-u USER] [-r ROLE] [-l RANGE] [-t TYPE] FILE..."
 //usage:	IF_LONG_OPTS(
-//usage:       "\n	chcon [-chfRv] --reference=RFILE FILE..."
+//usage:       "\n	chcon [OPTIONS] --reference=RFILE FILE..."
 //usage:	)
 //usage:
 //usage:#define chcon_full_usage "\n\n"
-//usage:       "Change the security context of FILEs to CONTEXT\n"
+//usage:       "Change the security context of each FILE to CONTEXT\n"
 //usage:     "\n	-v	Verbose"
 //usage:     "\n	-c	Report changes made"
 //usage:     "\n	-h	Affect symlinks instead of their targets"
@@ -37,7 +37,7 @@
 //usage:     "\n	-u USER	Set user/role/type/range in the target security context"
 //usage:     "\n	-r ROLE"
 //usage:     "\n	-t TYPE"
-//usage:     "\n	-l RANGE"
+//usage:     "\n	-l RNG"
 //usage:     "\n	-R	Recurse"
 
 #include <selinux/context.h>
@@ -62,9 +62,11 @@ static char *type = NULL;
 static char *range = NULL;
 static char *specified_context = NULL;
 
-static int FAST_FUNC change_filedir_context(struct recursive_state *state UNUSED_PARAM,
+static int FAST_FUNC change_filedir_context(
 		const char *fname,
-		struct stat *stbuf UNUSED_PARAM)
+		struct stat *stbuf UNUSED_PARAM,
+		void *userData UNUSED_PARAM,
+		int depth UNUSED_PARAM)
 {
 	context_t context = NULL;
 	security_context_t file_context = NULL;
@@ -105,7 +107,7 @@ static int FAST_FUNC change_filedir_context(struct recursive_state *state UNUSED
 
 	context_string = context_str(context);
 	if (!context_string) {
-		bb_simple_error_msg("can't obtain security context in text expression");
+		bb_error_msg("can't obtain security context in text expression");
 		goto skip;
 	}
 
@@ -129,10 +131,8 @@ static int FAST_FUNC change_filedir_context(struct recursive_state *state UNUSED
 			bb_error_msg("can't change context of %s to %s",
 					fname, context_string);
 		}
-	} else {
-		if (option_mask32 & OPT_VERBOSE) {
-			printf("context of %s retained as %s\n", fname, context_string);
-		}
+	} else if (option_mask32 & OPT_VERBOSE) {
+		printf("context of %s retained as %s\n", fname, context_string);
 		rc = TRUE;
 	}
 skip:
@@ -192,7 +192,7 @@ int chcon_main(int argc UNUSED_PARAM, char **argv)
 		/* specified_context is never NULL -
 		 * "-1" in opt_complementary prevents this. */
 		if (!argv[0])
-			bb_simple_error_msg_and_die("too few arguments");
+			bb_error_msg_and_die("too few arguments");
 	}
 
 	for (i = 0; (fname = argv[i]) != NULL; i++) {
@@ -202,10 +202,10 @@ int chcon_main(int argc UNUSED_PARAM, char **argv)
 		fname[fname_len] = '\0';
 
 		if (recursive_action(fname,
-					((option_mask32 & OPT_RECURSIVE) ? ACTION_RECURSE : 0),
+					1<<option_mask32 & OPT_RECURSIVE,
 					change_filedir_context,
 					change_filedir_context,
-					NULL) != TRUE)
+					NULL, 0) != TRUE)
 			errors = 1;
 	}
 	return errors;
