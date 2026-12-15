@@ -618,7 +618,7 @@ int telnet_main(int argc UNUSED_PARAM, char **argv)
 		default:
 
 #ifdef USE_POLL
-			if (ufds[0].revents)
+			if (ufds[0].revents & POLLIN)
 #else
 			if (FD_ISSET(STDIN_FILENO, &rfds))
 #endif
@@ -631,7 +631,7 @@ int telnet_main(int argc UNUSED_PARAM, char **argv)
 			}
 
 #ifdef USE_POLL
-			if (ufds[1].revents)
+			if (ufds[1].revents & POLLIN)
 #else
 			if (FD_ISSET(netfd, &rfds))
 #endif

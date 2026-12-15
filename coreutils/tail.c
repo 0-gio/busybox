@@ -241,8 +241,7 @@ int tail_main(int argc, char **argv)
 						} while (nwrite);
 					}
 				}
-				if (nwrite > 0)
-					xwrite(STDOUT_FILENO, buf + nread - nwrite, nwrite);
+				xwrite(STDOUT_FILENO, buf + nread - nwrite, nwrite);
 			} else if (count) {
 				if (COUNT_BYTES) {
 					taillen += nread;
