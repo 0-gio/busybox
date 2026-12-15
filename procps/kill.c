@@ -163,18 +163,15 @@ int kill_main(int argc, char **argv)
 		/* Find out our session id */
 		sid = getsid(pid);
 		/* Stop all processes */
-		if (signo != SIGSTOP && signo != SIGCONT)
-			kill(-1, SIGSTOP);
+		kill(-1, SIGSTOP);
 		/* Signal all processes except those in our session */
-		while ((p = procps_scan(p, PSSCAN_PID|PSSCAN_SID)) != NULL) {
+		while ((p = procps_scan(p, PSSCAN_PID|PSSCAN_SID))) {
 			int i;
 
 			if (p->sid == (unsigned)sid
 			 || p->pid == (unsigned)pid
-			 || p->pid == 1
-			) {
+			 || p->pid == 1)
 				continue;
-			}
 
 			/* All remaining args must be -o PID options.
 			 * Check p->pid against them. */
@@ -204,8 +201,7 @@ int kill_main(int argc, char **argv)
 		}
  resume:
 		/* And let them continue */
-		if (signo != SIGSTOP && signo != SIGCONT)
-			kill(-1, SIGCONT);
+		kill(-1, SIGCONT);
 		return ret;
 	}
 
@@ -259,10 +255,9 @@ int kill_main(int argc, char **argv)
 			pid = bb_strtoi(arg, &end, 10);
 			if (errno && (errno != EINVAL || *end != ' ')) {
 				bb_error_msg("invalid number '%s'", arg);
+				*end = '\0';
 				errors++;
-				break;
-			}
-			if (kill(pid, signo) != 0) {
+			} else if (kill(pid, signo) != 0) {
 				bb_perror_msg("can't kill pid %d", (int)pid);
 				errors++;
 			}

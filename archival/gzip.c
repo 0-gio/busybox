@@ -55,7 +55,7 @@ aa:      85.1% -- replaced with aa.gz
 //usage:       "-rw-rw-r--    1 andersen andersen   554058 Apr 14 17:49 /tmp/busybox.tar.gz\n"
 
 #include "libbb.h"
-#include "bb_archive.h"
+#include "archive.h"
 
 
 /* ===========================================================================
@@ -81,15 +81,7 @@ aa:      85.1% -- replaced with aa.gz
 
 /* ===========================================================================
  */
-#if   CONFIG_GZIP_FAST == 0
-# define SMALL_MEM
-#elif CONFIG_GZIP_FAST == 1
-# define MEDIUM_MEM
-#elif CONFIG_GZIP_FAST == 2
-# define BIG_MEM
-#else
-# error "Invalid CONFIG_GZIP_FAST value"
-#endif
+#define SMALL_MEM
 
 #ifndef INBUFSIZ
 #  ifdef SMALL_MEM
@@ -2015,7 +2007,7 @@ static void zip(ulg time_stamp)
 
 /* ======================================================================== */
 static
-IF_DESKTOP(long long) int FAST_FUNC pack_gzip(transformer_aux_data_t *aux UNUSED_PARAM)
+IF_DESKTOP(long long) int FAST_FUNC pack_gzip(unpack_info_t *info UNUSED_PARAM)
 {
 	struct stat s;
 

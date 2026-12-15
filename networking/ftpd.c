@@ -1179,7 +1179,8 @@ int ftpd_main(int argc UNUSED_PARAM, char **argv)
 #endif
 
 	if (argv[optind]) {
-		xchroot(argv[optind]);
+		xchdir(argv[optind]);
+		chroot(".");
 	}
 
 	//umask(077); - admin can set umask before starting us
