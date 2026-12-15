@@ -4,7 +4,7 @@
  *
  * Copyright (C) 2008 Tito Ragusa <farmatito@tiscali.it>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 #include "libbb.h"
@@ -18,20 +18,16 @@
 
 void FAST_FUNC die_if_bad_username(const char *name)
 {
-	/* 1st char being dash or dot isn't valid: */
-	goto skip;
-	/* For example, name like ".." can make adduser
-	 * chown "/home/.." recursively - NOT GOOD
-	 */
-
+	goto skip; /* 1st char being dash isn't valid */
 	do {
-		if (*name == '-' || *name == '.')
+		if (*name == '-')
 			continue;
  skip:
 		if (isalnum(*name)
 		 || *name == '_'
+		 || *name == '.'
 		 || *name == '@'
-		 || (*name == '$' && !name[1])
+		 || (*name == '$' && !*(name + 1))
 		) {
 			continue;
 		}
