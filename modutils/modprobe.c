@@ -2,458 +2,653 @@
 /*
  * Modprobe written from scratch for BusyBox
  *
- * Copyright (c) 2008 Timo Teras <timo.teras@iki.fi>
- * Copyright (c) 2008 Vladimir Dronnikov
+ * Copyright (c) 2002 by Robert Griebl, griebl@gmx.de
+ * Copyright (c) 2003 by Andrew Dennison, andrew.dennison@motec.com.au
  *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
- */
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
+*/
 
-/* Note that unlike older versions of modules.dep/depmod (busybox and m-i-t),
- * we expect the full dependency list to be specified in modules.dep.
- * Older versions would only export the direct dependency list.
- */
-#include "libbb.h"
-#include "modutils.h"
 #include <sys/utsname.h>
-#include <fnmatch.h>
+#include <getopt.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <syslog.h>
+#include <string.h>
+#include <ctype.h>
+#include <fcntl.h>
+#include "busybox.h"
 
-//#define DBG(fmt, ...) bb_error_msg("%s: " fmt, __func__, ## __VA_ARGS__)
-#define DBG(...) ((void)0)
 
-#define MODULE_FLAG_LOADED              0x0001
-#define MODULE_FLAG_NEED_DEPS           0x0002
-/* "was seen in modules.dep": */
-#define MODULE_FLAG_FOUND_IN_MODDEP     0x0004
-#define MODULE_FLAG_BLACKLISTED         0x0008
 
-struct module_entry { /* I'll call it ME. */
-	unsigned flags;
-	char *modname; /* stripped of /path/, .ext and s/-/_/g */
-	const char *probed_name; /* verbatim as seen on cmdline */
-	char *options; /* options from config files */
-	llist_t *realnames; /* strings. if this module is an alias, */
-	/* real module name is one of these. */
-//Can there really be more than one? Example from real kernel?
-	llist_t *deps; /* strings. modules we depend on */
+struct dep_t {
+	char *  m_name;
+	char *  m_path;
+	char *  m_options;
+
+	int     m_isalias  : 1;
+	int     m_reserved : 15;
+
+	int     m_depcnt   : 16;
+	char ** m_deparr;
+
+	struct dep_t * m_next;
 };
 
-/* NB: INSMOD_OPT_SILENT bit suppresses ONLY non-existent modules,
- * not deleted ones (those are still listed in modules.dep).
- * module-init-tools version 3.4:
- * # modprobe bogus
- * FATAL: Module bogus not found. [exitcode 1]
- * # modprobe -q bogus            [silent, exitcode still 1]
- * but:
- * # rm kernel/drivers/net/dummy.ko
- * # modprobe -q dummy
- * FATAL: Could not open '/lib/modules/xxx/kernel/drivers/net/dummy.ko': No such file or directory
- * [exitcode 1]
+struct mod_list_t {
+	char *  m_name;
+	char *  m_path;
+	char *  m_options;
+
+	struct mod_list_t * m_prev;
+	struct mod_list_t * m_next;
+};
+
+
+static struct dep_t *depend;
+static int autoclean, show_only, quiet, do_syslog, verbose;
+static int k_version;
+
+int parse_tag_value ( char *buffer, char **ptag, char **pvalue )
+{
+	char *tag, *value;
+
+	while ( isspace ( *buffer ))
+		buffer++;
+	tag = value = buffer;
+	while ( !isspace ( *value ))
+		if (!*value) return 0;
+		else value++;
+	*value++ = 0;
+	while ( isspace ( *value ))
+		value++;
+	if (!*value) return 0;
+
+	*ptag = tag;
+	*pvalue = value;
+
+	return 1;
+}
+
+/* Jump through hoops to simulate how fgets() grabs just one line at a
+ * time... Don't use any stdio since modprobe gets called from a kernel
+ * thread and stdio junk can overflow the limited stack...
  */
-#define MODPROBE_OPTS  "acdlnrt:VC:" IF_FEATURE_MODPROBE_BLACKLIST("b")
-enum {
-	MODPROBE_OPT_INSERT_ALL = (INSMOD_OPT_UNUSED << 0), /* a */
-	MODPROBE_OPT_DUMP_ONLY  = (INSMOD_OPT_UNUSED << 1), /* c */
-	MODPROBE_OPT_D          = (INSMOD_OPT_UNUSED << 2), /* d */
-	MODPROBE_OPT_LIST_ONLY  = (INSMOD_OPT_UNUSED << 3), /* l */
-	MODPROBE_OPT_SHOW_ONLY  = (INSMOD_OPT_UNUSED << 4), /* n */
-	MODPROBE_OPT_REMOVE     = (INSMOD_OPT_UNUSED << 5), /* r */
-	MODPROBE_OPT_RESTRICT   = (INSMOD_OPT_UNUSED << 6), /* t */
-	MODPROBE_OPT_VERONLY    = (INSMOD_OPT_UNUSED << 7), /* V */
-	MODPROBE_OPT_CONFIGFILE = (INSMOD_OPT_UNUSED << 8), /* C */
-	MODPROBE_OPT_BLACKLIST  = (INSMOD_OPT_UNUSED << 9) * ENABLE_FEATURE_MODPROBE_BLACKLIST,
-};
-
-struct globals {
-	llist_t *db; /* MEs of all modules ever seen (caching for speed) */
-	llist_t *probes; /* MEs of module(s) requested on cmdline */
-	char *cmdline_mopts; /* module options from cmdline */
-	int num_unresolved_deps;
-	/* bool. "Did we have 'symbol:FOO' requested on cmdline?" */
-	smallint need_symbols;
-};
-#define G (*(struct globals*)&bb_common_bufsiz1)
-#define INIT_G() do { } while (0)
-
-
-static int read_config(const char *path);
-
-static char *gather_options_str(char *opts, const char *append)
+static char *reads ( int fd, char *buffer, size_t len )
 {
-	/* Speed-optimized. We call gather_options_str many times. */
-	if (opts == NULL) {
-		opts = xstrdup(append);
-	} else {
-		int optlen = strlen(opts);
-		opts = xrealloc(opts, optlen + strlen(append) + 2);
-		sprintf(opts + optlen, " %s", append);
+	int n = read ( fd, buffer, len );
+
+	if ( n > 0 ) {
+		char *p;
+
+		buffer [len-1] = 0;
+		p = strchr ( buffer, '\n' );
+
+		if ( p ) {
+			off_t offset;
+
+			offset = lseek ( fd, 0L, SEEK_CUR );               // Get the current file descriptor offset
+			lseek ( fd, offset-n + (p-buffer) + 1, SEEK_SET ); // Set the file descriptor offset to right after the \n
+
+			p[1] = 0;
+		}
+		return buffer;
 	}
-	return opts;
+
+	else
+		return 0;
 }
 
-static struct module_entry *helper_get_module(const char *module, int create)
+static struct dep_t *build_dep ( void )
 {
-	char modname[MODULE_NAME_LEN];
-	struct module_entry *e;
-	llist_t *l;
+	int fd;
+	struct utsname un;
+	struct dep_t *first = 0;
+	struct dep_t *current = 0;
+	char buffer[2048];
+	char *filename = buffer;
+	int continuation_line = 0;
 
-	filename2modname(module, modname);
-	for (l = G.db; l != NULL; l = l->link) {
-		e = (struct module_entry *) l->data;
-		if (strcmp(e->modname, modname) == 0)
-			return e;
+	k_version = 0;
+	if ( uname ( &un ))
+		return 0;
+
+	// check for buffer overflow in following code
+	if ( bb_strlen ( un.release ) > ( sizeof( buffer ) - 64 )) {
+		return 0;
 	}
-	if (!create)
-		return NULL;
+	if (un.release[0] == '2') {
+		k_version = un.release[2] - '0';
+	}
 
-	e = xzalloc(sizeof(*e));
-	e->modname = xstrdup(modname);
-	llist_add_to(&G.db, e);
+	strcpy ( filename, "/lib/modules/" );
+	strcat ( filename, un.release );
+	strcat ( filename, "/modules.dep" );
 
-	return e;
+	if (( fd = open ( filename, O_RDONLY )) < 0 ) {
+
+		/* Ok, that didn't work.  Fall back to looking in /lib/modules */
+		if (( fd = open ( "/lib/modules/modules.dep", O_RDONLY )) < 0 ) {
+			return 0;
+		}
+	}
+
+	while ( reads ( fd, buffer, sizeof( buffer ))) {
+		int l = bb_strlen ( buffer );
+		char *p = 0;
+
+		while ( isspace ( buffer [l-1] )) {
+			buffer [l-1] = 0;
+			l--;
+		}
+
+		if ( l == 0 ) {
+			continuation_line = 0;
+			continue;
+		}
+
+		if ( !continuation_line ) {
+			char *col = strchr ( buffer, ':' );
+			char *dot = col;
+
+			if ( col ) {
+				char *mods;
+				char *modpath;
+				char *mod;
+
+				*col = 0;
+				mods = strrchr ( buffer, '/' );
+
+				if ( !mods )
+					mods = buffer;
+				else
+					mods++;
+
+				modpath = strchr ( buffer, '/' );
+				if ( !modpath )
+					modpath = buffer;
+#if defined(CONFIG_FEATURE_2_6_MODULES)
+				if ((k_version > 4) && ( *(col-3) == '.' ) &&
+						( *(col-2) == 'k' ) && ( *(col-1) == 'o' ))
+					dot = col - 3;
+				else
+#endif
+					if (( *(col-2) == '.' ) && ( *(col-1) == 'o' ))
+						dot = col - 2;
+
+				mod = bb_xstrndup ( mods, dot - mods );
+
+				if ( !current ) {
+					first = current = (struct dep_t *) xmalloc ( sizeof ( struct dep_t ));
+				}
+				else {
+					current-> m_next = (struct dep_t *) xmalloc ( sizeof ( struct dep_t ));
+					current = current-> m_next;
+				}
+				current-> m_name  = mod;
+				current-> m_path  = bb_xstrdup(modpath);
+				current-> m_options = 0;
+				current-> m_isalias = 0;
+				current-> m_depcnt  = 0;
+				current-> m_deparr  = 0;
+				current-> m_next    = 0;
+
+				//printf ( "%s:\n", mod );
+				p = col + 1;
+			}
+			else
+				p = 0;
+		}
+		else
+			p = buffer;
+
+		while ( p && *p && isblank(*p))
+			p++;
+
+		if ( p && *p ) {
+			char *end = &buffer [l-1];
+			char *deps;
+			char *dep;
+			char *next;
+			int ext = 0;
+
+			while ( isblank ( *end ) || ( *end == '\\' ))
+				end--;
+
+			do
+			{
+				next = strchr (p, ' ' );
+				if (next)
+				{
+					*next = 0;
+					next--;
+				}
+				else
+					next = end;
+
+				deps = strrchr ( p, '/' );
+
+				if ( !deps || ( deps < p )) {
+					deps = p;
+
+					while ( isblank ( *deps ))
+						deps++;
+				}
+				else
+					deps++;
+
+#if defined(CONFIG_FEATURE_2_6_MODULES)
+				if ((k_version > 4) && ( *(next-2) == '.' ) && *(next-1) == 'k'  &&
+						( *next == 'o' ))
+					ext = 3;
+				else
+#endif
+					if (( *(next-1) == '.' ) && ( *next == 'o' ))
+						ext = 2;
+
+				/* Cope with blank lines */
+				if ((next-deps-ext+1) <= 0)
+					continue;
+				dep = bb_xstrndup ( deps, next - deps - ext + 1 );
+
+				current-> m_depcnt++;
+				current-> m_deparr = (char **) xrealloc ( current-> m_deparr,
+						sizeof ( char *) * current-> m_depcnt );
+				current-> m_deparr [current-> m_depcnt - 1] = dep;
+
+				//printf ( "    %d) %s\n", current-> m_depcnt, current-> m_deparr [current-> m_depcnt -1] );
+				p = next + 2;
+			} while (next < end);
+		}
+
+		if ( buffer [l-1] == '\\' )
+			continuation_line = 1;
+		else
+			continuation_line = 0;
+	}
+	close ( fd );
+
+	// alias parsing is not 100% correct (no correct handling of continuation lines within an alias) !
+
+#if defined(CONFIG_FEATURE_2_6_MODULES)
+	if (( fd = open ( "/etc/modprobe.conf", O_RDONLY )) < 0 )
+#endif
+		if (( fd = open ( "/etc/modules.conf", O_RDONLY )) < 0 )
+			if (( fd = open ( "/etc/conf.modules", O_RDONLY )) < 0 )
+				return first;
+
+	continuation_line = 0;
+	while ( reads ( fd, buffer, sizeof( buffer ))) {
+		int l;
+		char *p;
+
+		p = strchr ( buffer, '#' );
+		if ( p )
+			*p = 0;
+
+		l = bb_strlen ( buffer );
+
+		while ( l && isspace ( buffer [l-1] )) {
+			buffer [l-1] = 0;
+			l--;
+		}
+
+		if ( l == 0 ) {
+			continuation_line = 0;
+			continue;
+		}
+
+		if ( !continuation_line ) {
+			if (( strncmp ( buffer, "alias", 5 ) == 0 ) && isspace ( buffer [5] )) {
+				char *alias, *mod;
+
+				if ( parse_tag_value ( buffer + 6, &alias, &mod )) {
+					// fprintf ( stderr, "ALIAS: '%s' -> '%s'\n", alias, mod );
+
+					if ( !current ) {
+						first = current = (struct dep_t *) xcalloc ( 1, sizeof ( struct dep_t ));
+					}
+					else {
+						current-> m_next = (struct dep_t *) xcalloc ( 1, sizeof ( struct dep_t ));
+						current = current-> m_next;
+					}
+					current-> m_name  = bb_xstrdup ( alias );
+					current-> m_isalias = 1;
+
+					if (( strcmp ( mod, "off" ) == 0 ) || ( strcmp ( mod, "null" ) == 0 )) {
+						current-> m_depcnt = 0;
+						current-> m_deparr = 0;
+					}
+					else {
+						current-> m_depcnt  = 1;
+						current-> m_deparr  = xmalloc ( 1 * sizeof( char * ));
+						current-> m_deparr[0] = bb_xstrdup ( mod );
+					}
+					current-> m_next    = 0;
+				}
+			}
+			else if (( strncmp ( buffer, "options", 7 ) == 0 ) && isspace ( buffer [7] )) {
+				char *mod, *opt;
+
+				if ( parse_tag_value ( buffer + 8, &mod, &opt )) {
+					struct dep_t *dt;
+
+					for ( dt = first; dt; dt = dt-> m_next ) {
+						if ( strcmp ( dt-> m_name, mod ) == 0 )
+							break;
+					}
+					if ( dt ) {
+						dt-> m_options = xrealloc ( dt-> m_options, bb_strlen( opt ) + 1 );
+						strcpy ( dt-> m_options, opt );
+
+						// fprintf ( stderr, "OPTION: '%s' -> '%s'\n", dt-> m_name, dt-> m_options );
+					}
+				}
+			}
+		}
+	}
+	close ( fd );
+
+	return first;
 }
-static struct module_entry *get_or_add_modentry(const char *module)
+
+/* return 1 = loaded, 0 = not loaded, -1 = can't tell */
+static int already_loaded (const char *name)
 {
-	return helper_get_module(module, 1);
-}
-static struct module_entry *get_modentry(const char *module)
-{
-	return helper_get_module(module, 0);
+	int fd;
+	char buffer[4096];
+
+	fd = open ("/proc/modules", O_RDONLY);
+	if (fd < 0)
+		return -1;
+
+	while ( reads ( fd, buffer, sizeof( buffer ))) {
+		char *p;
+
+		p = strchr (buffer, ' ');
+		if (p) {
+			*p = 0;
+			if (strcmp (name, buffer) == 0) {
+				close (fd);
+				return 1;
+			}
+		}
+	}
+
+	close (fd);
+	return 0;
 }
 
-static void add_probe(const char *name)
+static int mod_process ( struct mod_list_t *list, int do_insert )
 {
-	struct module_entry *m;
+	char lcmd [4096];
+	int rc = 0;
 
-	m = get_or_add_modentry(name);
-	if (!(option_mask32 & MODPROBE_OPT_REMOVE)
-	 && (m->flags & MODULE_FLAG_LOADED)
-	) {
-		DBG("skipping %s, it is already loaded", name);
+	while ( list ) {
+		*lcmd = '\0';
+		if ( do_insert ) {
+			if (already_loaded (list->m_name) != 1)
+				snprintf ( lcmd, sizeof( lcmd ) - 1, "insmod %s %s %s %s %s",
+						do_syslog ? "-s" : "", autoclean ? "-k" : "",
+						quiet ? "-q" : "", list-> m_path, list-> m_options ?
+						list-> m_options : "" );
+		} else {
+			/* modutils uses short name for removal */
+			if (already_loaded (list->m_name) != 0)
+				snprintf ( lcmd, sizeof( lcmd ) - 1, "rmmod %s %s",
+						do_syslog ? "-s" : "", list-> m_name );
+		}
+
+		if (*lcmd) {
+			if (verbose) {
+				printf("%s\n", lcmd);
+			}
+			if (!show_only) {
+				int rc2 = system(lcmd);
+				if (do_insert) {
+					rc = rc2; /* only last module matters */
+				}
+				else if (!rc2) {
+					rc = 0; /* success if remove any mod */
+				}
+			}
+		}
+		list = do_insert ? list-> m_prev : list-> m_next;
+	}
+	return (show_only) ? 0 : rc;
+}
+
+static void check_dep ( char *mod, struct mod_list_t **head, struct mod_list_t **tail )
+{
+	struct mod_list_t *find;
+	struct dep_t *dt;
+	char *opt = 0;
+	char *path = 0;
+
+	// check dependencies
+	for ( dt = depend; dt; dt = dt-> m_next ) {
+		if ( strcmp ( dt-> m_name, mod ) == 0) {
+			mod = dt-> m_name;
+			path = dt-> m_path;
+			opt = dt-> m_options;
+			break;
+		}
+	}
+
+	// resolve alias names
+	while ( dt && dt-> m_isalias ) {
+		if ( dt-> m_depcnt == 1 ) {
+			struct dep_t *adt;
+
+			for ( adt = depend; adt; adt = adt-> m_next ) {
+				if ( strcmp ( adt-> m_name, dt-> m_deparr [0] ) == 0 )
+					break;
+			}
+			if ( adt ) {
+				dt = adt;
+				mod = dt-> m_name;
+				path = dt-> m_path;
+				if ( !opt )
+					opt = dt-> m_options;
+			}
+			else
+				return;
+		}
+		else
+			return;
+	}
+
+	if ( !path ) {
+		bb_error_msg ("module %s not found.", mod);
 		return;
 	}
 
-	DBG("queuing %s", name);
-	m->probed_name = name;
-	m->flags |= MODULE_FLAG_NEED_DEPS;
-	llist_add_to_end(&G.probes, m);
-	G.num_unresolved_deps++;
-	if (ENABLE_FEATURE_MODUTILS_SYMBOLS
-	 && strncmp(m->modname, "symbol:", 7) == 0
-	) {
-		G.need_symbols = 1;
-	}
-}
+	// search for duplicates
+	for ( find = *head; find; find = find-> m_next ) {
+		if ( !strcmp ( mod, find-> m_name )) {
+			// found -> dequeue it
 
-static int FAST_FUNC config_file_action(const char *filename,
-					struct stat *statbuf UNUSED_PARAM,
-					void *userdata UNUSED_PARAM,
-					int depth UNUSED_PARAM)
-{
-	char *tokens[3];
-	parser_t *p;
-	struct module_entry *m;
-	int rc = TRUE;
+			if ( find-> m_prev )
+				find-> m_prev-> m_next = find-> m_next;
+			else
+				*head = find-> m_next;
 
-	if (bb_basename(filename)[0] == '.')
-		goto error;
+			if ( find-> m_next )
+				find-> m_next-> m_prev = find-> m_prev;
+			else
+				*tail = find-> m_prev;
 
-	p = config_open2(filename, fopen_for_read);
-	if (p == NULL) {
-		rc = FALSE;
-		goto error;
-	}
-
-	while (config_read(p, tokens, 3, 2, "# \t", PARSE_NORMAL)) {
-//Use index_in_strings?
-		if (strcmp(tokens[0], "alias") == 0) {
-			/* alias <wildcard> <modulename> */
-			llist_t *l;
-			char wildcard[MODULE_NAME_LEN];
-			char *rmod;
-
-			if (tokens[2] == NULL)
-				continue;
-			filename2modname(tokens[1], wildcard);
-
-			for (l = G.probes; l != NULL; l = l->link) {
-				m = (struct module_entry *) l->data;
-				if (fnmatch(wildcard, m->modname, 0) != 0)
-					continue;
-				rmod = filename2modname(tokens[2], NULL);
-				llist_add_to(&m->realnames, rmod);
-
-				if (m->flags & MODULE_FLAG_NEED_DEPS) {
-					m->flags &= ~MODULE_FLAG_NEED_DEPS;
-					G.num_unresolved_deps--;
-				}
-
-				m = get_or_add_modentry(rmod);
-				if (!(m->flags & MODULE_FLAG_NEED_DEPS)) {
-					m->flags |= MODULE_FLAG_NEED_DEPS;
-					G.num_unresolved_deps++;
-				}
-			}
-		} else if (strcmp(tokens[0], "options") == 0) {
-			/* options <modulename> <option...> */
-			if (tokens[2] == NULL)
-				continue;
-			m = get_or_add_modentry(tokens[1]);
-			m->options = gather_options_str(m->options, tokens[2]);
-		} else if (strcmp(tokens[0], "include") == 0) {
-			/* include <filename> */
-			read_config(tokens[1]);
-		} else if (ENABLE_FEATURE_MODPROBE_BLACKLIST
-		 && strcmp(tokens[0], "blacklist") == 0
-		) {
-			/* blacklist <modulename> */
-			get_or_add_modentry(tokens[1])->flags |= MODULE_FLAG_BLACKLISTED;
+			break; // there can be only one duplicate
 		}
 	}
-	config_close(p);
- error:
-	return rc;
-}
 
-static int read_config(const char *path)
-{
-	return recursive_action(path, ACTION_RECURSE | ACTION_QUIET,
-				config_file_action, NULL, NULL, 1);
-}
-
-static const char *humanly_readable_name(struct module_entry *m)
-{
-	/* probed_name may be NULL. modname always exists. */
-	return m->probed_name ? m->probed_name : m->modname;
-}
-
-/* Return: similar to bb_init_module:
- * 0 on success,
- * -errno on open/read error,
- * errno on init_module() error
- */
-static int do_modprobe(struct module_entry *m)
-{
-	struct module_entry *m2 = m2; /* for compiler */
-	char *fn, *options;
-	int rc, first;
-	llist_t *l;
-
-	if (!(m->flags & MODULE_FLAG_FOUND_IN_MODDEP)) {
-		if (!(option_mask32 & INSMOD_OPT_SILENT))
-			bb_error_msg("module %s not found in modules.dep",
-				humanly_readable_name(m));
-		return -ENOENT;
-	}
-	DBG("do_modprob'ing %s", m->modname);
-
-	if (!(option_mask32 & MODPROBE_OPT_REMOVE))
-		m->deps = llist_rev(m->deps);
-
-	for (l = m->deps; l != NULL; l = l->link)
-		DBG("dep: %s", l->data);
-
-	first = 1;
-	rc = 0;
-	while (m->deps) {
-		rc = 0;
-		fn = llist_pop(&m->deps); /* we leak it */
-		m2 = get_or_add_modentry(fn);
-
-		if (option_mask32 & MODPROBE_OPT_REMOVE) {
-			/* modprobe -r */
-			if (m2->flags & MODULE_FLAG_LOADED) {
-				rc = bb_delete_module(m2->modname, O_EXCL);
-				if (rc) {
-					if (first) {
-						bb_error_msg("failed to unload module %s: %s",
-							humanly_readable_name(m2),
-							moderror(rc));
-						break;
-					}
-				} else {
-					m2->flags &= ~MODULE_FLAG_LOADED;
-				}
-			}
-			/* do not error out if *deps* fail to unload */
-			first = 0;
-			continue;
-		}
-
-		if (m2->flags & MODULE_FLAG_LOADED) {
-			DBG("%s is already loaded, skipping", fn);
-			continue;
-		}
-
-		options = m2->options;
-		m2->options = NULL;
-		if (m == m2)
-			options = gather_options_str(options, G.cmdline_mopts);
-		rc = bb_init_module(fn, options);
-		DBG("loaded %s '%s', rc:%d", fn, options, rc);
-		free(options);
-		if (rc) {
-			bb_error_msg("failed to load module %s (%s): %s",
-				humanly_readable_name(m2),
-				fn,
-				moderror(rc)
-			);
-			break;
-		}
-		m2->flags |= MODULE_FLAG_LOADED;
+	if ( !find ) { // did not find a duplicate
+		find = (struct mod_list_t *) xmalloc ( sizeof(struct mod_list_t));
+		find-> m_name = mod;
+		find-> m_path = path;
+		find-> m_options = opt;
 	}
 
-	return rc;
-}
+	// enqueue at tail
+	if ( *tail )
+		(*tail)-> m_next = find;
+	find-> m_prev   = *tail;
+	find-> m_next   = 0;
 
-static void load_modules_dep(void)
-{
-	struct module_entry *m;
-	char *colon, *tokens[2];
-	parser_t *p;
+	if ( !*head )
+		*head = find;
+	*tail = find;
 
-	/* Modprobe does not work at all without modules.dep,
-	 * even if the full module name is given. Returning error here
-	 * was making us later confuse user with this message:
-	 * "module /full/path/to/existing/file/module.ko not found".
-	 * It's better to die immediately, with good message.
-	 * xfopen_for_read provides that. */
-	p = config_open2(CONFIG_DEFAULT_DEPMOD_FILE, xfopen_for_read);
+	if ( dt ) {
+		int i;
 
-	while (G.num_unresolved_deps
-	 && config_read(p, tokens, 2, 1, "# \t", PARSE_NORMAL)
-	) {
-		colon = last_char_is(tokens[0], ':');
-		if (colon == NULL)
-			continue;
-		*colon = 0;
-
-		m = get_modentry(tokens[0]);
-		if (m == NULL)
-			continue;
-
-		/* Optimization... */
-		if ((m->flags & MODULE_FLAG_LOADED)
-		 && !(option_mask32 & MODPROBE_OPT_REMOVE)
-		) {
-			DBG("skip deps of %s, it's already loaded", tokens[0]);
-			continue;
-		}
-
-		m->flags |= MODULE_FLAG_FOUND_IN_MODDEP;
-		if ((m->flags & MODULE_FLAG_NEED_DEPS) && (m->deps == NULL)) {
-			G.num_unresolved_deps--;
-			llist_add_to(&m->deps, xstrdup(tokens[0]));
-			if (tokens[1])
-				string_to_llist(tokens[1], &m->deps, " \t");
-		} else
-			DBG("skipping dep line");
+		for ( i = 0; i < dt-> m_depcnt; i++ )
+			check_dep ( dt-> m_deparr [i], head, tail );
 	}
-	config_close(p);
 }
 
-int modprobe_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int modprobe_main(int argc UNUSED_PARAM, char **argv)
+
+
+static int mod_insert ( char *mod, int argc, char **argv )
 {
-	struct utsname uts;
+	struct mod_list_t *tail = 0;
+	struct mod_list_t *head = 0;
 	int rc;
-	unsigned opt;
-	struct module_entry *me;
 
-	opt_complementary = "q-v:v-q";
-	opt = getopt32(argv, INSMOD_OPTS MODPROBE_OPTS INSMOD_ARGS, NULL, NULL);
-	argv += optind;
+	// get dep list for module mod
+	check_dep ( mod, &head, &tail );
 
-	if (opt & (MODPROBE_OPT_DUMP_ONLY | MODPROBE_OPT_LIST_ONLY |
-				MODPROBE_OPT_SHOW_ONLY))
-		bb_error_msg_and_die("not supported");
+	if ( head && tail ) {
+#if defined(CONFIG_FEATURE_2_6_MODULES)
+		if ( argc ) {
+			int i;
+			int l = 0;
 
-	if (!argv[0]) {
-		if (opt & MODPROBE_OPT_REMOVE) {
-			/* "modprobe -r" (w/o params).
-			 * "If name is NULL, all unused modules marked
-			 * autoclean will be removed".
-			 */
-			if (bb_delete_module(NULL, O_NONBLOCK|O_EXCL) != 0)
-				bb_perror_msg_and_die("rmmod");
-		}
-		return EXIT_SUCCESS;
-	}
+			// append module args
+			for ( i = 0; i < argc; i++ )
+				l += ( bb_strlen ( argv [i] ) + 1 );
 
-	/* Goto modules location */
-	xchdir(CONFIG_DEFAULT_MODULES_DIR);
-	uname(&uts);
-	xchdir(uts.release);
+			head-> m_options = xrealloc ( head-> m_options, l + 1 );
+			head-> m_options [0] = 0;
 
-	/* Retrieve module names of already loaded modules */
-	{
-		char *s;
-		parser_t *parser = config_open2("/proc/modules", fopen_for_read);
-		while (config_read(parser, &s, 1, 1, "# \t", PARSE_NORMAL & ~PARSE_GREEDY))
-			get_or_add_modentry(s)->flags |= MODULE_FLAG_LOADED;
-		config_close(parser);
-	}
-
-	if (opt & (MODPROBE_OPT_INSERT_ALL | MODPROBE_OPT_REMOVE)) {
-		/* Each argument is a module name */
-		do {
-			DBG("adding module %s", *argv);
-			add_probe(*argv++);
-		} while (*argv);
-	} else {
-		/* First argument is module name, rest are parameters */
-		DBG("probing just module %s", *argv);
-		add_probe(argv[0]);
-		G.cmdline_mopts = parse_cmdline_module_options(argv);
-	}
-
-	/* Happens if all requested modules are already loaded */
-	if (G.probes == NULL)
-		return EXIT_SUCCESS;
-
-	read_config("/etc/modprobe.conf");
-	read_config("/etc/modprobe.d");
-	if (ENABLE_FEATURE_MODUTILS_SYMBOLS && G.need_symbols)
-		read_config("modules.symbols");
-	load_modules_dep();
-	if (ENABLE_FEATURE_MODUTILS_ALIAS && G.num_unresolved_deps) {
-		read_config("modules.alias");
-		load_modules_dep();
-	}
-
-	rc = 0;
-	while ((me = llist_pop(&G.probes)) != NULL) {
-		if (me->realnames == NULL) {
-			DBG("probing by module name");
-			/* This is not an alias. Literal names are blacklisted
-			 * only if '-b' is given.
-			 */
-			if (!(opt & MODPROBE_OPT_BLACKLIST)
-			 || !(me->flags & MODULE_FLAG_BLACKLISTED)
-			) {
-				rc |= do_modprobe(me);
+			for ( i = 0; i < argc; i++ ) {
+				strcat ( head-> m_options, argv [i] );
+				strcat ( head-> m_options, " " );
 			}
-			continue;
 		}
+#endif
 
-		/* Probe all real names for the alias */
-		do {
-			char *realname = llist_pop(&me->realnames);
-			struct module_entry *m2;
+		// process tail ---> head
+		rc = mod_process ( tail, 1 );
+	}
+	else
+		rc = 1;
 
-			DBG("probing alias %s by realname %s", me->modname, realname);
-			m2 = get_or_add_modentry(realname);
-			if (!(m2->flags & MODULE_FLAG_BLACKLISTED)
-			 && (!(m2->flags & MODULE_FLAG_LOADED)
-			    || (opt & MODPROBE_OPT_REMOVE))
-			) {
-//TODO: we can pass "me" as 2nd param to do_modprobe,
-//and make do_modprobe emit more meaningful error messages
-//with alias name included, not just module name alias resolves to.
-				rc |= do_modprobe(m2);
-			}
-			free(realname);
-		} while (me->realnames != NULL);
+	return rc;
+}
+
+static int mod_remove ( char *mod )
+{
+	int rc;
+	static struct mod_list_t rm_a_dummy = { "-a", 0, 0 };
+
+	struct mod_list_t *head = 0;
+	struct mod_list_t *tail = 0;
+
+	if ( mod )
+		check_dep ( mod, &head, &tail );
+	else  // autoclean
+		head = tail = &rm_a_dummy;
+
+	if ( head && tail )
+		rc = mod_process ( head, 0 );  // process head ---> tail
+	else
+		rc = 1;
+	return rc;
+
+}
+
+extern int modprobe_main(int argc, char** argv)
+{
+	int	opt;
+	int remove_opt = 0;
+
+	autoclean = show_only = quiet = do_syslog = verbose = 0;
+
+	while ((opt = getopt(argc, argv, "acdklnqrst:vVC:")) != -1) {
+		switch(opt) {
+			case 'c': // no config used
+			case 'l': // no pattern matching
+				return EXIT_SUCCESS;
+				break;
+			case 'C': // no config used
+			case 't': // no pattern matching
+				bb_error_msg_and_die("-t and -C not supported");
+
+			case 'a': // ignore
+			case 'd': // ignore
+				break;
+			case 'k':
+				autoclean++;
+				break;
+			case 'n':
+				show_only++;
+				break;
+			case 'q':
+				quiet++;
+				break;
+			case 'r':
+				remove_opt++;
+				break;
+			case 's':
+				do_syslog++;
+				break;
+			case 'v':
+				verbose++;
+				break;
+			case 'V':
+			default:
+				bb_show_usage();
+				break;
+		}
 	}
 
-	return (rc != 0);
+	depend = build_dep ( );
+
+	if ( !depend )
+		bb_error_msg_and_die ( "could not parse modules.dep\n" );
+
+	if (remove_opt) {
+		int rc = EXIT_SUCCESS;
+		do {
+			if (mod_remove ( optind < argc ?
+						bb_xstrdup (argv [optind]) : NULL )) {
+				bb_error_msg ("failed to remove module %s",
+						argv [optind] );
+				rc = EXIT_FAILURE;
+			}
+		} while ( ++optind < argc );
+
+		return rc;
+	}
+
+	if (optind >= argc)
+		bb_error_msg_and_die ( "No module or pattern provided\n" );
+
+	if ( mod_insert ( bb_xstrdup ( argv [optind] ), argc - optind - 1, argv + optind + 1 ))
+		bb_error_msg_and_die ( "failed to load module %s", argv [optind] );
+
+	return EXIT_SUCCESS;
 }
