@@ -6,8 +6,9 @@
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
 //config:config MODINFO
-//config:	bool "modinfo (24 kb)"
+//config:	bool "modinfo (25 kb)"
 //config:	default y
+//config:	select PLATFORM_LINUX
 //config:	help
 //config:	Show information about a Linux Kernel module
 
@@ -20,7 +21,7 @@
 #include "libbb.h"
 #include "modutils.h"
 
-static const char *const shortcuts[] ALIGN_PTR = {
+static const char *const shortcuts[] = {
 	"filename",	// -n
 	"author",	// -a
 	"description",	// -d
@@ -131,7 +132,7 @@ static void modinfo(const char *path, const char *version,
 //usage:     "\n	-p		Shortcut for '-F parm'"
 ////usage:     "\n	-n		Shortcut for '-F filename'"
 //usage:     "\n	-F keyword	Keyword to look for"
-//usage:     "\n	-0		NUL terminated output"
+//usage:     "\n	-0		Separate output with NULs"
 //usage:#define modinfo_example_usage
 //usage:       "$ modinfo -F vermagic loop\n"
 

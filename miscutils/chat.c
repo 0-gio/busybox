@@ -8,7 +8,7 @@
  * Licensed under GPLv2, see file LICENSE in this source tree.
  */
 //config:config CHAT
-//config:	bool "chat (6.3 kb)"
+//config:	bool "chat (6.6 kb)"
 //config:	default y
 //config:	help
 //config:	Simple chat utility.
@@ -79,7 +79,7 @@
 //kbuild:lib-$(CONFIG_CHAT) += chat.o
 
 //usage:#define chat_trivial_usage
-//usage:       "EXPECT [SEND [EXPECT [SEND]]...]"
+//usage:       "EXPECT [SEND [EXPECT [SEND...]]]"
 //usage:#define chat_full_usage "\n\n"
 //usage:       "Useful for interacting with a modem connected to stdin/stdout.\n"
 //usage:       "A script consists of \"expect-send\" argument pairs.\n"
@@ -201,9 +201,6 @@ int chat_main(int argc UNUSED_PARAM, char **argv)
 		DIR_RECORD,
 	};
 
-#define inbuf bb_common_bufsiz1
-	setup_common_bufsiz();
-
 	// make x* functions fail with correct exitcode
 	xfunc_error_retval = ERR_IO;
 
@@ -310,7 +307,7 @@ int chat_main(int argc UNUSED_PARAM, char **argv)
 			} else if (DIR_SAY == key) {
 				// just print argument verbatim
 				// TODO: should we use full_write() to avoid unistd/stdio conflict?
-				bb_simple_error_msg(arg);
+				bb_error_msg("%s", arg);
 			}
 			// next, please!
 			argv++;
@@ -364,36 +361,35 @@ int chat_main(int argc UNUSED_PARAM, char **argv)
 			// get reply
 			pfd.fd = STDIN_FILENO;
 			pfd.events = POLLIN;
-			while (exitcode == ERR_OK
+			while (!exitcode
 			    && poll(&pfd, 1, timeout) > 0
-			    /* && (pfd.revents & POLLIN) - may be untrue (e.g. only POLLERR set) */
+			    && (pfd.revents & POLLIN)
 			) {
 				llist_t *l;
 				ssize_t delta;
+#define buf bb_common_bufsiz1
+				setup_common_bufsiz();
 
 				// read next char from device
-				if (safe_read(STDIN_FILENO, inbuf + buf_len, 1) <= 0) {
-					exitcode = ERR_IO;
-					goto expect_done;
-				}
-
-				// dump device input if RECORD fname
-				if (record_fd > 0) {
-					full_write(record_fd, inbuf + buf_len, 1);
-				}
-				// dump device input if ECHO ON
-				if (echo) {
-//					if (inbuf[buf_len] < ' ') {
-//						full_write2_str("^");
-//						inbuf[buf_len] += '@';
-//					}
-					full_write(STDERR_FILENO, inbuf + buf_len, 1);
-				}
-				buf_len++;
-				// move input frame if we've reached higher bound
-				if (buf_len > COMMON_BUFSIZE) {
-					memmove(inbuf, inbuf + buf_len - max_len, max_len);
-					buf_len = max_len;
+				if (safe_read(STDIN_FILENO, buf+buf_len, 1) > 0) {
+					// dump device input if RECORD fname
+					if (record_fd > 0) {
+						full_write(record_fd, buf+buf_len, 1);
+					}
+					// dump device input if ECHO ON
+					if (echo) {
+//						if (buf[buf_len] < ' ') {
+//							full_write(STDERR_FILENO, "^", 1);
+//							buf[buf_len] += '@';
+//						}
+						full_write(STDERR_FILENO, buf+buf_len, 1);
+					}
+					buf_len++;
+					// move input frame if we've reached higher bound
+					if (buf_len > COMMON_BUFSIZE) {
+						memmove(buf, buf+buf_len-max_len, max_len);
+						buf_len = max_len;
+					}
 				}
 				// N.B. rule of thumb: values being looked for can
 				// be found only at the end of input buffer
@@ -403,20 +399,20 @@ int chat_main(int argc UNUSED_PARAM, char **argv)
 				// abort condition is met? -> bail out
 				for (l = aborts, exitcode = ERR_ABORT; l; l = l->link, ++exitcode) {
 					size_t len = strlen(l->data);
-					delta = buf_len - len;
-					if (delta >= 0 && !memcmp(inbuf + delta, l->data, len))
+					delta = buf_len-len;
+					if (delta >= 0 && !memcmp(buf+delta, l->data, len))
 						goto expect_done;
 				}
 				exitcode = ERR_OK;
 
 				// expected reply received? -> goto next command
 				delta = buf_len - expect_len;
-				if (delta >= 0 && memcmp(inbuf + delta, expect, expect_len) == 0)
+				if (delta >= 0 && !memcmp(buf+delta, expect, expect_len))
 					goto expect_done;
+#undef buf
 			} /* while (have data) */
 
-			// device timed out, or unexpected reply received,
-			// or we got a signal (poll() returned -1 with EINTR).
+			// device timed out or unexpected reply received
 			exitcode = ERR_TIMEOUT;
  expect_done:
 #if ENABLE_FEATURE_CHAT_NOFAIL
@@ -438,7 +434,7 @@ int chat_main(int argc UNUSED_PARAM, char **argv)
 			}
 #endif
 			// bail out unless we expected successfully
-			if (exitcode != ERR_OK)
+			if (exitcode)
 				break;
 
 			//-----------------------
@@ -477,12 +473,12 @@ int chat_main(int argc UNUSED_PARAM, char **argv)
 					if ('\\' == c) {
 						c = *++buf;
 						if ('d' == c) {
-							sleep1();
+							sleep(1);
 							len--;
 							continue;
 						}
 						if ('p' == c) {
-							msleep(10);
+							usleep(10000);
 							len--;
 							continue;
 						}
@@ -513,7 +509,7 @@ int chat_main(int argc UNUSED_PARAM, char **argv)
 #if ENABLE_FEATURE_CHAT_IMPLICIT_CR
 				// or terminate command with \r (if not inhibited)
 				else if (!nocr)
-					xwrite_str(STDOUT_FILENO, "\r");
+					xwrite(STDOUT_FILENO, "\r", 1);
 #endif
 				// bail out unless we sent command successfully
 				if (exitcode)

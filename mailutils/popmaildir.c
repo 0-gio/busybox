@@ -68,11 +68,10 @@
 static void pop3_checkr(const char *fmt, const char *param, char **ret)
 {
 	char *msg = send_mail_command(fmt, param);
-//FIXME: limit max len!!!
 	char *answer = xmalloc_fgetline(stdin);
 	if (answer && '+' == answer[0]) {
 		free(msg);
-		if (G.timeout)
+		if (timeout)
 			alarm(0);
 		if (ret) {
 			// skip "+OK "
@@ -93,7 +92,6 @@ static void pop3_check(const char *fmt, const char *param)
 int popmaildir_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int popmaildir_main(int argc UNUSED_PARAM, char **argv)
 {
-	unsigned opts;
 	char *buf;
 	unsigned nmsg;
 	char *hostname;
@@ -130,7 +128,7 @@ int popmaildir_main(int argc UNUSED_PARAM, char **argv)
 	opts = getopt32(argv, "^"
 		"bdmVcasTkt:+" "R:+Z:L:+H:+" IF_FEATURE_POPMAILDIR_DELIVERY("M:F:")
 		"\0" "-1:dd",
-		&G.timeout, NULL, NULL, NULL, &opt_nlines
+		&timeout, NULL, NULL, NULL, &opt_nlines
 		IF_FEATURE_POPMAILDIR_DELIVERY(, &delivery, &delivery) // we treat -M and -F the same
 	);
 	//argc -= optind;
@@ -158,7 +156,7 @@ int popmaildir_main(int argc UNUSED_PARAM, char **argv)
 				md5_ctx_t ctx;
 				char hex[16 * 2 + 1];
 			} md5;
-			uint32_t res[MD5_OUTSIZE / 4];
+			uint32_t res[16 / 4];
 
 			char *s = strchr(buf, '>');
 			if (s)
@@ -224,7 +222,7 @@ int popmaildir_main(int argc UNUSED_PARAM, char **argv)
 			fp = popen(delivery, "w");
 			unsetenv("FILENAME");
 			if (!fp) {
-				bb_simple_perror_msg("delivery helper");
+				bb_perror_msg("delivery helper");
 				break;
 			}
 		} else

@@ -182,8 +182,6 @@ dd compatibility options:
   conv=fsync      |  yes   |           |
   iflag=skip_bytes|  yes   |           |
   iflag=fullblock |  yes   |           |
-  oflag=seek_bytes|  yes   |           |
-  oflag=append    |  yes   |           |
 
 df POSIX options
  option           | exists | compliant | remarks
@@ -690,7 +688,7 @@ uniq Busybox specific options:
 
 uudecode POSIX options
  option           | exists | compliant | remarks
-  -o outfile      |  yes   | no        |
+  -o outfile      |  no    | no        |
 uudecode Busybox specific options: None
 
 uuencode POSIX options

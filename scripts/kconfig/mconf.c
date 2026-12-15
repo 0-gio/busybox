@@ -482,8 +482,7 @@ static int exec_conf(void)
 
 	*argptr++ = NULL;
 
-	if (pipe(pipefd))
-		_exit(EXIT_FAILURE);
+	pipe(pipefd);
 	pid = fork();
 	if (pid == 0) {
 		sigprocmask(SIG_SETMASK, &osset, NULL);
@@ -771,7 +770,7 @@ static void conf(struct menu *menu)
 		if (!type)
 			continue;
 
-		for (i = 0; input_buf[i] && !isspace((unsigned char)input_buf[i]); i++)
+		for (i = 0; input_buf[i] && !isspace(input_buf[i]); i++)
 			;
 		if (i >= sizeof(active_entry))
 			i = sizeof(active_entry) - 1;
@@ -847,11 +846,9 @@ static void conf(struct menu *menu)
 static void show_textbox(const char *title, const char *text, int r, int c)
 {
 	int fd;
-	int len = strlen(text);
 
 	fd = creat(".help.tmp", 0777);
-	if (write(fd, text, len) != len)
-		exit(1);
+	write(fd, text, strlen(text));
 	close(fd);
 	show_file(".help.tmp", title, r, c);
 	unlink(".help.tmp");

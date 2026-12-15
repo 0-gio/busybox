@@ -25,11 +25,6 @@
  *
  * FEATURE_INSTALLER or FEATURE_SUID will still link printf routines in. :(
  */
-
-/* Define this accessor before we #define "errno" our way */
-#include <errno.h>
-static inline int *get_perrno(void) { return &errno; }
-
 #include "busybox.h"
 
 #if !(defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) \
@@ -55,16 +50,6 @@ static inline int *get_perrno(void) { return &errno; }
 
 #include "usage_compressed.h"
 
-#if ENABLE_FEATURE_SH_EMBEDDED_SCRIPTS
-# define DEFINE_SCRIPT_DATA 1
-# include "embedded_scripts.h"
-#else
-# define NUM_SCRIPTS 0
-#endif
-#if NUM_SCRIPTS > 0
-# include "bb_archive.h"
-static const char packed_scripts[] ALIGN1 = { PACKED_SCRIPTS };
-#endif
 
 /* "Do not compress usage text if uncompressed text is small
  *  and we don't include bunzip2 code for other reasons"
@@ -112,8 +97,34 @@ static const char usage_messages[] ALIGN1 = UNPACKED_USAGE;
 
 static const char packed_usage[] ALIGN1 = { PACKED_USAGE };
 # include "bb_archive.h"
-# define unpack_usage_messages() \
-	unpack_bz2_data(packed_usage, sizeof(packed_usage), sizeof(UNPACKED_USAGE))
+static const char *unpack_usage_messages(void)
+{
+	char *outbuf = NULL;
+	bunzip_data *bd;
+	int i;
+	jmp_buf jmpbuf;
+
+	/* Setup for I/O error handling via longjmp */
+	i = setjmp(jmpbuf);
+	if (i == 0) {
+		i = start_bunzip(&jmpbuf,
+			&bd,
+			/* src_fd: */ -1,
+			/* inbuf:  */ packed_usage,
+			/* len:    */ sizeof(packed_usage)
+		);
+	}
+	/* read_bunzip can longjmp and end up here with i != 0
+	 * on read data errors! Not trivial */
+	if (i == 0) {
+		/* Cannot use xmalloc: will leak bd in NOFORK case! */
+		outbuf = malloc_or_warn(sizeof(UNPACKED_USAGE));
+		if (outbuf)
+			read_bunzip(bd, outbuf, sizeof(UNPACKED_USAGE));
+	}
+	dealloc_bunzip(bd);
+	return outbuf;
+}
 # define dealloc_usage_messages(s) free(s)
 
 #else
@@ -128,43 +139,38 @@ void FAST_FUNC bb_show_usage(void)
 {
 	if (ENABLE_SHOW_USAGE) {
 #ifdef SINGLE_APPLET_STR
-		/* Imagine that this applet is "true". Dont link in printf! */
+		/* Imagine that this applet is "true". Dont suck in printf! */
 		const char *usage_string = unpack_usage_messages();
 
-		if (usage_string) {
-			if (*usage_string == '\b') {
-				full_write2_str("No help available\n");
-			} else {
-				full_write2_str("Usage: "SINGLE_APPLET_STR" ");
-				full_write2_str(usage_string);
-				full_write2_str("\n");
-			}
-			if (ENABLE_FEATURE_CLEAN_UP)
-				dealloc_usage_messages((char*)usage_string);
+		if (*usage_string == '\b') {
+			full_write2_str("No help available.\n\n");
+		} else {
+			full_write2_str("Usage: "SINGLE_APPLET_STR" ");
+			full_write2_str(usage_string);
+			full_write2_str("\n\n");
 		}
+		if (ENABLE_FEATURE_CLEAN_UP)
+			dealloc_usage_messages((char*)usage_string);
 #else
 		const char *p;
 		const char *usage_string = p = unpack_usage_messages();
 		int ap = find_applet_by_name(applet_name);
 
-		if (ap < 0 || usage_string == NULL)
+		if (ap < 0) /* never happens, paranoia */
 			xfunc_die();
 		while (ap) {
 			while (*p++) continue;
 			ap--;
 		}
 		full_write2_str(bb_banner);
-		full_write2_str(" multi-call binary.\n"); /* common string */
+		full_write2_str(" multi-call binary.\n");
 		if (*p == '\b')
-			full_write2_str("\nNo help available\n");
+			full_write2_str("\nNo help available.\n\n");
 		else {
 			full_write2_str("\nUsage: ");
 			full_write2_str(applet_name);
-			if (p[0]) {
-				if (p[0] != '\n')
-					full_write2_str(" ");
-				full_write2_str(p);
-			}
+			full_write2_str(" ");
+			full_write2_str(p);
 			full_write2_str("\n");
 		}
 		if (ENABLE_FEATURE_CLEAN_UP)
@@ -176,7 +182,7 @@ void FAST_FUNC bb_show_usage(void)
 
 int FAST_FUNC find_applet_by_name(const char *name)
 {
-	unsigned i;
+	unsigned i, max;
 	int j;
 	const char *p;
 
@@ -200,43 +206,105 @@ int FAST_FUNC find_applet_by_name(const char *name)
 #endif
 
 	p = applet_names;
-#if KNOWN_APPNAME_OFFSETS <= 0
 	i = 0;
+#if KNOWN_APPNAME_OFFSETS <= 0
+	max = NUM_APPLETS;
 #else
-	i = NUM_APPLETS * (KNOWN_APPNAME_OFFSETS - 1);
+	max = NUM_APPLETS * KNOWN_APPNAME_OFFSETS;
 	for (j = ARRAY_SIZE(applet_nameofs)-1; j >= 0; j--) {
 		const char *pp = applet_names + applet_nameofs[j];
 		if (strcmp(name, pp) >= 0) {
 			//bb_error_msg("name:'%s' >= pp:'%s'", name, pp);
 			p = pp;
+			i = max - NUM_APPLETS;
 			break;
 		}
-		i -= NUM_APPLETS;
+		max -= NUM_APPLETS;
 	}
+	max /= (unsigned)KNOWN_APPNAME_OFFSETS;
 	i /= (unsigned)KNOWN_APPNAME_OFFSETS;
-	//bb_error_msg("name:'%s' starting from:'%s' i:%u", name, p, i);
+	//bb_error_msg("name:'%s' starting from:'%s' i:%u max:%u", name, p, i, max);
 #endif
 
 	/* Open-coded linear search without strcmp/strlen calls for speed */
-	while (*p) {
-		/* Do we see "name\0" at current position in applet_names? */
-		for (j = 0; *p == name[j]; ++j) {
-			if (*p++ == '\0') {
-				//bb_error_msg("found:'%s' i:%u", name, i);
-				return i; /* yes */
-			}
-		}
-		/* No. Have we gone too far, alphabetically? */
-		if (*p > name[j]) {
-			//bb_error_msg("break:'%s' i:%u", name, i);
-			break;
-		}
-		/* No. Move to the start of the next applet name. */
-		while (*p++ != '\0')
+
+#if 0 /*BB_UNALIGNED_MEMACCESS_OK && BB_LITTLE_ENDIAN*/
+	/* skip "[\0" name, it's surely not it */
+	if (ENABLE_TEST && LONE_CHAR(p, '['))
+		i++, p += 2;
+	/* All remaining applet names in p[] are at least 2 chars long */
+	/* name[] is also at least 2 chars long */
+
+	n32 = (name[0] << 0) | (name[1] << 8) | (name[2] << 16);
+	while (i < max) {
+		uint32_t p32;
+		char ch;
+
+		/* Quickly check match of the first 3 bytes */
+		move_from_unaligned32(p32, p);
+		p += 3;
+		if ((p32 & 0x00ffffff) != n32) {
+			/* Most likely case: 3 first bytes do not match */
+			i++;
+			if ((p32 & 0x00ff0000) == '\0')
+				continue; // p[2] was NUL
+			p++;
+			if ((p32 & 0xff000000) == '\0')
+				continue; // p[3] was NUL
+			/* p[0..3] aren't matching and none is NUL, check the rest */
+			while (*p++ != '\0')
+				continue;
 			continue;
+		}
+
+		/* Unlikely branch: first 3 bytes ([0..2]) match */
+		if ((p32 & 0x00ff0000) == '\0') {
+			/* name is 2-byte long, it is full match */
+			//bb_error_msg("found:'%s' i:%u", name, i);
+			return i;
+		}
+		/* Check remaining bytes [3..NUL] */
+		ch = (p32 >> 24);
+		j = 3;
+		while (ch == name[j]) {
+			if (ch == '\0') {
+				//bb_error_msg("found:'%s' i:%u", name, i);
+				return i;
+			}
+			ch = *++p;
+			j++;
+		}
+		/* Not a match. Skip it, including NUL */
+		while (ch != '\0')
+			ch = *++p;
+		p++;
 		i++;
 	}
 	return -1;
+#else
+	while (i < max) {
+		char ch;
+		j = 0;
+		/* Do we see "name\0" in applet_names[p] position? */
+		while ((ch = *p) == name[j]) {
+			if (ch == '\0') {
+				//bb_error_msg("found:'%s' i:%u", name, i);
+				return i; /* yes */
+			}
+			p++;
+			j++;
+		}
+		/* No.
+		 * p => 1st non-matching char in applet_names[],
+		 * skip to and including NUL.
+		 */
+		while (ch != '\0')
+			ch = *++p;
+		p++;
+		i++;
+	}
+	return -1;
+#endif
 }
 
 
@@ -246,8 +314,9 @@ void lbb_prepare(const char *applet
 void lbb_prepare(const char *applet
 		IF_FEATURE_INDIVIDUAL(, char **argv))
 {
-#ifdef bb_cached_errno_ptr
-	ASSIGN_CONST_PTR(&bb_errno, get_perrno());
+#ifdef __GLIBC__
+	(*(int **)&bb_errno) = __errno_location();
+	barrier();
 #endif
 	applet_name = applet;
 
@@ -262,14 +331,9 @@ void lbb_prepare(const char *applet
 	 && strcmp(argv[1], "--help") == 0
 	 && !is_prefixed_with(applet, "busybox")
 	) {
-		/* Special cases. POSIX says "test --help"
-		 * should be no different from e.g. "test --foo".
-		 */
-		if (!(ENABLE_TEST && strcmp(applet_name, "test") == 0)
-		 && !(ENABLE_TRUE && strcmp(applet_name, "true") == 0)
-		 && !(ENABLE_FALSE && strcmp(applet_name, "false") == 0)
-		 && !(ENABLE_ECHO && strcmp(applet_name, "echo") == 0)
-		)
+		/* Special case. POSIX says "test --help"
+		 * should be no different from e.g. "test --foo".  */
+		if (!ENABLE_TEST || strcmp(applet_name, "test") != 0)
 			bb_show_usage();
 	}
 #endif
@@ -578,7 +642,7 @@ static void check_suid(int applet_no)
 			/* same group / in group */
 			m >>= 3;
 		if (!(m & S_IXOTH)) /* is x bit not set? */
-			bb_simple_error_msg_and_die("you have no permission to run this applet");
+			bb_error_msg_and_die("you have no permission to run this applet");
 
 		/* We set effective AND saved ids. If saved-id is not set
 		 * like we do below, seteuid(0) can still later succeed! */
@@ -590,7 +654,7 @@ static void check_suid(int applet_no)
 			rgid = sct->m_ugid.gid;
 		/* else: we will set egid = rgid, thus dropping sgid effect */
 		if (setresgid(-1, rgid, rgid))
-			bb_simple_perror_msg_and_die("setresgid");
+			bb_perror_msg_and_die("setresgid");
 
 		/* Are we directed to change uid
 		 * (APPLET = s** USER.GROUP or APPLET = S** USER.GROUP)?
@@ -600,7 +664,7 @@ static void check_suid(int applet_no)
 			uid = sct->m_ugid.uid;
 		/* else: we will set euid = ruid, thus dropping suid effect */
 		if (setresuid(-1, uid, uid))
-			bb_simple_perror_msg_and_die("setresuid");
+			bb_perror_msg_and_die("setresuid");
 
 		goto ret;
 	}
@@ -610,7 +674,7 @@ static void check_suid(int applet_no)
 
 		if (!onetime) {
 			onetime = 1;
-			bb_simple_error_msg("using fallback suid method");
+			bb_error_msg("using fallback suid method");
 		}
 	}
 #   endif
@@ -620,7 +684,7 @@ static void check_suid(int applet_no)
 		/* Real uid is not 0. If euid isn't 0 too, suid bit
 		 * is most probably not set on our executable */
 		if (geteuid())
-			bb_simple_error_msg_and_die("must be suid to work properly");
+			bb_error_msg_and_die("must be suid to work properly");
 	} else if (APPLET_SUID(applet_no) == BB_SUID_DROP) {
 		/*
 		 * Drop all privileges.
@@ -670,7 +734,7 @@ static void install_links(const char *busybox, int use_symbolic_links,
 	 * busybox.h::bb_install_loc_t, or else... */
 	int (*lf)(const char *, const char *);
 	char *fpc;
-	const char *appname = applet_names;
+        const char *appname = applet_names;
 	unsigned i;
 	int rc;
 
@@ -701,54 +765,7 @@ static void install_links(const char *busybox UNUSED_PARAM,
 }
 # endif
 
-# if ENABLE_BUSYBOX || NUM_APPLETS > 0
 static void run_applet_and_exit(const char *name, char **argv) NORETURN;
-#endif
-
-# if NUM_SCRIPTS > 0
-static int find_script_by_name(const char *name)
-{
-	int i;
-	int applet = find_applet_by_name(name);
-
-	if (applet >= 0) {
-		for (i = 0; i < NUM_SCRIPTS; ++i)
-			if (applet_numbers[i] == applet)
-				return i;
-	}
-	return -1;
-}
-
-int scripted_main(int argc UNUSED_PARAM, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int scripted_main(int argc UNUSED_PARAM, char **argv)
-{
-	int script = find_script_by_name(applet_name);
-	if (script >= 0)
-#  if ENABLE_SHELL_ASH
-		return ash_main(-script - 1, argv);
-#  elif ENABLE_SHELL_HUSH
-		return hush_main(-script - 1, argv);
-#  else
-		return 1;
-#  endif
-	return 0;
-}
-
-char* FAST_FUNC
-get_script_content(unsigned n)
-{
-	char *t = unpack_bz2_data(packed_scripts, sizeof(packed_scripts),
-					UNPACKED_SCRIPTS_LENGTH);
-	if (t) {
-		while (n != 0) {
-			while (*t++ != '\0')
-				continue;
-			n--;
-		}
-	}
-	return t;
-}
-# endif /* NUM_SCRIPTS > 0 */
 
 # if ENABLE_BUSYBOX
 #  if ENABLE_FEATURE_SH_STANDALONE && ENABLE_FEATURE_TAB_COMPLETION
@@ -787,9 +804,6 @@ int busybox_main(int argc UNUSED_PARAM, char **argv)
 			"\n"
 			"Usage: busybox [function [arguments]...]\n"
 			"   or: busybox --list"IF_FEATURE_INSTALLER("[-full]")"\n"
-#  if ENABLE_FEATURE_SHOW_SCRIPT && NUM_SCRIPTS > 0
-			"   or: busybox --show SCRIPT\n"
-#  endif
 			IF_FEATURE_INSTALLER(
 			"   or: busybox --install [-s] [DIR]\n"
 			)
@@ -812,9 +826,9 @@ int busybox_main(int argc UNUSED_PARAM, char **argv)
 			"Currently defined functions:\n"
 		);
 		col = 0;
+		a = applet_names;
 		/* prevent last comma to be in the very last pos */
 		output_width--;
-		a = applet_names;
 		while (*a) {
 			int len2 = strlen(a) + 2;
 			if (col >= (int)output_width - len2) {
@@ -834,19 +848,6 @@ int busybox_main(int argc UNUSED_PARAM, char **argv)
 		full_write2_str("\n");
 		return 0;
 	}
-
-#  if ENABLE_FEATURE_SHOW_SCRIPT && NUM_SCRIPTS > 0
-	if (strcmp(argv[1], "--show") == 0) {
-		int n;
-		if (!argv[2])
-			bb_error_msg_and_die(bb_msg_requires_arg, "--show");
-		n = find_script_by_name(argv[2]);
-		if (n < 0)
-			bb_error_msg_and_die("script '%s' not found", argv[2]);
-		full_write1_str(get_script_content(n));
-		return 0;
-	}
-#  endif
 
 	if (is_prefixed_with(argv[1], "--list")) {
 		unsigned i = 0;
@@ -892,39 +893,37 @@ int busybox_main(int argc UNUSED_PARAM, char **argv)
 
 	if (strcmp(argv[1], "--help") == 0) {
 		/* "busybox --help [<applet>]" */
-		if (!argv[2]
-#  if ENABLE_FEATURE_SH_STANDALONE && ENABLE_FEATURE_TAB_COMPLETION
-		 || strcmp(argv[2], "busybox") == 0 /* prevent getting "No help available" */
-#  endif
-		)
+		if (!argv[2])
 			goto help;
 		/* convert to "<applet> --help" */
-		applet_name = argv[0] = argv[2];
+		argv[0] = argv[2];
 		argv[2] = NULL;
-		if (find_applet_by_name(applet_name) >= 0) {
-			/* Make "--help foo" exit with 0: */
-			xfunc_error_retval = 0;
-			bb_show_usage();
-		} /* else: unknown applet, fall through (causes "applet not found" later) */
 	} else {
 		/* "busybox <applet> arg1 arg2 ..." */
 		argv++;
-		/* We support "busybox /a/path/to/applet args..." too. Allows for
-		 * "#!/bin/busybox"-style wrappers
-		 */
-		applet_name = bb_get_last_path_component_nostrip(argv[0]);
 	}
+	/* We support "busybox /a/path/to/applet args..." too. Allows for
+	 * "#!/bin/busybox"-style wrappers */
+	applet_name = bb_get_last_path_component_nostrip(argv[0]);
 	run_applet_and_exit(applet_name, argv);
 }
 # endif
 
 # if NUM_APPLETS > 0
-void FAST_FUNC show_usage_if_dash_dash_help(int applet_no, char **argv)
+void FAST_FUNC run_applet_no_and_exit(int applet_no, const char *name, char **argv)
 {
+	int argc = string_array_len(argv);
+
+	/*
+	 * We do not use argv[0]: do not want to repeat massaging of
+	 * "-/sbin/halt" -> "halt", for example.
+	 */
+	applet_name = name;
+
 	/* Special case. POSIX says "test --help"
 	 * should be no different from e.g. "test --foo".
 	 * Thus for "test", we skip --help check.
-	 * "true", "false", "echo" are also special.
+	 * "true" and "false" are also special.
 	 */
 	if (1
 #  if defined APPLET_NO_test
@@ -936,36 +935,16 @@ void FAST_FUNC show_usage_if_dash_dash_help(int applet_no, char **argv)
 #  if defined APPLET_NO_false
 	 && applet_no != APPLET_NO_false
 #  endif
-#  if defined APPLET_NO_echo
-	 && applet_no != APPLET_NO_echo
-#  endif
 	) {
-		if (argv[1] && !argv[2] && strcmp(argv[1], "--help") == 0) {
+		if (argc == 2 && strcmp(argv[1], "--help") == 0) {
 			/* Make "foo --help" exit with 0: */
 			xfunc_error_retval = 0;
 			bb_show_usage();
 		}
 	}
-}
-
-void FAST_FUNC run_applet_no_and_exit(int applet_no, const char *name, char **argv)
-{
-	int argc;
-
-	/*
-	 * We do not use argv[0]: do not want to repeat massaging of
-	 * "-/sbin/halt" -> "halt", for example.
-	 */
-	applet_name = name;
-
-	show_usage_if_dash_dash_help(applet_no, argv);
-
 	if (ENABLE_FEATURE_SUID)
 		check_suid(applet_no);
-
-	argc = string_array_len(argv);
 	xfunc_error_retval = applet_main[applet_no](argc, argv);
-
 	/* Note: applet_main() may also not return (die on a xfunc or such) */
 	xfunc_die();
 }
@@ -995,33 +974,7 @@ static NORETURN void run_applet_and_exit(const char *name, char **argv)
 }
 # endif
 
-#else /* defined(SINGLE_APPLET_MAIN) */
-
-# if NUM_SCRIPTS > 0
-/* if SINGLE_APPLET_MAIN, these two functions are simpler: */
-int scripted_main(int argc UNUSED_PARAM, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int scripted_main(int argc UNUSED_PARAM, char **argv)
-{
-#  if ENABLE_SHELL_ASH
-	int script = 0;
-	return ash_main(-script - 1, argv);
-#  elif ENABLE_SHELL_HUSH
-	int script = 0;
-	return hush_main(-script - 1, argv);
-#  else
-	return 1;
-#  endif
-}
-char* FAST_FUNC
-get_script_content(unsigned n UNUSED_PARAM)
-{
-	char *t = unpack_bz2_data(packed_scripts, sizeof(packed_scripts),
-					UNPACKED_SCRIPTS_LENGTH);
-	return t;
-}
-# endif /* NUM_SCRIPTS > 0 */
-
-#endif /* defined(SINGLE_APPLET_MAIN) */
+#endif /* !defined(SINGLE_APPLET_MAIN) */
 
 
 #if ENABLE_BUILD_LIBBUSYBOX
@@ -1093,7 +1046,7 @@ int main(int argc UNUSED_PARAM, char **argv)
 
 	full_write2_str(bb_basename(argv[0]));
 	full_write2_str(": no applets enabled\n");
-	return 127;
+	exit(127);
 
 #else
 
@@ -1112,14 +1065,8 @@ int main(int argc UNUSED_PARAM, char **argv)
 	 || ENABLE_FEATURE_PREFER_APPLETS
 	 || !BB_MMU
 	) {
-		if (NUM_APPLETS > 1) {
-			/* Careful, do not trash comm of "SCRIPT.sh" -
-			 * the case when started from e.g. #!/bin/ash script.
-			 * (not limited to shells - #!/bin/awk scripts also exist)
-			 */
-			if (re_execed_comm())
-				set_task_comm(applet_name);
-		}
+		if (NUM_APPLETS > 1)
+			set_task_comm(applet_name);
 	}
 
 	parse_config_file(); /* ...maybe, if FEATURE_SUID_CONFIG */
