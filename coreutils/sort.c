@@ -12,13 +12,13 @@
  * http://www.opengroup.org/onlinepubs/007904975/utilities/sort.html
  */
 //config:config SORT
-//config:	bool "sort (7.7 kb)"
+//config:	bool "sort (7.4 kb)"
 //config:	default y
 //config:	help
 //config:	sort is used to sort lines of text in specified files.
 //config:
 //config:config FEATURE_SORT_BIG
-//config:	bool "Full SuSv3 compliant sort (support -ktcbdfioghM)"
+//config:	bool "Full SuSv3 compliant sort (support -ktcbdfiogM)"
 //config:	default y
 //config:	depends on SORT
 //config:	help
@@ -43,7 +43,7 @@
 
 //usage:#define sort_trivial_usage
 //usage:       "[-nru"
-//usage:	IF_FEATURE_SORT_BIG("ghMcszbdfiokt] [-o FILE] [-k START[.OFS][OPTS][,END[.OFS][OPTS]] [-t CHAR")
+//usage:	IF_FEATURE_SORT_BIG("gMcszbdfiokt] [-o FILE] [-k start[.offset][opts][,end[.offset][opts]] [-t CHAR")
 //usage:       "] [FILE]..."
 //usage:#define sort_full_usage "\n\n"
 //usage:       "Sort lines of text\n"
@@ -59,16 +59,14 @@
 //usage:     "\n	-n	Sort numbers"
 //usage:	IF_FEATURE_SORT_BIG(
 //usage:     "\n	-g	General numerical sort"
-//usage:     "\n	-h	Sort human readable numbers (2K 1G)"
 //usage:     "\n	-M	Sort month"
-//usage:     "\n	-V	Sort version"
 //usage:     "\n	-t CHAR	Field separator"
 //usage:     "\n	-k N[,M] Sort by Nth field"
 //usage:	)
 //usage:     "\n	-r	Reverse sort order"
 //usage:     "\n	-s	Stable (don't sort ties alphabetically)"
 //usage:     "\n	-u	Suppress duplicate lines"
-//usage:     "\n	-z	NUL terminated input and output"
+//usage:     "\n	-z	Lines are terminated by NUL, not newline"
 ///////:     "\n	-m	Ignored for GNU compatibility"
 ///////:     "\n	-S BUFSZ Ignored for GNU compatibility"
 ///////:     "\n	-T TMPDIR Ignored for GNU compatibility"
@@ -93,34 +91,32 @@
 
 /* These are sort types */
 enum {
-	FLAG_n  = 1 << 0,       /* Numeric sort */
-	FLAG_g  = 1 << 1,       /* Sort using strtod() */
-	FLAG_h  = 1 << 2,       /* Sort using strtod(), plus KMGT suffixes */
-	FLAG_M  = 1 << 3,       /* Sort date */
-	FLAG_V  = 1 << 4,       /* Sort version */
+	FLAG_n  = 1,            /* Numeric sort */
+	FLAG_g  = 2,            /* Sort using strtod() */
+	FLAG_M  = 4,            /* Sort date */
 /* ucsz apply to root level only, not keys.  b at root level implies bb */
-	FLAG_u  = 1 << 5,       /* Unique */
-	FLAG_c  = 1 << 6,       /* Check: no output, exit(!ordered) */
-	FLAG_s  = 1 << 7,       /* Stable sort, no ascii fallback at end */
-	FLAG_z  = 1 << 8,       /* Input and output is NUL terminated, not \n */
+	FLAG_u  = 8,            /* Unique */
+	FLAG_c  = 0x10,         /* Check: no output, exit(!ordered) */
+	FLAG_s  = 0x20,         /* Stable sort, no ascii fallback at end */
+	FLAG_z  = 0x40,         /* Input and output is NUL terminated, not \n */
 /* These can be applied to search keys, the previous four can't */
-	FLAG_b  = 1 << 9,       /* Ignore leading blanks */
-	FLAG_r  = 1 << 10,      /* Reverse */
-	FLAG_d  = 1 << 11,      /* Ignore !(isalnum()|isspace()) */
-	FLAG_f  = 1 << 12,      /* Force uppercase */
-	FLAG_i  = 1 << 13,      /* Ignore !isprint() */
-	FLAG_m  = 1 << 14,      /* ignored: merge already sorted files; do not sort */
-	FLAG_S  = 1 << 15,      /* ignored: -S, --buffer-size=SIZE */
-	FLAG_T  = 1 << 16,      /* ignored: -T, --temporary-directory=DIR */
-	FLAG_o  = 1 << 17,
-	FLAG_k  = 1 << 18,
-	FLAG_t  = 1 << 19,
+	FLAG_b  = 0x80,         /* Ignore leading blanks */
+	FLAG_r  = 0x100,        /* Reverse */
+	FLAG_d  = 0x200,        /* Ignore !(isalnum()|isspace()) */
+	FLAG_f  = 0x400,        /* Force uppercase */
+	FLAG_i  = 0x800,        /* Ignore !isprint() */
+	FLAG_m  = 0x1000,       /* ignored: merge already sorted files; do not sort */
+	FLAG_S  = 0x2000,       /* ignored: -S, --buffer-size=SIZE */
+	FLAG_T  = 0x4000,       /* ignored: -T, --temporary-directory=DIR */
+	FLAG_o  = 0x8000,
+	FLAG_k  = 0x10000,
+	FLAG_t  = 0x20000,
 	FLAG_bb = 0x80000000,   /* Ignore trailing blanks  */
 	FLAG_no_tie_break = 0x40000000,
 };
 
 static const char sort_opt_str[] ALIGN1 = "^"
-			"nghMVucszbrdfimS:T:o:k:*t:"
+			"ngMucszbrdfimS:T:o:k:*t:"
 			"\0" "o--o:t--t"/*-t, -o: at most one of each*/;
 /*
  * OPT_STR must not be string literal, needs to have stable address:
@@ -255,25 +251,6 @@ static struct sort_key *add_key(void)
 #define GET_LINE(fp) xmalloc_fgetline(fp)
 #endif
 
-#if ENABLE_FEATURE_SORT_BIG
-static int scale_suffix(const char *tail)
-{
-	static const char suffix[] ALIGN1 = "kmgtpezy";
-	const char *s;
-	int n;
-
-	if (!tail[0])
-		return -1;
-	s = strchr(suffix, tail[0] | 0x20);
-	if (!s)
-		return -1;
-	n = s - suffix;
-	if (n != 0 && tail[0] >= 'a')
-		return -1; /* mg... not accepted, only MG... */
-	return n;
-}
-#endif
-
 /* Iterate through keys list and perform comparisons */
 static int compare_keys(const void *xarg, const void *yarg)
 {
@@ -296,15 +273,10 @@ static int compare_keys(const void *xarg, const void *yarg)
 		y = *(char **)yarg;
 #endif
 		/* Perform actual comparison */
-		switch (flags & (FLAG_n | FLAG_g | FLAG_h | FLAG_M | FLAG_V)) {
+		switch (flags & (FLAG_n | FLAG_M | FLAG_g)) {
 		default:
-			bb_simple_error_msg_and_die("unknown sort type");
+			bb_error_msg_and_die("unknown sort type");
 			break;
-#if defined(HAVE_STRVERSCMP) && HAVE_STRVERSCMP == 1
-		case FLAG_V:
-			retval = strverscmp(x, y);
-			break;
-#endif
 		/* Ascii sort */
 		case 0:
 #if ENABLE_LOCALE_SUPPORT
@@ -314,10 +286,8 @@ static int compare_keys(const void *xarg, const void *yarg)
 #endif
 			break;
 #if ENABLE_FEATURE_SORT_BIG
-		case FLAG_g:
-		case FLAG_h: {
+		case FLAG_g: {
 			char *xx, *yy;
-//TODO: needs setlocale(LC_NUMERIC, "C")?
 			double dx = strtod(x, &xx);
 			double dy = strtod(y, &yy);
 			/* not numbers < NaN < -infinity < numbers < +infinity) */
@@ -330,26 +300,16 @@ static int compare_keys(const void *xarg, const void *yarg)
 				retval = (dy != dy) ? 0 : -1;
 			else if (dy != dy)
 				retval = 1;
-			else {
-				if (flags & FLAG_h) {
-					int xs = scale_suffix(xx);
-					int ys = scale_suffix(yy);
-					if (xs != ys) {
-						retval = xs - ys;
-						break;
-					}
-				}
-				/* Check for infinity.  Could underflow, but it avoids libm. */
-				if (1.0 / dx == 0.0) {
-					if (dx < 0)
-						retval = (1.0 / dy == 0.0 && dy < 0) ? 0 : -1;
-					else
-						retval = (1.0 / dy == 0.0 && dy > 0) ? 0 : 1;
-				} else if (1.0 / dy == 0.0)
-					retval = (dy < 0) ? 1 : -1;
+			/* Check for infinity.  Could underflow, but it avoids libm. */
+			else if (1.0 / dx == 0.0) {
+				if (dx < 0)
+					retval = (1.0 / dy == 0.0 && dy < 0) ? 0 : -1;
 				else
-					retval = (dx > dy) ? 1 : ((dx < dy) ? -1 : 0);
-			}
+					retval = (1.0 / dy == 0.0 && dy > 0) ? 0 : 1;
+			} else if (1.0 / dy == 0.0)
+				retval = (dy < 0) ? 1 : -1;
+			else
+				retval = (dx > dy) ? 1 : ((dx < dy) ? -1 : 0);
 			break;
 		}
 		case FLAG_M: {
@@ -357,9 +317,9 @@ static int compare_keys(const void *xarg, const void *yarg)
 			int dx;
 			char *xx, *yy;
 
-			xx = strptime(skip_whitespace(x), "%b", &thyme);
+			xx = strptime(x, "%b", &thyme);
 			dx = thyme.tm_mon;
-			yy = strptime(skip_whitespace(y), "%b", &thyme);
+			yy = strptime(y, "%b", &thyme);
 			if (!xx)
 				retval = (!yy) ? 0 : -1;
 			else if (!yy)
@@ -412,9 +372,7 @@ static int compare_keys(const void *xarg, const void *yarg)
 
 			/* If x > y, 1, else -1 */
 			retval = (x32 > y32) * 2 - 1;
-			/* Here, -r has no effect! */
-			return retval;
-		}
+		} else
 		if (!(option_mask32 & FLAG_no_tie_break)) {
 			/* fallback sort */
 			flags = option_mask32;
@@ -433,10 +391,10 @@ static unsigned str2u(char **str)
 {
 	unsigned long lu;
 	if (!isdigit((*str)[0]))
-		bb_simple_error_msg_and_die("bad field specification");
+		bb_error_msg_and_die("bad field specification");
 	lu = strtoul(*str, str, 10);
 	if ((sizeof(long) > sizeof(int) && lu > INT_MAX) || !lu)
-		bb_simple_error_msg_and_die("bad field specification");
+		bb_error_msg_and_die("bad field specification");
 	return lu;
 }
 #endif
@@ -496,7 +454,7 @@ int sort_main(int argc UNUSED_PARAM, char **argv)
 #if ENABLE_FEATURE_SORT_BIG
 	if (opts & FLAG_t) {
 		if (!str_t[0] || str_t[1])
-			bb_simple_error_msg_and_die("bad -t parameter");
+			bb_error_msg_and_die("bad -t parameter");
 		key_separator = str_t[0];
 	}
 	/* note: below this point we use option_mask32, not opts,
@@ -508,7 +466,6 @@ int sort_main(int argc UNUSED_PARAM, char **argv)
 			FLAG_allowed_for_k =
 				FLAG_n | /* Numeric sort */
 				FLAG_g | /* Sort using strtod() */
-				FLAG_h | /* Sort using strtod(), plus KMGT suffixes */
 				FLAG_M | /* Sort date */
 				FLAG_b | /* Ignore leading blanks */
 				FLAG_r | /* Reverse */
@@ -540,10 +497,10 @@ int sort_main(int argc UNUSED_PARAM, char **argv)
 					because comma isn't in OPT_STR */
 				idx = strchr(OPT_STR, *str_k);
 				if (!idx)
-					bb_simple_error_msg_and_die("unknown key option");
+					bb_error_msg_and_die("unknown key option");
 				flag = 1 << (idx - OPT_STR);
 				if (flag & ~FLAG_allowed_for_k)
-					bb_simple_error_msg_and_die("unknown sort type");
+					bb_error_msg_and_die("unknown sort type");
 				/* b after ',' means strip _trailing_ space */
 				if (i && flag == FLAG_b)
 					flag = FLAG_bb;
@@ -652,12 +609,11 @@ int sort_main(int argc UNUSED_PARAM, char **argv)
 	/* Handle -u */
 	if (option_mask32 & FLAG_u) {
 		int j = 0;
-		/* coreutils 6.3 drop lines for which only key is the same:
-		 * - disabling last-resort compare, or else compare_keys()
-		 * will be the same only for completely identical lines
-		 * - disabling -s (same reasons)
+		/* coreutils 6.3 drop lines for which only key is the same
+		 * -- disabling last-resort compare, or else compare_keys()
+		 * will be the same only for completely identical lines.
 		 */
-		option_mask32 = (option_mask32 | FLAG_no_tie_break) & (~FLAG_s);
+		option_mask32 |= FLAG_no_tie_break;
 		for (i = 1; i < linecount; i++) {
 			if (compare_keys(&lines[j], &lines[i]) == 0)
 				free(lines[i]);
@@ -680,5 +636,5 @@ int sort_main(int argc UNUSED_PARAM, char **argv)
 			printf("%s%c", lines[i], ch);
 	}
 
-	fflush_stdout_and_exit_SUCCESS();
+	fflush_stdout_and_exit(EXIT_SUCCESS);
 }

@@ -70,7 +70,7 @@
  * mv -f ./"$DATAFILE" save/
  */
 //config:config LPD
-//config:	bool "lpd (5.5 kb)"
+//config:	bool "lpd (5.3 kb)"
 //config:	default y
 //config:	help
 //config:	lpd is a print spooling daemon.
@@ -114,8 +114,8 @@ static char *xmalloc_read_stdin(void)
 	return xmalloc_reads(STDIN_FILENO, &max);
 }
 
-int lpd_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int lpd_main(int argc UNUSED_PARAM, char **argv)
+int lpd_main(int argc, char *argv[]) MAIN_EXTERNALLY_VISIBLE;
+int lpd_main(int argc UNUSED_PARAM, char *argv[])
 {
 	int spooling = spooling; // for compiler
 	char *s, *queue;
@@ -133,8 +133,6 @@ int lpd_main(int argc UNUSED_PARAM, char **argv)
 
 	// read command
 	s = queue = xmalloc_read_stdin();
-	if (!s) // eof?
-		return EXIT_FAILURE;
 	// we understand only "receive job" command
 	if (2 != *queue) {
  unsupported_cmd:
@@ -206,7 +204,7 @@ int lpd_main(int argc UNUSED_PARAM, char **argv)
 		}
 
 		// validate input.
-		// we understand only "control file" or "data file" subcmds
+		// we understand only "control file" or "data file" cmds
 		if (2 != s[0] && 3 != s[0])
 			goto unsupported_cmd;
 		if (spooling & (1 << (s[0]-1))) {
@@ -293,7 +291,7 @@ int lpd_main(int argc UNUSED_PARAM, char **argv)
  err_exit:
 	// don't keep corrupted files
 	if (spooling) {
-		int i;
+#define i spooling
 		for (i = 2; --i >= 0; )
 			if (filenames[i])
 				unlink(filenames[i]);
