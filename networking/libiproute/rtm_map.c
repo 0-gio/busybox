@@ -1,18 +1,22 @@
-/* vi: set sw=4 ts=4: */
 /*
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * as published by the Free Software Foundation; either version
- * 2 of the License, or (at your option) any later version.
+ * rtm_map.c
  *
- * Authors: Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
+ *		This program is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
+ *
+ * Authors:	Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
+ *
  */
 
-#include "libbb.h"
+#include <stdlib.h>
+#include <string.h>
+
 #include "rt_names.h"
 #include "utils.h"
 
-const char* FAST_FUNC rtnl_rtntype_n2a(int id, char *buf)
+char *rtnl_rtntype_n2a(int id, char *buf, int len)
 {
 	switch (id) {
 	case RTN_UNSPEC:
@@ -40,62 +44,52 @@ const char* FAST_FUNC rtnl_rtntype_n2a(int id, char *buf)
 	case RTN_XRESOLVE:
 		return "xresolve";
 	default:
-		/* buf is SPRINT_BSIZE big */
-		sprintf(buf, "%d", id);
+		snprintf(buf, len, "%d", id);
 		return buf;
 	}
 }
 
 
-int FAST_FUNC rtnl_rtntype_a2n(int *id, char *arg)
+int rtnl_rtntype_a2n(int *id, char *arg)
 {
-	static const char keywords[] ALIGN1 =
-		"local\0""nat\0""broadcast\0""brd\0""anycast\0"
-		"multicast\0""prohibit\0""unreachable\0""blackhole\0"
-		"xresolve\0""unicast\0""throw\0";
-	enum {
-		ARG_local = 1, ARG_nat, ARG_broadcast, ARG_brd, ARG_anycast,
-		ARG_multicast, ARG_prohibit, ARG_unreachable, ARG_blackhole,
-		ARG_xresolve, ARG_unicast, ARG_throw
-	};
-	const smalluint key = index_in_substrings(keywords, arg) + 1;
 	char *end;
 	unsigned long res;
 
-	if (key == ARG_local)
+	if (strcmp(arg, "local") == 0)
 		res = RTN_LOCAL;
-	else if (key == ARG_nat)
+	else if (strcmp(arg, "nat") == 0)
 		res = RTN_NAT;
-	else if (key == ARG_broadcast || key == ARG_brd)
+	else if (matches(arg, "broadcast") == 0 ||
+		 strcmp(arg, "brd") == 0)
 		res = RTN_BROADCAST;
-	else if (key == ARG_anycast)
+	else if (matches(arg, "anycast") == 0)
 		res = RTN_ANYCAST;
-	else if (key == ARG_multicast)
+	else if (matches(arg, "multicast") == 0)
 		res = RTN_MULTICAST;
-	else if (key == ARG_prohibit)
+	else if (matches(arg, "prohibit") == 0)
 		res = RTN_PROHIBIT;
-	else if (key == ARG_unreachable)
+	else if (matches(arg, "unreachable") == 0)
 		res = RTN_UNREACHABLE;
-	else if (key == ARG_blackhole)
+	else if (matches(arg, "blackhole") == 0)
 		res = RTN_BLACKHOLE;
-	else if (key == ARG_xresolve)
+	else if (matches(arg, "xresolve") == 0)
 		res = RTN_XRESOLVE;
-	else if (key == ARG_unicast)
+	else if (matches(arg, "unicast") == 0)
 		res = RTN_UNICAST;
-	else if (key == ARG_throw)
+	else if (strcmp(arg, "throw") == 0)
 		res = RTN_THROW;
 	else {
 		res = strtoul(arg, &end, 0);
-		if (end == arg || *end || res > 255)
+		if (!end || end == arg || *end || res > 255)
 			return -1;
 	}
 	*id = res;
 	return 0;
 }
 
-int FAST_FUNC get_rt_realms(uint32_t *realms, char *arg)
+int get_rt_realms(__u32 *realms, char *arg)
 {
-	uint32_t realm = 0;
+	__u32 realm = 0;
 	char *p = strchr(arg, '/');
 
 	*realms = 0;
