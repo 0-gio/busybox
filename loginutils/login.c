@@ -323,9 +323,6 @@ int login_main(int argc UNUSED_PARAM, char **argv)
 		if (!username[0])
 			get_username_or_die(username, sizeof(username));
 
-		if(strcmp(username, "admin") == 0)
-			safe_strncpy(username, "root", sizeof(username));
-
 #if ENABLE_PAM
 		pamret = pam_start("login", username, &conv, &pamh);
 		if (pamret != PAM_SUCCESS) {

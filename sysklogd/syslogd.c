@@ -71,8 +71,6 @@
 
 #include <sys/un.h>
 #include <sys/uio.h>
-#include <sys/time.h>
-#include <time.h>
 
 #if ENABLE_FEATURE_REMOTE_LOG
 #include <netinet/in.h>
@@ -746,7 +744,7 @@ static void parse_fac_prio_20(int pri, char *res20)
 #if ENABLE_FEATURE_VENDOR_FORMAT_LOG
 
 /*the file save the log information format: timestamp:log*/
-#define SYSLOG_FILE "/tmp/log/log_message"
+#define SYSLOG_FILE "tmp/log/log_message"
 /*DUT get the NTP time first.*/
 #define NTP_FTIME "/tmp/log/updated_log"
 
@@ -847,10 +845,6 @@ void check_log_len(char * msg, int time_len)
 		cut_log(msg, "]", log_max_len);
 		return;
 	}
-	if (strncasecmp(msg, "[Block Attack]", strlen("[Block Attack]")) == 0) {
-		cut_log(msg, "Known BOT Attacks and Port Scans", log_max_len);
-		return;
-	}
 	/*default cutting*/
 	msg[log_max_len] = '\0';
 	return;
@@ -915,8 +909,6 @@ struct log_category reg_logs[]={
 	{"3G/4G",                                              10},     /*  ReadyShare Mobile Connect */
 	{"SD card attached",                                   10},     /*  ReadyShare */
 	{"OpenVPN",                                            11},     /*  VPN */
-	{"DFS radar",                                          12},     /*  VPN */
-	{"Block Attack",								4},		/* Router operation */
 	{NULL,                                                  0},		 
 };
 /*
@@ -1013,14 +1005,7 @@ int generate_log_message(int flag,int info)
 	systime = uptime();
 	s_time = now - systime;
 
-
-
-	char cmd[128];
-	char *tempMsg="/var/log/message-temp";
-	snprintf(cmd,128,"tac %s > %s", SYSLOG_FILE, tempMsg);
-	system(cmd);
-
-	if ((fp = fopen(tempMsg,"r")) == NULL || (flog = fopen(G.logFile.path,"w")) == NULL ){
+	if ((fp = fopen(SYSLOG_FILE,"r")) == NULL || (flog = fopen(G.logFile.path,"w")) == NULL ){
 		if(fp != NULL)
 			fclose(fp);
 		printf("syslogd cannot open the temparary log file %s or %s\n",SYSLOG_FILE,G.logFile.path);
@@ -1057,8 +1042,6 @@ int generate_log_message(int flag,int info)
 			syslog_edit_comma(log_message,flag,strlen(loc_time)+1);
 		}
 		fprintf(flog,"%s\n",log_message);
-		if(strstr(log_message, "Log Cleared"))
-			break;
 	}
 	fclose(fp);
 	fclose(flog);
@@ -1076,11 +1059,6 @@ int generate_log_message(int flag,int info)
 		else 
 			break;
 	}
-
-	snprintf(cmd,128, "tac %s > %s",G.logFile.path, tempMsg);
-	system(cmd);
-	snprintf(cmd, 128, "cat %s > %s", tempMsg, G.logFile.path);
-	system(cmd);
 
 	return 0;
 }
@@ -1139,8 +1117,7 @@ int not_supress_msg(char *msg)
 		"[HDD ERROR]",
 		"[remote login]",
 		"[remote login failure]",
-		"[DHCP IP]",
-		"[Block Attack]"};
+		"[DHCP IP]"};
 	int i = 0;
 	while(i < sizeof (excp) / sizeof(excp[0])){
 		if(strncmp(msg,excp[i],strlen(excp[i])) == 0)
@@ -1524,77 +1501,6 @@ static int try_to_resolve_remote(remoteHost_t *rh)
 }
 #endif
 
-#define SNPRINTTS(s, n, format,...) snprintf(s, n, format, ##__VA_ARGS__);
-
-static void rfc5424_timestamp(char ts[], size_t sz)
-{
-	struct timeval tv;
-	struct tm *tm;
-	gettimeofday(&tv, NULL);
-	if((tm = localtime(&tv.tv_sec)) != NULL) {
-		char fmt[64];
-		const size_t i = strftime(fmt, sizeof(fmt), "%Y-%m-%dT%H:%M:%S.%%06u%zZ ", tm);
-		fmt[i-1] = fmt[i-2];
-		fmt[i-2] = fmt[i-3];
-		fmt[i-3] = fmt[i-4];
-		fmt[i-4] = ':';
-
-		SNPRINTTS(ts, sz-1, fmt, tv.tv_usec);
-	}
-}
-
-#if ENABLE_FEATURE_INSIGHT_LOG
-static void log2rfc5424(char *log5424, char *log, size_t sz)
-{
-	char *p = log, *pri, *content;
-	char ts[128]= {0}, hostname[64] = {0};
-	int tsc = 0;
-	while(p != NULL) {
-		if(*p == '<')
-			pri = p+1;
-		if(*p == '>')
-			*p = '\0';
-
-		if(*p == ' ') {
-			while(p != NULL && *p == ' ')
-				p++;
-			tsc++;
-		}
-		if(tsc == 3) {
-			content = p;
-			break;
-		}
-		p++;
-	}
-
-	rfc5424_timestamp(ts, sizeof(ts));
-	gethostname(hostname, sizeof(hostname)-1);
-	snprintf(log5424, sz,  "<%s>1 %s %s %s", pri, ts, hostname, content);
-}
-
-static void do_insight_log(char *log)
-{
-	char *insight_log_dir = "/var/insight/log";
-	char *insight_log_file = "/var/insight/log/insight.log";
-	char *insight_log_mark = "[Insight]";
-	FILE *fp = NULL;
-	char log5424[BUFSIZ+512];
-
-	if(strstr(log, insight_log_mark) == NULL)
-		return;
-
-	if(opendir(insight_log_dir) == NULL) {
-		mkdir(insight_log_dir, S_IRWXU | S_IRWXG | S_IRWXO);
-	}
-
-	if((fp = fopen(insight_log_file, "a+"))) {
-		log2rfc5424(log5424, log, sizeof(log5424));
-		fprintf(fp, "%s\n", log5424);
-		fclose(fp);
-	}
-}
-#endif
-
 static void do_syslogd(void) NORETURN;
 static void do_syslogd(void)
 {
@@ -1708,9 +1614,6 @@ static void do_syslogd(void)
 #endif
 		if (!ENABLE_FEATURE_REMOTE_LOG || (option_mask32 & OPT_locallog)) {
 			recvbuf[sz] = '\0'; /* ensure it *is* NUL terminated */
-#if ENABLE_FEATURE_INSIGHT_LOG
-			do_insight_log(recvbuf); //save insight log
-#endif
 			split_escape_and_log(recvbuf, sz);
 		}
 	} /* while (!bb_got_signal) */

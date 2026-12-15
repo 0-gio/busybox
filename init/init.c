@@ -743,21 +743,10 @@ static void pause_and_low_level_reboot(unsigned magic)
 
 static void run_shutdown_and_kill_processes(void)
 {
-	static char cmd[128];
-	struct tm *tm_now;
-	time_t now;
-	time(&now);
-	tm_now = localtime(&now);
-	system("echo 0x01 > /proc/reboot_reason");
-	sprintf(cmd, "/bin/config set Reboot_timestamp=\"%d/%d/%d %d:%d:%d\" >/dev/console",(1900+tm_now->tm_year), (1+tm_now->tm_mon), tm_now->tm_mday,tm_now->tm_hour, tm_now->tm_min, tm_now->tm_sec);
-    system(cmd);
-	system("/bin/config set eventtype=0");
-	system("/bin/config commit");
 	//some progresses block pppd to send the package.But if put kill pppd here,it will send.
 	system("killall pppd");
     //acld can not run config_commit success when reboot.But if put kill acld here,it can run success.
     system("killall acld");
-	system("killall datalib; sync");
 	sleep(1);
 
 	/* Run everything to be run at "shutdown".  This is done _prior_

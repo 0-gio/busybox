@@ -42,7 +42,6 @@ update_check_log ()
 
 start ()
 {
-	[ -f "/tmp/orbi_type" ] && [ "x`cat /tmp/orbi_type`" = "xSatellite" ] && return
 	update_check_log
 	syslogd -m 0 -T "$($CONFIG get time_zone)" -c "$g_total"
 

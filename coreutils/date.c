@@ -144,8 +144,6 @@
 # include <sys/syscall.h>
 #endif
 
-static char buffer[256];
-
 enum {
 	OPT_RFC2822   = (1 << 0), /* R */
 	OPT_SET       = (1 << 1), /* s */
@@ -180,18 +178,19 @@ static char * get_time_zone()
 	{
 #define TIME_ZONE_FILE "/tmp/time_zone"
 		int  i = 0;
+		char buf[256];
 		FILE *fp;
-		buffer[0] = '\0';
+		buf[0] = '\0';
 		if (!(fp = fopen(TIME_ZONE_FILE, "r")))
-			return buffer;
-		fgets(buffer, sizeof(buffer), fp);
+			return buf;
+		fgets(buf, sizeof(buf), fp);
 		fclose(fp);
 			i = 0;
-		while (buffer[i] != '\0' && buffer[i] != '\r' && buffer[i] != '\n')
+		while (buf[i] != '\0' && buf[i] != '\r' && buf[i] != '\n')
 			i++;
-		buffer[i] = '\0';
+		buf[i] = '\0';
 
-			return buffer;
+			return buf;
 	}
 
 int date_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;

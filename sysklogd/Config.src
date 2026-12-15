@@ -99,14 +99,6 @@ config FEATURE_VENDOR_FORMAT_LOG
 	  When you enable this feature, the syslogd utility will
 	  format the log message according to vendor required. 
 
-config FEATURE_INSIGHT_LOG
-	bool "Insight Log"
-	default n
-	depends on SYSLOGD
-	help
-	  When you enable this feature, the syslogd utility will
-	  accept the insight log.
-
 config FEATURE_IPC_SYSLOG_BUFFER_SIZE
 	int "Circular buffer size in Kbytes (minimum 4KB)"
 	default 16
