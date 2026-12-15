@@ -1,6 +1,6 @@
 /* vi: set sw=4 ts=4: */
 /*----------------------------------------------------------------------
- * Mini who is used to display user name, login time,
+ * Mini who is used to display user name, login time, 
  * idle time and host name.
  *
  * Author: Da Chen  <dchen@ayrnetworks.com>
@@ -10,67 +10,74 @@
  * as published by the Free Software Foundation:
  *    http://www.gnu.org/copyleft/gpl.html
  *
- * Copyright (c) 2002 AYR Networks, Inc.
- *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
- *
+ * Copyright (c) 2002 AYR Networks, Inc. 
  *----------------------------------------------------------------------
  */
 
-#include "libbb.h"
+#include <sys/types.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdlib.h>
 #include <utmp.h>
+#include <sys/stat.h>
+#include <errno.h>
+#include <string.h>
 #include <time.h>
+#include "busybox.h"
 
-static void idle_string(char *str6, time_t t)
+extern int who_main(int argc, char **argv)
 {
-	t = time(NULL) - t;
+    struct utmp *ut;
+    struct stat st;
+    int         devlen, len;
+    time_t      now, idle; 
 
-	/*if (t < 60) {
-		str6[0] = '.';
-		str6[1] = '\0';
-		return;
-	}*/
-	if (t >= 0 && t < (24 * 60 * 60)) {
-		sprintf(str6, "%02d:%02d",
-				(int) (t / (60 * 60)),
-				(int) ((t % (60 * 60)) / 60));
-		return;
-	}
-	strcpy(str6, "old");
-}
+    if (argc > 1) 
+        bb_show_usage();
 
-int who_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int who_main(int argc, char **argv)
-{
-	char str6[6];
-	struct utmp *ut;
-	struct stat st;
-	char *name;
+    setutent();
+    devlen = sizeof("/dev/") - 1;
+    printf("USER       TTY      IDLE      FROM           HOST\n"); 
 
-	if (argc > 1) {
-		bb_show_usage();
-	}
+    while ((ut = getutent()) != NULL) {
+        char name[40];
 
-	setutent();
-	printf("USER       TTY      IDLE      TIME           HOST\n");
-	while ((ut = getutent()) != NULL) {
-		if (ut->ut_user[0] && ut->ut_type == USER_PROCESS) {
-			time_t thyme = ut->ut_tv.tv_sec;
+        if (ut->ut_user[0] && ut->ut_type == USER_PROCESS) { 
+            len = strlen(ut->ut_line);
+            if (ut->ut_line[0] == '/') { 
+               strncpy(name, ut->ut_line, len);
+               name[len] = '\0';
+               strcpy(ut->ut_line, ut->ut_line + devlen);
+            } else {
+               strcpy(name, "/dev/");
+               strncpy(name+devlen, ut->ut_line, len);
+               name[devlen+len] = '\0';
+            }
+           
+            printf("%-10s %-8s ", ut->ut_user, ut->ut_line);
 
-			/* ut->ut_line is device name of tty - "/dev/" */
-			name = concat_path_file("/dev", ut->ut_line);
-			str6[0] = '?';
-			str6[1] = '\0';
-			if (stat(name, &st) == 0)
-				idle_string(str6, st.st_atime);
-			printf("%-10s %-8s %-9s %-14.14s %s\n",
-					ut->ut_user, ut->ut_line, str6,
-					ctime(&thyme) + 4, ut->ut_host);
-			if (ENABLE_FEATURE_CLEAN_UP)
-				free(name);
-		}
-	}
-	if (ENABLE_FEATURE_CLEAN_UP)
-		endutent();
-	return 0;
+            if (stat(name, &st) == 0) {
+                now = time(NULL);        
+                idle = now -  st.st_atime;
+            
+                if (idle < 60)
+                    printf("00:00m    ");
+                else if (idle < (60 * 60)) 
+                    printf("00:%02dm    ", (int)(idle / 60));
+                else if (idle < (24 * 60 * 60)) 
+                    printf("%02d:%02dm    ", (int)(idle / (60 * 60)),
+                           (int)(idle % (60 * 60)) / 60);
+                else if (idle < (24 * 60 * 60 * 365)) 
+                    printf("%03ddays   ", (int)(idle / (24 * 60 * 60)));
+                else 
+                    printf("%02dyears   ", (int) (idle / (24 * 60 * 60 * 365)));
+            } else 
+                printf("%-8s  ", "?");       
+      
+            printf("%-12.12s   %s\n", ctime(&(ut->ut_tv.tv_sec)) + 4, ut->ut_host);
+        }
+    }
+    endutent();
+
+    return 0;
 }

@@ -5,20 +5,30 @@
  * Copyright (C) Manuel Novoa III <mjn3@codepoet.org>
  * and Vladimir Oleynik <dzo@simtreas.ru>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
+ * 
  */
 
+#include <stdio.h>
+#include <limits.h>
 #include "libbb.h"
-
-#define WANT_HEX_ESCAPES 1
-
-/* Usual "this only works for ascii compatible encodings" disclaimer. */
-#undef _tolower
-#define _tolower(X) ((X)|((char) 0x20))
 
 char bb_process_escape_sequence(const char **ptr)
 {
-	static const char charmap[] ALIGN1 = {
+	static const char charmap[] = {
 		'a',  'b',  'f',  'n',  'r',  't',  'v',  '\\', 0,
 		'\a', '\b', '\f', '\n', '\r', '\t', '\v', '\\', '\\' };
 
@@ -27,47 +37,24 @@ char bb_process_escape_sequence(const char **ptr)
 	unsigned int num_digits;
 	unsigned int r;
 	unsigned int n;
-	unsigned int d;
-	unsigned int base;
-
-	num_digits = n = 0;
-	base = 8;
+	
+	n = 0;
 	q = *ptr;
 
-#ifdef WANT_HEX_ESCAPES
-	if (*q == 'x') {
-		++q;
-		base = 16;
-		++num_digits;
-	}
-#endif
-
+	num_digits = 0;
 	do {
-		d = (unsigned char)(*q) - '0';
-#ifdef WANT_HEX_ESCAPES
-		if (d >= 10) {
-			d = (unsigned char)(_tolower(*q)) - 'a' + 10;
-		}
-#endif
-
-		if (d >= base) {
-#ifdef WANT_HEX_ESCAPES
-			if ((base == 16) && (!--num_digits)) {
-/*				return '\\'; */
-				--q;
+		if (((unsigned int)(*q - '0')) <= 7) {
+			r = n * 8 + (*q - '0');
+			if (r <= UCHAR_MAX) {
+				n = r;
+				++q;
+				if (++num_digits < 3) {
+					continue;
+				}
 			}
-#endif
-			break;
 		}
-
-		r = n * base + d;
-		if (r > UCHAR_MAX) {
-			break;
-		}
-
-		n = r;
-		++q;
-	} while (++num_digits < 3);
+		break;
+	} while (1);
 
 	if (num_digits == 0) {	/* mnemonic escape sequence? */
 		p = charmap;
@@ -77,10 +64,18 @@ char bb_process_escape_sequence(const char **ptr)
 				break;
 			}
 		} while (*++p);
-		n = *(p + (sizeof(charmap)/2));
+		n = *(p+(sizeof(charmap)/2));
 	}
 
 	*ptr = q;
-
 	return (char) n;
 }
+
+/* END CODE */
+/*
+Local Variables:
+c-file-style: "linux"
+c-basic-offset: 4
+tab-width: 4
+End:
+*/

@@ -1,11 +1,23 @@
-/* vi: set sw=4 ts=4: */
 /*
  * Calendar implementation for busybox
  *
  * See original copyright at the end of this file
  *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
- */
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
+*/
 
 /* BB_AUDIT SUSv3 compliant with -j and -y extensions (from util-linux). */
 /* BB_AUDIT BUG: The output of 'cal -j 1752' is incorrect.  The upstream
@@ -17,38 +29,53 @@
  * Major size reduction... over 50% (>1.5k) on i386.
  */
 
-#include "libbb.h"
+#include <sys/types.h>
+#include <ctype.h>
+#include <err.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
 
-/* We often use "unsigned" intead of "int", it's easier to div on most CPUs */
+#include "busybox.h"
+
+#ifdef CONFIG_LOCALE_SUPPORT
+#include <locale.h>
+#endif
 
 #define	THURSDAY		4		/* for reformation */
-#define	SATURDAY		6		/* 1 Jan 1 was a Saturday */
+#define	SATURDAY 		6		/* 1 Jan 1 was a Saturday */
 
-#define	FIRST_MISSING_DAY	639787		/* 3 Sep 1752 */
-#define	NUMBER_MISSING_DAYS	11		/* 11 day correction */
+#define	FIRST_MISSING_DAY 	639787		/* 3 Sep 1752 */
+#define	NUMBER_MISSING_DAYS 	11		/* 11 day correction */
 
 #define	MAXDAYS			42		/* max slots in a month array */
 #define	SPACE			-1		/* used in day array */
 
-static const unsigned char days_in_month[] ALIGN1 = {
+static const char days_in_month[] = {
 	0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
 };
 
-static const unsigned char sep1752[] ALIGN1 = {
-		 1,	2,	14,	15,	16,
+static const char sep1752[] = {
+	         1,	2,	14,	15,	16,
 	17,	18,	19,	20,	21,	22,	23,
 	24,	25,	26,	27,	28,	29,	30
 };
 
-static unsigned julian;
+static int julian;
 
-/* leap year -- account for Gregorian reformation in 1752 */
-static int leap_year(unsigned yr)
+/* leap year -- account for gregorian reformation in 1752 */
+#define	leap_year(yr) \
+	((yr) <= 1752 ? !((yr) % 4) : \
+	(!((yr) % 4) && ((yr) % 100)) || !((yr) % 400))
+
+static int is_leap_year(int year)
 {
-	if (yr <= 1752)
-		return !(yr % 4);
-	return (!(yr % 4) && (yr % 100)) || !(yr % 400);
+	return leap_year(year);
 }
+#undef leap_year
+#define leap_year(yr) is_leap_year(yr)
 
 /* number of centuries since 1700, not inclusive */
 #define	centuries_since_1700(yr) \
@@ -62,12 +89,12 @@ static int leap_year(unsigned yr)
 #define	leap_years_since_year_1(yr) \
 	((yr) / 4 - centuries_since_1700(yr) + quad_centuries_since_1700(yr))
 
-static void center(char *, unsigned, unsigned);
-static void day_array(unsigned, unsigned, unsigned *);
-static void trim_trailing_spaces_and_print(char *);
+static void center __P((char *, int, int));
+static void day_array __P((int, int, int *));
+static void trim_trailing_spaces_and_print __P((char *));
 
 static void blank_string(char *buf, size_t buflen);
-static char *build_row(char *p, unsigned *dp);
+static char *build_row(char *p, int *dp);
 
 #define	DAY_LEN		3		/* 3 spaces per day */
 #define	J_DAY_LEN	(DAY_LEN + 1)
@@ -75,24 +102,29 @@ static char *build_row(char *p, unsigned *dp);
 #define	J_WEEK_LEN	(WEEK_LEN + 7)
 #define	HEAD_SEP	2		/* spaces between day headings */
 
-int cal_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int cal_main(int argc, char **argv)
 {
 	struct tm *local_time;
 	struct tm zero_tm;
 	time_t now;
-	unsigned month, year, flags, i;
+	int month, year, flags, i;
 	char *month_names[12];
 	char day_headings[28];	/* 28 for julian, 21 for nonjulian */
 	char buf[40];
 
-	flags = getopt32(argv, "jy");
-	julian = flags & 1;
-	month = 0;
-	argv += optind;
-	argc -= optind;
+#ifdef CONFIG_LOCALE_SUPPORT
+	setlocale(LC_TIME, "");
+#endif
 
-	if (argc > 2) {
+	flags = bb_getopt_ulflags(argc, argv, "jy");
+
+	julian = flags & 1;
+
+	argv += optind;
+
+	month = 0;
+
+	if ((argc -= optind) > 2) {
 		bb_show_usage();
 	}
 
@@ -105,18 +137,18 @@ int cal_main(int argc, char **argv)
 		}
 	} else {
 		if (argc == 2) {
-			month = xatou_range(*argv++, 1, 12);
+			month = bb_xgetularg10_bnd(*argv++, 1, 12);
 		}
-		year = xatou_range(*argv, 1, 9999);
+		year = bb_xgetularg10_bnd(*argv, 1, 9999);
 	}
 
-	blank_string(day_headings, sizeof(day_headings) - 7 + 7*julian);
+	blank_string(day_headings, sizeof(day_headings) - 7 +  7*julian);
 
 	i = 0;
 	do {
 		zero_tm.tm_mon = i;
 		strftime(buf, sizeof(buf), "%B", &zero_tm);
-		month_names[i] = xstrdup(buf);
+		month_names[i] = bb_xstrdup(buf);
 
 		if (i < 7) {
 			zero_tm.tm_wday = i;
@@ -126,13 +158,13 @@ int cal_main(int argc, char **argv)
 	} while (++i < 12);
 
 	if (month) {
-		unsigned row, len, days[MAXDAYS];
-		unsigned *dp = days;
+		int row, len, days[MAXDAYS];
+		int *dp = days;
 		char lineout[30];
-
+		
 		day_array(month, year, dp);
 		len = sprintf(lineout, "%s %d", month_names[month - 1], year);
-		printf("%*s%s\n%s\n",
+		bb_printf("%*s%s\n%s\n",
 			   ((7*julian + WEEK_LEN) - len) / 2, "",
 			   lineout, day_headings);
 		for (row = 0; row < 6; row++) {
@@ -141,10 +173,10 @@ int cal_main(int argc, char **argv)
 			trim_trailing_spaces_and_print(lineout);
 		}
 	} else {
-		unsigned row, which_cal, week_len, days[12][MAXDAYS];
-		unsigned *dp;
+		int row, which_cal, week_len, days[12][MAXDAYS];
+		int *dp;
 		char lineout[80];
-
+		
 		sprintf(lineout, "%d", year);
 		center(lineout,
 			   (WEEK_LEN * 3 + HEAD_SEP * 2)
@@ -163,11 +195,11 @@ int cal_main(int argc, char **argv)
 				center(month_names[month + 1], week_len, HEAD_SEP);
 			}
 			center(month_names[month + 2 - julian], week_len, 0);
-			printf("\n%s%*s%s", day_headings, HEAD_SEP, "", day_headings);
+			bb_printf("\n%s%*s%s", day_headings, HEAD_SEP, "", day_headings);
 			if (!julian) {
-				printf("%*s%s", HEAD_SEP, "", day_headings);
+				bb_printf("%*s%s", HEAD_SEP, "", day_headings);
 			}
-			bb_putchar('\n');
+			putchar('\n');
 			for (row = 0; row < (6*7); row += 7) {
 				for (which_cal = 0; which_cal < 3-julian; which_cal++) {
 					dp = days[month + which_cal] + row;
@@ -179,7 +211,7 @@ int cal_main(int argc, char **argv)
 		}
 	}
 
-	fflush_stdout_and_exit(0);
+	bb_fflush_stdout_and_exit(0);
 }
 
 /*
@@ -189,30 +221,27 @@ int cal_main(int argc, char **argv)
  *	out end to end.  You would have 42 numbers or spaces.  This routine
  *	builds that array for any month from Jan. 1 through Dec. 9999.
  */
-static void day_array(unsigned month, unsigned year, unsigned *days)
+static void day_array(int month, int year, int *days)
 {
-	unsigned long temp;
-	unsigned i;
-	unsigned day, dw, dm;
+	long temp;
+	int i;
+	int j_offset;
+	int day, dw, dm;
 
 	memset(days, SPACE, MAXDAYS * sizeof(int));
 
 	if ((month == 9) && (year == 1752)) {
-		/* Assumes the Gregorian reformation eliminates
-		 * 3 Sep. 1752 through 13 Sep. 1752.
-		 */
-		unsigned j_offset = julian * 244;
-		size_t oday = 0;
-
+		j_offset = julian * 244;
+		i = 0;
 		do {
-			days[oday+2] = sep1752[oday] + j_offset;
-		} while (++oday < sizeof(sep1752));
+			days[i+2] = sep1752[i] + j_offset;
+		} while (++i < sizeof(sep1752));
 
 		return;
 	}
 
 	/* day_in_year
-	 * return the 1 based day number within the year
+	 *	return the 1 based day number within the year
 	 */
 	day = 1;
 	if ((month > 2) && leap_year(year)) {
@@ -225,15 +254,17 @@ static void day_array(unsigned month, unsigned year, unsigned *days)
 	}
 
 	/* day_in_week
-	 * return the 0 based day number for any date from 1 Jan. 1 to
-	 * 31 Dec. 9999.  Assumes the Gregorian reformation eliminates
-	 * 3 Sep. 1752 through 13 Sep. 1752.  Returns Thursday for all
-	 * missing days.
+	 *	return the 0 based day number for any date from 1 Jan. 1 to
+	 *	31 Dec. 9999.  Assumes the Gregorian reformation eliminates
+	 *	3 Sep. 1752 through 13 Sep. 1752.  Returns Thursday for all
+	 *	missing days.
 	 */
-	temp = (long)(year - 1) * 365 + leap_years_since_year_1(year - 1) + day;
+	dw = THURSDAY;
+	temp = (long)(year - 1) * 365 + leap_years_since_year_1(year - 1)
+		+ day;
 	if (temp < FIRST_MISSING_DAY) {
 		dw = ((temp - 1 + SATURDAY) % 7);
-	} else {
+	} else if (temp >= (FIRST_MISSING_DAY + NUMBER_MISSING_DAYS)) {
 		dw = (((temp - 1 + SATURDAY) - NUMBER_MISSING_DAYS) % 7);
 	}
 
@@ -246,9 +277,10 @@ static void day_array(unsigned month, unsigned year, unsigned *days)
 		++dm;
 	}
 
-	do {
+	while (dm) {
 		days[dw++] = day++;
-	} while (--dm);
+		--dm;
+	}
 }
 
 static void trim_trailing_spaces_and_print(char *s)
@@ -258,7 +290,7 @@ static void trim_trailing_spaces_and_print(char *s)
 	while (*p) {
 		++p;
 	}
-	while (p != s) {
+	while (p > s) {
 		--p;
 		if (!(isspace)(*p)) {	/* We want the function... not the inline. */
 			p[1] = '\0';
@@ -269,11 +301,11 @@ static void trim_trailing_spaces_and_print(char *s)
 	puts(s);
 }
 
-static void center(char *str, unsigned len, unsigned separate)
+static void center(char *str, int len, int separate)
 {
-	unsigned n = strlen(str);
+	int n = strlen(str);
 	len -= n;
-	printf("%*s%*s", (len/2) + n, str, (len/2) + (len % 2) + separate, "");
+	bb_printf("%*s%*s", (len/2) + n, str, (len/2) + (len % 2) + separate, "");
 }
 
 static void blank_string(char *buf, size_t buflen)
@@ -282,16 +314,15 @@ static void blank_string(char *buf, size_t buflen)
 	buf[buflen-1] = '\0';
 }
 
-static char *build_row(char *p, unsigned *dp)
+static char *build_row(char *p, int *dp)
 {
-	unsigned col, val, day;
-
+	int col, val, day;
+		
 	memset(p, ' ', (julian + DAY_LEN) * 7);
 
 	col = 0;
 	do {
-		day = *dp++;
-		if (day != SPACE) {
+		if ((day = *dp++) != SPACE) {
 			if (julian) {
 				++p;
 				if (day >= 100) {
@@ -300,8 +331,7 @@ static char *build_row(char *p, unsigned *dp)
 					day %= 100;
 				}
 			}
-			val = day / 10;
-			if (val > 0) {
+			if ((val = day / 10) > 0) {
 				*p = val + '0';
 			}
 			*++p = day % 10 + '0';
@@ -345,3 +375,5 @@ static char *build_row(char *p, unsigned *dp)
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+
+

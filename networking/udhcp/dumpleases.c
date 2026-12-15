@@ -1,67 +1,88 @@
-/* vi: set sw=4 ts=4: */
-/*
- * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
- */
+#include <fcntl.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sys/wait.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <stdio.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <getopt.h>
+#include <time.h>
 
-#include "common.h"
-#include "dhcpd.h"
+#include "leases.h"
+#include "busybox.h"
 
-int dumpleases_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int dumpleases_main(int argc, char **argv)
+#define REMAINING 0
+#define ABSOLUTE 1
+
+int dumpleases_main(int argc, char *argv[])
 {
-	int fd;
-	int i;
-	unsigned opt;
-	time_t expires;
-	const char *file = LEASES_FILE;
+	FILE *fp;
+	int i, c, mode = REMAINING;
+	long expires;
+	const char *file = leases_file;
 	struct dhcpOfferedAddr lease;
 	struct in_addr addr;
-
-	enum {
-		OPT_a	= 0x1,	// -a
-		OPT_r	= 0x2,	// -r
-		OPT_f	= 0x4,	// -f
+	
+	static const struct option options[] = {
+		{"absolute", 0, 0, 'a'},
+		{"remaining", 0, 0, 'r'},
+		{"file", 1, 0, 'f'},
+		{0, 0, 0, 0}
 	};
-#if ENABLE_GETOPT_LONG
-	static const char dumpleases_longopts[] ALIGN1 =
-		"absolute\0"  No_argument       "a"
-		"remaining\0" No_argument       "r"
-		"file\0"      Required_argument "f"
-		;
 
-	applet_long_options = dumpleases_longopts;
-#endif
-	opt_complementary = "=0:a--r:r--a";
-	opt = getopt32(argv, "arf:", &file);
+	while (1) {
+		int option_index = 0;
+		c = getopt_long(argc, argv, "arf:", options, &option_index);
+		if (c == -1) break;
+		
+		switch (c) {
+		case 'a': mode = ABSOLUTE; break;
+		case 'r': mode = REMAINING; break;
+		case 'f':
+			file =  optarg;
+			break;
+		default:
+			bb_show_usage();
+		}
+	}
+			
+	fp = bb_xfopen(file, "r");
 
-	fd = xopen(file, O_RDONLY);
-
-	printf("Mac Address       IP-Address      Expires %s\n", (opt & OPT_a) ? "at" : "in");
+	printf("Mac Address       IP-Address      Expires %s\n", mode == REMAINING ? "in" : "at");  
 	/*     "00:00:00:00:00:00 255.255.255.255 Wed Jun 30 21:49:08 1993" */
-	while (full_read(fd, &lease, sizeof(lease)) == sizeof(lease)) {
-		printf(":%02x"+1, lease.chaddr[0]);
-		for (i = 1; i < 6; i++) {
-			printf(":%02x", lease.chaddr[i]);
+	while (fread(&lease, sizeof(lease), 1, fp)) {
+
+		for (i = 0; i < 6; i++) {
+			printf("%02x", lease.chaddr[i]);
+			if (i != 5) printf(":");
 		}
 		addr.s_addr = lease.yiaddr;
-		printf(" %-15s ", inet_ntoa(addr));
+		printf(" %-15s", inet_ntoa(addr));
 		expires = ntohl(lease.expires);
-		if (!(opt & OPT_a)) { /* no -a */
-			if (!expires)
-				puts("expired");
+		printf(" ");
+		if (mode == REMAINING) {
+			if (!expires) printf("expired\n");
 			else {
-				unsigned d, h, m;
-				d = expires / (24*60*60); expires %= (24*60*60);
-				h = expires / (60*60); expires %= (60*60);
-				m = expires / 60; expires %= 60;
-				if (d) printf("%u days ", d);
-				printf("%02u:%02u:%02u\n", h, m, (unsigned)expires);
+				if (expires > 60*60*24) {
+					printf("%ld days, ", expires / (60*60*24));
+					expires %= 60*60*24;
+				}
+				if (expires > 60*60) {
+					printf("%ld hours, ", expires / (60*60));
+					expires %= 60*60;
+				}
+				if (expires > 60) {
+					printf("%ld minutes, ", expires / 60);
+					expires %= 60;
+				}
+				printf("%ld seconds\n", expires);
 			}
-		} else /* -a */
-			fputs(ctime(&expires), stdout);
+		} else printf("%s", ctime(&expires));
 	}
-	/* close(fd); */
-
+	fclose(fp);
+	
 	return 0;
 }

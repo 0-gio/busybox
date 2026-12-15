@@ -2,49 +2,79 @@
 /*
  * Which implementation for busybox
  *
- * Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>
- * Copyright (C) 2006 Gabriel Somlo <somlo at cmu.edu>
+ * Copyright (C) 1999-2003 by Erik Andersen <andersen@codepoet.org>
  *
- * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  *
- * Based on which from debianutils
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
 
-#include "libbb.h"
+/* getopt not needed */
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "busybox.h"
 
-int which_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int which_main(int argc, char **argv)
+extern int which_main(int argc, char **argv)
 {
-	int status = EXIT_SUCCESS;
-	char *p;
+	char *path_list, *path_n;
+	struct stat filestat;
+	int i, count=1, found, status = EXIT_SUCCESS;
 
-	if (argc <= 1 || argv[1][0] == '-') {
+	if (argc <= 1 || **(argv + 1) == '-')
 		bb_show_usage();
+	argc--;
+
+	path_list = getenv("PATH");
+	if (path_list != NULL) {
+		for(i=strlen(path_list); i > 0; i--)
+			if (path_list[i]==':') {
+				path_list[i]=0;
+				count++;
+			}
+	} else {
+		path_list = "/bin\0/sbin\0/usr/bin\0/usr/sbin\0/usr/local/bin";
+		count = 5;
 	}
 
-/* We shouldn't do this. Ever. Not our business.
-	if (!getenv("PATH")) {
-		putenv((char*)bb_PATH_root_path);
-	}
-*/
-
-	while (--argc > 0) {
+	while(argc-- > 0) { 
+		path_n = path_list;
 		argv++;
-		if (strchr(*argv, '/')) {
-			if (execable_file(*argv)) {
-				puts(*argv);
-				continue;
+		found = 0;
+		for (i = 0; i < count; i++) {
+			char *buf;
+			buf = concat_path_file(path_n, *argv);
+			if (stat (buf, &filestat) == 0
+			    && filestat.st_mode & S_IXUSR)
+			{
+				puts(buf);
+				found = 1;
+				break;
 			}
-		} else {
-			p = find_execable(*argv);
-			if (p) {
-				puts(p);
-				free(p);
-				continue;
-			}
+			free(buf);
+			path_n += (strlen(path_n) + 1);
 		}
-		status = EXIT_FAILURE;
+		if (!found)
+			status = EXIT_FAILURE;
 	}
-
-	fflush_stdout_and_exit(status);
+	return status;
 }
+
+/*
+Local Variables:
+c-file-style: "linux"
+c-basic-offset: 4
+tab-width: 4
+End:
+*/

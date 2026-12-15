@@ -3,63 +3,79 @@
  * Mini watchdog implementation for busybox
  *
  * Copyright (C) 2003  Paul Mundt <lethal@linux-sh.org>
- * Copyright (C) 2006  Bernhard Fischer <busybox@busybox.net>
  *
- * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
 
-#include "libbb.h"
+#include <stdio.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include <signal.h>
+#include "busybox.h"
 
-#define OPT_FOREGROUND 0x01
-#define OPT_TIMER      0x02
+/* Userspace timer duration, in seconds */
+static unsigned int timer_duration = 30;
 
-static void watchdog_shutdown(int ATTRIBUTE_UNUSED sig) ATTRIBUTE_NORETURN;
-static void watchdog_shutdown(int ATTRIBUTE_UNUSED sig)
+/* Watchdog file descriptor */
+static int fd;
+
+static void watchdog_shutdown(int unused)
 {
-	static const char V = 'V';
-
-	write(3, &V, 1);	/* Magic, see watchdog-api.txt in kernel */
-	if (ENABLE_FEATURE_CLEAN_UP)
-		close(3);
+	write(fd, "V", 1);	/* Magic */
+	close(fd);
 	exit(0);
 }
 
-int watchdog_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int watchdog_main(int argc, char **argv)
+extern int watchdog_main(int argc, char **argv)
 {
-	unsigned opts;
-	unsigned timer_duration = 30000; /* Userspace timer duration, in milliseconds */
-	char *t_arg;
+	int opt;
 
-	opt_complementary = "=1"; /* must have 1 argument */
-	opts = getopt32(argv, "Ft:", &t_arg);
-
-	if (opts & OPT_TIMER) {
-		static const struct suffix_mult suffixes[] = {
-			{ "ms", 1 },
-			{ "", 1000 },
-			{ }
-		};
-		timer_duration = xatou_sfx(t_arg, suffixes);
+	while ((opt = getopt(argc, argv, "t:")) > 0) {
+		switch (opt) {
+			case 't':
+				timer_duration = bb_xgetlarg(optarg, 10, 0, INT_MAX);
+				break;
+			default:
+				bb_show_usage();
+		}
 	}
 
-	if (!(opts & OPT_FOREGROUND)) {
-		bb_daemonize_or_rexec(DAEMON_CHDIR_ROOT, argv);
-	}
+	/* We're only interested in the watchdog device .. */
+	if (optind < argc - 1 || argc == 1)
+		bb_show_usage();
+
+	if (daemon(0, 1) < 0)
+		bb_perror_msg_and_die("Failed forking watchdog daemon");
 
 	signal(SIGHUP, watchdog_shutdown);
 	signal(SIGINT, watchdog_shutdown);
 
-	/* Use known fd # - avoid needing global 'int fd' */
-	xmove_fd(xopen(argv[argc - 1], O_WRONLY), 3);
+	fd = bb_xopen(argv[argc - 1], O_WRONLY);
 
 	while (1) {
-		/*
+		/* 
 		 * Make sure we clear the counter before sleeping, as the counter value
 		 * is undefined at this point -- PFM
 		 */
-		write(3, "", 1); /* write zero byte */
-		usleep(timer_duration * 1000L);
+		write(fd, "\0", 1);
+		sleep(timer_duration);
 	}
-	return EXIT_SUCCESS; /* - not reached, but gcc 4.2.1 is too dumb! */
+
+	watchdog_shutdown(0);
+
+	return EXIT_SUCCESS;
 }
