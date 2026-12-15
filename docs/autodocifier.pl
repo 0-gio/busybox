@@ -1,5 +1,4 @@
 #!/usr/bin/perl -w
-# vi: set sw=4 ts=4:
 
 use strict;
 use Getopt::Long;
@@ -22,13 +21,8 @@ sub continuation {
 # regex && eval away unwanted strings from documentation
 sub beautify {
 	my $text = shift;
-	for (;;) {
-		my $text2 = $text;
-		$text =~ s/IF_NOT_\w+\(.*?"\s*\)//sxg;
-		$text =~ s/IF_\w+\(\s*?(.*?)"\s*\)/$1"/sxg;
-		$text =~ s/USAGE_\w+\(\s*?(.*?)"\s*\)/$1"/sxg;
-		last if ( $text2 eq $text );
-	}
+	$text =~ s/USAGE_NOT\w+\(.*?"\s*\)//sxg;
+	$text =~ s/USAGE_\w+\(\s*?(.*?)"\s*\)/$1"/sxg;
 	$text =~ s/"\s*"//sg;
 	my @line = split("\n", $text);
 	$text = join('',
@@ -37,7 +31,6 @@ sub beautify {
 			s/"\s*$//;
 			s/%/%%/g;
 			s/\$/\\\$/g;
-			s/\@/\\\@/g;
 			eval qq[ sprintf(qq{$_}) ]
 		} @line
 	);
@@ -50,24 +43,18 @@ sub pod_for_usage {
 	my $usage = shift;
 
 	# Sigh.  Fixup the known odd-name applets.
-# Perhaps we can use some of APPLET_ODDNAME from include/applets.h ?
 	$name =~ s/dpkg_deb/dpkg-deb/g;
 	$name =~ s/fsck_minix/fsck.minix/g;
 	$name =~ s/mkfs_minix/mkfs.minix/g;
 	$name =~ s/run_parts/run-parts/g;
 	$name =~ s/start_stop_daemon/start-stop-daemon/g;
-	$name =~ s/ether_wake/ether-wake/g;
 
 	# make options bold
 	my $trivial = $usage->{trivial};
-	if (!defined $usage->{trivial}) {
-		$trivial = "";
-	} else {
-		$trivial =~ s/(?<!\w)(-\w+)/B<$1>/sxg;
-	}
+	$trivial =~ s/(?<!\w)(-\w+)/B<$1>/sxg;
 	my @f0 =
 		map { $_ !~ /^\s/ && s/(?<!\w)(-\w+)/B<$1>/g; $_ }
-		split("\n", (defined $usage->{full} ? $usage->{full} : ""));
+		split("\n", $usage->{full});
 
 	# add "\n" prior to certain lines to make indented
 	# lines look right
@@ -96,19 +83,13 @@ sub pod_for_usage {
 			split("\n", $usage->{example})) . "\n\n"
 		: "";
 
-	# Pad the name so that the applet name gets a line
-	# by itself in BusyBox.txt
-	my $spaces = 10 - length($name);
-	if ($spaces > 0) {
-		$name .= " " x $spaces;
-	}
-
 	return
 		"=item B<$name>".
 		"\n\n$name $trivial\n\n".
 		"$full\n\n"   .
 		"$notes"  .
 		"$example" .
+		"-------------------------------".
 		"\n\n"
 	;
 }
@@ -169,22 +150,7 @@ foreach (@ARGV) {
 # generate structured documentation
 
 my $generator = \&pod_for_usage;
-
-my @names = sort keys %docs;
-my $line = "\t[, [[, ";
-for (my $i = 0; $i < $#names; $i++) {
-	if (length ($line.$names[$i]) >= 65) {
-		print "$line\n\t";
-		$line = "";
-	}
-	$line .= "$names[$i], ";
-}
-print $line . $names[-1];
-
-print "\n\n=head1 COMMAND DESCRIPTIONS\n";
-print "\n=over 4\n\n";
-
-foreach my $applet (@names) {
+foreach my $applet (sort keys %docs) {
 	print $generator->($applet, $docs{$applet});
 }
 
@@ -305,3 +271,4 @@ John BEPPU <b@ax9.org>
 
 =cut
 
+# $Id: //depot/sw/src3/apps/busybox-1.01/docs/autodocifier.pl#1 $

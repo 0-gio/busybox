@@ -4,12 +4,30 @@
  *
  * Copyright (C) Arne Bernin <arne@matrix.loopback.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  *
  */
-/* no options, no getopt */
 
-#include "libbb.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sys/ioctl.h>
+#include "busybox.h"
 
 /* From <linux/kd.h> */
 struct kbentry {
@@ -23,18 +41,18 @@ struct kbentry {
 #define NR_KEYS 128
 #define MAX_NR_KEYMAPS 256
 
-int dumpkmap_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int dumpkmap_main(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
+int dumpkmap_main(int argc, char **argv)
 {
 	struct kbentry ke;
 	int i, j, fd;
-	RESERVE_CONFIG_BUFFER(flags,MAX_NR_KEYMAPS);
+	char flags[MAX_NR_KEYMAPS], magic[] = "bkeymap";
 
-/*	bb_warn_ignoring_args(argc>=2);*/
+	if (argc >= 2 && *argv[1] == '-')
+		bb_show_usage();
 
-	fd = get_console_fd_or_die();
+	fd = bb_xopen(CURRENT_VC, O_RDWR);
 
-	write(STDOUT_FILENO, "bkeymap", 7);
+	write(1, magic, 7);
 
 	/* Here we want to set everything to 0 except for indexes:
 	 * [0-2] [4-6] [8-10] [12] */
@@ -43,27 +61,24 @@ int dumpkmap_main(int argc UNUSED_PARAM, char **argv UNUSED_PARAM)
 	flags[3] = flags[7] = flags[11] = 0;
 
 	/* dump flags */
-	write(STDOUT_FILENO, flags, MAX_NR_KEYMAPS);
+	write(1, flags, MAX_NR_KEYMAPS);
 
 	for (i = 0; i < MAX_NR_KEYMAPS; i++) {
 		if (flags[i] == 1) {
 			for (j = 0; j < NR_KEYS; j++) {
 				ke.kb_index = j;
 				ke.kb_table = i;
-				if (!ioctl_or_perror(fd, KDGKBENT, &ke,
-						"ioctl failed with %s, %s, %p",
+				if (ioctl(fd, KDGKBENT, &ke) < 0) {
+					bb_perror_msg("ioctl failed with %s, %s, %p",
 						(char *)&ke.kb_index,
 						(char *)&ke.kb_table,
-						&ke.kb_value)
-				) {
-					write(STDOUT_FILENO, (void*)&ke.kb_value, 2);
+						&ke.kb_value);
+				} else {
+					write(1, (void*)&ke.kb_value, 2);
 				}
 			}
 		}
 	}
-	if (ENABLE_FEATURE_CLEAN_UP) {
-		close(fd);
-		RELEASE_CONFIG_BUFFER(flags);
-	}
+	close(fd);
 	return EXIT_SUCCESS;
 }
