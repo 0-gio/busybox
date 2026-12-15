@@ -5,9 +5,7 @@
  * Written by David MacKenzie <djm@gnu.ai.mit.edu>.
  *
  * Special function for busybox written by Vladimir Oleynik <dzo@simtreas.ru>
- *
- * Licensed under GPLv2, see file LICENSE in this tarball for details.
- */
+*/
 
 #include "libbb.h"
 
@@ -16,7 +14,7 @@
    If argument is not NULL (previous usage allocate memory), call free()
 */
 
-char* FAST_FUNC
+char *
 xrealloc_getcwd_or_warn(char *cwd)
 {
 #define PATH_INCR 64

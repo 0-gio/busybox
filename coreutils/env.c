@@ -29,7 +29,8 @@
  * - use xfunc_error_retval
  */
 
-/* This is a NOEXEC applet. Be very careful! */
+#include <getopt.h> /* struct option */
+extern char **environ;
 
 #include "libbb.h"
 
@@ -41,32 +42,32 @@ static const char env_longopts[] ALIGN1 =
 #endif
 
 int env_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int env_main(int argc UNUSED_PARAM, char **argv)
+int env_main(int argc, char **argv)
 {
-	unsigned opts;
+	/* cleanenv was static - why? */
+	char *cleanenv[1];
+	char **ep;
+	unsigned opt;
 	llist_t *unset_env = NULL;
 
 	opt_complementary = "u::";
 #if ENABLE_FEATURE_ENV_LONG_OPTIONS
 	applet_long_options = env_longopts;
 #endif
-	opts = getopt32(argv, "+iu:", &unset_env);
+	opt = getopt32(argv, "+iu:", &unset_env);
 	argv += optind;
-	if (argv[0] && LONE_DASH(argv[0])) {
-		opts |= 1;
+	if (*argv && LONE_DASH(argv[0])) {
+		opt |= 1;
 		++argv;
 	}
-	if (opts & 1) {
-		clearenv();
-	}
-	while (unset_env) {
-		char *var = llist_pop(&unset_env);
-		/* This does not handle -uVAR=VAL
-		 * (coreutils _sets_ the variable in that case): */
-		/*unsetenv(var);*/
-		/* This does, but uses somewhan undocumented feature that
-		 * putenv("name_without_equal_sign") unsets the variable: */
-		putenv(var);
+	if (opt & 1) {
+		cleanenv[0] = NULL;
+		environ = cleanenv;
+	} else {
+		while (unset_env) {
+			unsetenv(unset_env->data);
+			unset_env = unset_env->link;
+		}
 	}
 
 	while (*argv && (strchr(*argv, '=') != NULL)) {
@@ -83,14 +84,11 @@ int env_main(int argc UNUSED_PARAM, char **argv)
 		bb_simple_perror_msg_and_die(*argv);
 	}
 
-	if (environ) { /* clearenv() may set environ == NULL! */
-		char **ep;
-		for (ep = environ; *ep; ep++) {
-			puts(*ep);
-		}
+	for (ep = environ; *ep; ep++) {
+		puts(*ep);
 	}
 
-	fflush_stdout_and_exit(EXIT_SUCCESS);
+	fflush_stdout_and_exit(0);
 }
 
 /*
@@ -125,3 +123,5 @@ int env_main(int argc UNUSED_PARAM, char **argv)
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+
+
