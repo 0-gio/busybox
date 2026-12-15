@@ -20,7 +20,7 @@
 //config:	  a memory usage statistic tool.
 
 #include "libbb.h"
-#include "bb_archive.h"
+#include "archive.h"
 
 struct fileblock {
 	struct fileblock *next;
