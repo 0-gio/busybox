@@ -42,13 +42,12 @@
 # define xmalloc(size) malloc(size)
 # define msh_main(argc,argv) main(argc,argv)
 # define safe_read(fd,buf,count) read(fd,buf,count)
-# define nonblock_safe_read(fd,buf,count) read(fd,buf,count)
 # define NOT_LONE_DASH(s) ((s)[0] != '-' || (s)[1])
 # define LONE_CHAR(s,c) ((s)[0] == (c) && !(s)[1])
-# define NORETURN __attribute__ ((__noreturn__))
-static int find_applet_by_name(const char *applet)
+# define ATTRIBUTE_NORETURN __attribute__ ((__noreturn__))
+static char *find_applet_by_name(const char *applet)
 {
-	return -1;
+	return NULL;
 }
 static char *utoa_to_buf(unsigned n, char *buf, unsigned buflen)
 {
@@ -84,27 +83,28 @@ static char *itoa(int n)
 	return local_buf;
 }
 #else
-# include "busybox.h" /* for applet_names */
+# include "busybox.h"
+extern char **environ;
 #endif
 
-//#define MSHDEBUG 4
+/*#define MSHDEBUG 1*/
 
 #ifdef MSHDEBUG
-static int mshdbg = MSHDEBUG;
+int mshdbg = MSHDEBUG;
 
-#define DBGPRINTF(x)	if (mshdbg > 0) printf x
-#define DBGPRINTF0(x)	if (mshdbg > 0) printf x
-#define DBGPRINTF1(x)	if (mshdbg > 1) printf x
-#define DBGPRINTF2(x)	if (mshdbg > 2) printf x
-#define DBGPRINTF3(x)	if (mshdbg > 3) printf x
-#define DBGPRINTF4(x)	if (mshdbg > 4) printf x
-#define DBGPRINTF5(x)	if (mshdbg > 5) printf x
-#define DBGPRINTF6(x)	if (mshdbg > 6) printf x
-#define DBGPRINTF7(x)	if (mshdbg > 7) printf x
-#define DBGPRINTF8(x)	if (mshdbg > 8) printf x
-#define DBGPRINTF9(x)	if (mshdbg > 9) printf x
+#define DBGPRINTF(x)	if (mshdbg>0) printf x
+#define DBGPRINTF0(x)	if (mshdbg>0) printf x
+#define DBGPRINTF1(x)	if (mshdbg>1) printf x
+#define DBGPRINTF2(x)	if (mshdbg>2) printf x
+#define DBGPRINTF3(x)	if (mshdbg>3) printf x
+#define DBGPRINTF4(x)	if (mshdbg>4) printf x
+#define DBGPRINTF5(x)	if (mshdbg>5) printf x
+#define DBGPRINTF6(x)	if (mshdbg>6) printf x
+#define DBGPRINTF7(x)	if (mshdbg>7) printf x
+#define DBGPRINTF8(x)	if (mshdbg>8) printf x
+#define DBGPRINTF9(x)	if (mshdbg>9) printf x
 
-static int mshdbg_rc = 0;
+int mshdbg_rc = 0;
 
 #define RCPRINTF(x)	if (mshdbg_rc) printf x
 
@@ -124,7 +124,7 @@ static int mshdbg_rc = 0;
 
 #define RCPRINTF(x) ((void)0)
 
-#endif  /* MSHDEBUG */
+#endif							/* MSHDEBUG */
 
 
 #if ENABLE_FEATURE_EDITING_FANCY_PROMPT
@@ -141,13 +141,13 @@ static int mshdbg_rc = 0;
  * shell
  */
 
-#define LINELIM   2100
-#define NPUSH     8             /* limit to input nesting */
+#define	LINELIM	  2100
+#define	NPUSH	  8				/* limit to input nesting */
 
 #undef NOFILE
-#define NOFILE    20            /* Number of open files */
-#define NUFILE    10            /* Number of user-accessible files */
-#define FDBASE    10            /* First file usable by Shell */
+#define	NOFILE	  20			/* Number of open files */
+#define	NUFILE	  10			/* Number of user-accessible files */
+#define	FDBASE	  10			/* First file usable by Shell */
 
 /*
  * values returned by wait
@@ -159,7 +159,7 @@ static int mshdbg_rc = 0;
 /*
  * library and system definitions
  */
-typedef void xint;              /* base type of jmp_buf, for not broken compilers */
+typedef void xint;				/* base type of jmp_buf, for not broken compilers */
 
 /*
  * shell components
@@ -173,20 +173,20 @@ typedef void xint;              /* base type of jmp_buf, for not broken compiler
  * redirection
  */
 struct ioword {
-	smallint io_flag;               /* action (below) */
-	int io_fd;                      /* fd affected */
-	char *io_name;                  /* file name */
+	short io_unit;				/* unit affected */
+	short io_flag;				/* action (below) */
+	char *io_name;				/* file name */
 };
 
-#define	IOREAD	 1                      /* < */
-#define	IOHERE	 2                      /* << (here file) */
-#define	IOWRITE	 4                      /* > */
-#define	IOCAT	 8                      /* >> */
-#define	IOXHERE	 16                     /* ${}, ` in << */
-#define	IODUP	 32                     /* >&digit */
-#define	IOCLOSE	 64                     /* >&- */
+#define	IOREAD	 1				/* < */
+#define	IOHERE	 2				/* << (here file) */
+#define	IOWRITE	 4				/* > */
+#define	IOCAT	 8				/* >> */
+#define	IOXHERE	 16				/* ${}, ` in << */
+#define	IODUP	 32				/* >&digit */
+#define	IOCLOSE	 64				/* >&- */
 
-#define	IODEFAULT (-1)                  /* "default" IO fd */
+#define	IODEFAULT (-1)			/* token for default IO unit */
 
 
 /*
@@ -194,32 +194,32 @@ struct ioword {
  * Might eventually use a union.
  */
 struct op {
-	smallint op_type;               /* operation type, see Txxxx below */
-	char **op_words;                /* arguments to a command */
-	struct ioword **ioact;          /* IO actions (eg, < > >>) */
+	int type;					/* operation type, see below */
+	char **words;				/* arguments to a command */
+	struct ioword **ioact;		/* IO actions (eg, < > >>) */
 	struct op *left;
 	struct op *right;
-	char *str;                      /* identifier for case and for */
+	char *str;					/* identifier for case and for */
 };
 
-#define TCOM    1       /* command */
-#define TPAREN  2       /* (c-list) */
-#define TPIPE   3       /* a | b */
-#define TLIST   4       /* a [&;] b */
-#define TOR     5       /* || */
-#define TAND    6       /* && */
-#define TFOR    7
-#define TDO     8
-#define TCASE   9
-#define TIF     10
-#define TWHILE  11
-#define TUNTIL  12
-#define TELIF   13
-#define TPAT    14      /* pattern in case */
-#define TBRACE  15      /* {c-list} */
-#define TASYNC  16      /* c & */
+#define	TCOM	1				/* command */
+#define	TPAREN	2				/* (c-list) */
+#define	TPIPE	3				/* a | b */
+#define	TLIST	4				/* a [&;] b */
+#define	TOR		5				/* || */
+#define	TAND	6				/* && */
+#define	TFOR	7
+#define	TDO		8
+#define	TCASE	9
+#define	TIF		10
+#define	TWHILE	11
+#define	TUNTIL	12
+#define	TELIF	13
+#define	TPAT	14				/* pattern in case */
+#define	TBRACE	15				/* {c-list} */
+#define	TASYNC	16				/* c & */
 /* Added to support "." file expansion */
-#define TDOT    17
+#define	TDOT	17
 
 /* Strings for names to make debug easier */
 #ifdef MSHDEBUG
@@ -245,6 +245,11 @@ static const char *const T_CMD_NAMES[] = {
 };
 #endif
 
+/*
+ * actions determining the environment of a process
+ */
+#define FEXEC    1      /* execute without forking */
+
 #define AREASIZE (90000)
 
 /*
@@ -265,9 +270,25 @@ struct brkcon {
 };
 
 
-static smallint trapset;                        /* trap pending (signal number) */
+/*
+ * flags:
+ * -e: quit on error
+ * -k: look for name=value everywhere on command line
+ * -n: no execution
+ * -t: exit after reading and executing one command
+ * -v: echo as read
+ * -x: trace
+ * -u: unset variables net diagnostic
+ */
+static char flags['z' - 'a' + 1] ALIGN1;
+/* this looks weird, but is OK ... we index FLAG with 'a'...'z' */
+#define FLAG (flags - 'a')
 
-static smallint yynerrs;                        /* yacc (flag) */
+/* moved to G: static char *trap[_NSIG + 1]; */
+/* moved to G: static char ourtrap[_NSIG + 1]; */
+static int trapset;				/* trap pending */
+
+static int yynerrs;				/* yacc */
 
 /* moved to G: static char line[LINELIM]; */
 
@@ -398,6 +419,12 @@ struct var {
 
 static int yyparse(void);
 
+static int execute(struct op *t, int *pin, int *pout, int act);
+
+
+#define AFID_NOBUF	(~0)
+#define AFID_ID		0
+
 
 /* -------- io.h -------- */
 /* io buffer */
@@ -414,7 +441,7 @@ struct ioarg {
 	char **awordlist;
 	int afile;              /* file descriptor */
 	unsigned afid;          /* buffer id */
-	off_t afpos;            /* file position */
+	long afpos;             /* file position */
 	struct iobuf *afbuf;    /* buffer for this file */
 };
 
@@ -428,11 +455,23 @@ struct io {
 	char xchar;             /* for `'s */
 	char task;              /* reason for pushed IO */
 };
-/* ->task: */
-#define	XOTHER	0	/* none of the below */
-#define	XDOLL	1	/* expanding ${} */
-#define	XGRAVE	2	/* expanding `'s */
-#define	XIO	3	/* file IO */
+
+#define	XOTHER	0				/* none of the below */
+#define	XDOLL	1				/* expanding ${} */
+#define	XGRAVE	2				/* expanding `'s */
+#define	XIO	3				/* file IO */
+
+/* in substitution */
+#define	INSUB()	(e.iop->task == XGRAVE || e.iop->task == XDOLL)
+
+static struct ioarg temparg = { 0, 0, 0, AFID_NOBUF, 0 };	/* temporary for PUSHIO */
+/* moved to G: static struct ioarg ioargstack[NPUSH]; */
+static struct io iostack[NPUSH];
+/* moved to G: static struct iobuf sharedbuf = { AFID_NOBUF }; */
+/* moved to G: static struct iobuf mainbuf = { AFID_NOBUF }; */
+static unsigned bufid = AFID_ID;	/* buffer id counter */
+
+#define	RUN(what,arg,gen) ((temparg.what = (arg)), run(&temparg,(gen)))
 
 
 /*
@@ -489,37 +528,35 @@ static char **getwords(struct wdblock *wb);
 
 /* -------- misc stuff -------- */
 
-static int dolabel(struct op *t, char **args);
-static int dohelp(struct op *t, char **args);
-static int dochdir(struct op *t, char **args);
-static int doshift(struct op *t, char **args);
-static int dologin(struct op *t, char **args);
-static int doumask(struct op *t, char **args);
-static int doexec(struct op *t, char **args);
-static int dodot(struct op *t, char **args);
-static int dowait(struct op *t, char **args);
-static int doread(struct op *t, char **args);
-static int doeval(struct op *t, char **args);
-static int dotrap(struct op *t, char **args);
-static int dobreak(struct op *t, char **args);
-static int doexit(struct op *t, char **args);
-static int doexport(struct op *t, char **args);
-static int doreadonly(struct op *t, char **args);
-static int doset(struct op *t, char **args);
-static int dotimes(struct op *t, char **args);
-static int docontinue(struct op *t, char **args);
-
-static int forkexec(struct op *t, int *pin, int *pout, int no_fork, char **wp);
-static int execute(struct op *t, int *pin, int *pout, int no_fork);
+static int forkexec(struct op *t, int *pin, int *pout, int act, char **wp);
 static int iosetup(struct ioword *iop, int pipein, int pipeout);
 static void brkset(struct brkcon *bc);
+static int dolabel(struct op *t);
+static int dohelp(struct op *t);
+static int dochdir(struct op *t);
+static int doshift(struct op *t);
+static int dologin(struct op *t);
+static int doumask(struct op *t);
+static int doexec(struct op *t);
+static int dodot(struct op *t);
+static int dowait(struct op *t);
+static int doread(struct op *t);
+static int doeval(struct op *t);
+static int dotrap(struct op *t);
 static int getsig(char *s);
 static void setsig(int n, sighandler_t f);
 static int getn(char *as);
+static int dobreak(struct op *t);
+static int docontinue(struct op *t);
 static int brkcontin(char *cp, int val);
+static int doexit(struct op *t);
+static int doexport(struct op *t);
+static int doreadonly(struct op *t);
 static void rdexp(char **wp, void (*f) (struct var *), int key);
 static void badid(char *s);
+static int doset(struct op *t);
 static void varput(char *s, int out);
+static int dotimes(struct op *t);
 static int expand(const char *cp, struct wdblock **wbp, int f);
 static char *blank(int f);
 static int dollar(int quoted);
@@ -527,12 +564,15 @@ static int grave(int quoted);
 static void globname(char *we, char *pp);
 static char *generate(char *start1, char *end1, char *middle, char *end);
 static int anyspcl(struct wdblock *wb);
+static int xstrcmp(char *p1, char *p2);
+static void glob0(char *a0, unsigned a1, int a2,
+				  int (*a3) (char *, char *));
 static void readhere(char **name, char *s, int ec);
 static int xxchar(struct ioarg *ap);
 
 struct here {
 	char *h_tag;
-	char h_dosub;
+	int h_dosub;
 	struct ioword *h_iop;
 	struct here *h_next;
 };
@@ -557,13 +597,37 @@ static const char *const signame[] = {
 };
 
 
-typedef int (*builtin_func_ptr)(struct op *, char **);
+struct res {
+	const char *r_name;
+	int r_val;
+};
+static const struct res restab[] = {
+	{ "for"  , FOR    },
+	{ "case" , CASE   },
+	{ "esac" , ESAC   },
+	{ "while", WHILE  },
+	{ "do"   , DO     },
+	{ "done" , DONE   },
+	{ "if"   , IF     },
+	{ "in"   , IN     },
+	{ "then" , THEN   },
+	{ "else" , ELSE   },
+	{ "elif" , ELIF   },
+	{ "until", UNTIL  },
+	{ "fi"   , FI     },
+	{ ";;"   , BREAK  },
+	{ "||"   , LOGOR  },
+	{ "&&"   , LOGAND },
+	{ "{"    , '{'    },
+	{ "}"    , '}'    },
+	{ "."    , DOT    },
+	{ NULL   , 0      },
+};
 
 struct builtincmd {
 	const char *name;
-	builtin_func_ptr builtinfunc;
+	int (*builtinfunc)(struct op *t);
 };
-
 static const struct builtincmd builtincmds[] = {
 	{ "."       , dodot      },
 	{ ":"       , dolabel    },
@@ -588,22 +652,23 @@ static const struct builtincmd builtincmds[] = {
 	{ NULL      , NULL       },
 };
 
-static struct op *dowholefile(int /*, int*/);
+static struct op *scantree(struct op *);
+static struct op *dowholefile(int, int);
 
 
 /* Globals */
 static char **dolv;
 static int dolc;
-static uint8_t exstat;
-static smallint gflg;                   /* (seems to be a parse error indicator) */
-static smallint interactive;            /* Is this an interactive shell */
-static smallint execflg;
-static smallint isbreak;                /* "break" statement was seen */
-static int multiline;                   /* '\n' changed to ';' (counter) */
-static struct op *outtree;              /* result from parser */
+static int exstat;
+static char gflg;
+static int interactive;			/* Is this an interactive shell */
+static int execflg;
+static int multiline;			/* \n changed to ; */
+static struct op *outtree;		/* result from parser */
 static xint *failpt;
 static xint *errpt;
 static struct brkcon *brklist;
+static int isbreak;
 static struct wdblock *wdlist;
 static struct wdblock *iolist;
 
@@ -619,10 +684,10 @@ static struct var *shell;		/* shell to interpret command files */
 static struct var *ifs;			/* field separators */
 
 static int areanum;                     /* current allocation area */
-static smallint intr;                   /* interrupt pending (bool) */
-static smallint heedint = 1;            /* heed interrupt signals (bool) */
+static int intr;                        /* interrupt pending */
 static int inparse;
 static char *null = (char*)"";          /* null value for variable */
+static int heedint = 1;                 /* heed interrupt signals */
 static void (*qflag)(int) = SIG_IGN;
 static int startl;
 static int peeksym;
@@ -639,10 +704,6 @@ static struct region *areanxt;  /* starting point of scan */
 static void *brktop;
 static void *brkaddr;
 
-#define AFID_NOBUF	(~0)
-#define AFID_ID		0
-
-
 /*
  * parsing & execution environment
  */
@@ -655,77 +716,57 @@ struct env {
 	struct env *oenv;
 };
 
+static struct env e = {
+	NULL /* set to line in main() */, /* linep:  char ptr */
+	iostack,                /* iobase:  struct io ptr */
+	iostack - 1,            /* iop:  struct io ptr */
+	(xint *) NULL,          /* errpt:  void ptr for errors? */
+	FDBASE,                 /* iofd:  file desc  */
+	(struct env *) NULL     /* oenv:  struct env ptr */
+};
+
 
 struct globals {
-	struct env global_env;
-	struct ioarg temparg; // = { .afid = AFID_NOBUF };	/* temporary for PUSHIO */
-	unsigned bufid; // = AFID_ID;	/* buffer id counter */
 	char ourtrap[_NSIG + 1];
 	char *trap[_NSIG + 1];
 	struct iobuf sharedbuf; /* in main(): set to { AFID_NOBUF } */
 	struct iobuf mainbuf; /* in main(): set to { AFID_NOBUF } */
 	struct ioarg ioargstack[NPUSH];
-	/*
-	 * flags:
-	 * -e: quit on error
-	 * -k: look for name=value everywhere on command line
-	 * -n: no execution
-	 * -t: exit after reading and executing one command
-	 * -v: echo as read
-	 * -x: trace
-	 * -u: unset variables net diagnostic
-	 */
-	char flags['z' - 'a' + 1];
 	char filechar_cmdbuf[BUFSIZ];
 	char line[LINELIM];
 	char child_cmd[LINELIM];
-
-	struct io iostack[NPUSH];
-
-	char grave__var_name[LINELIM];
-	char grave__alt_value[LINELIM];
 };
 
 #define G (*ptr_to_globals)
-#define global_env      (G.global_env     )
-#define temparg         (G.temparg        )
-#define bufid           (G.bufid          )
 #define ourtrap         (G.ourtrap        )
 #define trap            (G.trap           )
 #define sharedbuf       (G.sharedbuf      )
 #define mainbuf         (G.mainbuf        )
 #define ioargstack      (G.ioargstack     )
-/* this looks weird, but is OK ... we index FLAG with 'a'...'z' */
-#define FLAG            (G.flags - 'a'    )
 #define filechar_cmdbuf (G.filechar_cmdbuf)
 #define line            (G.line           )
 #define child_cmd       (G.child_cmd      )
-#define iostack         (G.iostack        )
-#define INIT_G() do { \
-	SET_PTR_TO_GLOBALS(xzalloc(sizeof(G))); \
-	global_env.linep = line; \
-	global_env.iobase = iostack; \
-	global_env.iop = iostack - 1; \
-	global_env.iofd = FDBASE; \
-	temparg.afid = AFID_NOBUF; \
-	bufid = AFID_ID; \
-} while (0)
 
-
-/* in substitution */
-#define	INSUB()	(global_env.iop->task == XGRAVE || global_env.iop->task == XDOLL)
-
-#define	RUN(what, arg, gen) ((temparg.what = (arg)), run(&temparg, (gen)))
 
 #ifdef MSHDEBUG
-static void print_tree(struct op *head)
+void print_t(struct op *t)
+{
+	DBGPRINTF(("T: t=%p, type %s, words=%p, IOword=%p\n", t,
+	          T_CMD_NAMES[t->type], t->words, t->ioact));
+
+	if (t->words) {
+		DBGPRINTF(("T: W1: %s", t->words[0]));
+	}
+}
+
+void print_tree(struct op *head)
 {
 	if (head == NULL) {
 		DBGPRINTF(("PRINT_TREE: no tree\n"));
 		return;
 	}
 
-	DBGPRINTF(("NODE: %p, left %p, right %p\n", head, head->left,
+	DBGPRINTF(("NODE: %p,  left %p, right %p\n", head, head->left,
 			   head->right));
 
 	if (head->left)
@@ -743,7 +784,7 @@ static void print_tree(struct op *head)
 static void prs(const char *s)
 {
 	if (*s)
-		write(STDERR_FILENO, s, strlen(s));
+		write(2, s, strlen(s));
 }
 
 static void prn(unsigned u)
@@ -780,7 +821,7 @@ static void closeall(void)
 
 
 /* fail but return to process next command */
-static void fail(void) NORETURN;
+static void fail(void) ATTRIBUTE_NORETURN;
 static void fail(void)
 {
 	longjmp(failpt, 1);
@@ -788,7 +829,7 @@ static void fail(void)
 }
 
 /* abort shell (or fail in subshell) */
-static void leave(void) NORETURN;
+static void leave(void) ATTRIBUTE_NORETURN;
 static void leave(void)
 {
 	DBGPRINTF(("LEAVE: leave called!\n"));
@@ -806,8 +847,7 @@ static void warn(const char *s)
 {
 	if (*s) {
 		prs(s);
-		if (!exstat)
-			exstat = 255;
+		exstat = -1;
 	}
 	prs("\n");
 	if (FLAG['e'])
@@ -821,10 +861,10 @@ static void err(const char *s)
 		return;
 	if (!interactive)
 		leave();
-	if (global_env.errpt)
-		longjmp(global_env.errpt, 1);
+	if (e.errpt)
+		longjmp(e.errpt, 1);
 	closeall();
-	global_env.iop = global_env.iobase = iostack;
+	e.iop = e.iobase = iostack;
 }
 
 
@@ -989,7 +1029,7 @@ static void garbage(void)
 #endif
 }
 
-static void *get_space(int n)
+static char *space(int n)
 {
 	char *cp;
 
@@ -1003,7 +1043,7 @@ static char *strsave(const char *s, int a)
 {
 	char *cp;
 
-	cp = get_space(strlen(s) + 1);
+	cp = space(strlen(s) + 1);
 	if (cp == NULL) {
 // FIXME: I highly doubt this is good.
 		return (char*)"";
@@ -1061,8 +1101,8 @@ static struct var *lookup(const char *n)
 			return vp;
 
 	cp = findeq(n);
-	vp = get_space(sizeof(*vp));
-	if (vp == 0 || (vp->name = get_space((int) (cp - n) + 2)) == NULL) {
+	vp = (struct var *) space(sizeof(*vp));
+	if (vp == 0 || (vp->name = space((int) (cp - n) + 2)) == 0) {
 		dummy.name = dummy.value = (char*)"";
 		return &dummy;
 	}
@@ -1103,7 +1143,7 @@ static void nameval(struct var *vp, const char *val, const char *name)
 	}
 	fl = 0;
 	if (name == NULL) {
-		xp = get_space(strlen(vp->name) + strlen(val) + 2);
+		xp = space(strlen(vp->name) + strlen(val) + 2);
 		if (xp == NULL)
 			return;
 		/* make string: name=value */
@@ -1268,7 +1308,7 @@ static int newfile(char *s)
 		f = open(s, O_RDONLY);
 		if (f < 0) {
 			prs(s);
-			err(": can't open");
+			err(": cannot open");
 			return 1;
 		}
 	}
@@ -1278,7 +1318,6 @@ static int newfile(char *s)
 }
 
 
-#ifdef UNUSED
 struct op *scantree(struct op *head)
 {
 	struct op *dotnode;
@@ -1298,19 +1337,18 @@ struct op *scantree(struct op *head)
 			return dotnode;
 	}
 
-	if (head->op_words == NULL)
+	if (head->words == NULL)
 		return NULL;
 
 	DBGPRINTF5(("SCANTREE: checking node %p\n", head));
 
-	if ((head->op_type != TDOT) && LONE_CHAR(head->op_words[0], '.')) {
+	if ((head->type != TDOT) && LONE_CHAR(head->words[0], '.')) {
 		DBGPRINTF5(("SCANTREE: dot found in node %p\n", head));
 		return head;
 	}
 
 	return NULL;
 }
-#endif
 
 
 static void onecommand(void)
@@ -1320,17 +1358,17 @@ static void onecommand(void)
 
 	DBGPRINTF(("ONECOMMAND: enter, outtree=%p\n", outtree));
 
-	while (global_env.oenv)
+	while (e.oenv)
 		quitenv();
 
 	areanum = 1;
 	freehere(areanum);
 	freearea(areanum);
 	garbage();
-	wdlist = NULL;
-	iolist = NULL;
-	global_env.errpt = NULL;
-	global_env.linep = line;
+	wdlist = 0;
+	iolist = 0;
+	e.errpt = 0;
+	e.linep = line;
 	yynerrs = 0;
 	multiline = 0;
 	inparse = 1;
@@ -1343,7 +1381,7 @@ static void onecommand(void)
 	if (setjmp(failpt) || yyparse() || intr) {
 		DBGPRINTF(("ONECOMMAND: this is not good.\n"));
 
-		while (global_env.oenv)
+		while (e.oenv)
 			quitenv();
 		scraphere();
 		if (!interactive && intr)
@@ -1361,7 +1399,7 @@ static void onecommand(void)
 	if (!FLAG['n']) {
 		DBGPRINTF(("ONECOMMAND: calling execute, t=outtree=%p\n",
 				   outtree));
-		execute(outtree, NOPIPE, NOPIPE, /* no_fork: */ 0);
+		execute(outtree, NOPIPE, NOPIPE, 0);
 	}
 
 	if (!interactive && intr) {
@@ -1387,15 +1425,15 @@ static int newenv(int f)
 		return 1;
 	}
 
-	ep = get_space(sizeof(*ep));
+	ep = (struct env *) space(sizeof(*ep));
 	if (ep == NULL) {
-		while (global_env.oenv)
+		while (e.oenv)
 			quitenv();
 		fail();
 	}
-	*ep = global_env;
-	global_env.oenv = ep;
-	global_env.errpt = errpt;
+	*ep = e;
+	e.oenv = ep;
+	e.errpt = errpt;
 
 	return 0;
 }
@@ -1405,15 +1443,15 @@ static void quitenv(void)
 	struct env *ep;
 	int fd;
 
-	DBGPRINTF(("QUITENV: global_env.oenv=%p\n", global_env.oenv));
+	DBGPRINTF(("QUITENV: e.oenv=%p\n", e.oenv));
 
-	ep = global_env.oenv;
+	ep = e.oenv;
 	if (ep != NULL) {
-		fd = global_env.iofd;
-		global_env = *ep;
+		fd = e.iofd;
+		e = *ep;
 		/* should close `'d files */
 		DELETE(ep);
-		while (--fd >= global_env.iofd)
+		while (--fd >= e.iofd)
 			close(fd);
 	}
 }
@@ -1450,7 +1488,7 @@ static void next(int f)
 	PUSHIO(afile, f, filechar);
 }
 
-static void onintr(int s UNUSED_PARAM) /* ANSI C requires a parameter */
+static void onintr(int s)					/* ANSI C requires a parameter */
 {
 	signal(SIGINT, onintr);
 	intr = 1;
@@ -1545,20 +1583,19 @@ static int gmatch(const char *s, const char *p)
  * shell: syntax (C version)
  */
 
-static void yyerror(const char *s) NORETURN;
+static void yyerror(const char *s) ATTRIBUTE_NORETURN;
 static void yyerror(const char *s)
 {
-	yynerrs = 1;
-	if (interactive && global_env.iop <= iostack) {
+	yynerrs++;
+	if (interactive && e.iop <= iostack) {
 		multiline = 0;
-		while (eofc() == 0 && yylex(0) != '\n')
-			continue;
+		while (eofc() == 0 && yylex(0) != '\n');
 	}
 	err(s);
 	fail();
 }
 
-static void zzerr(void) NORETURN;
+static void zzerr(void) ATTRIBUTE_NORETURN;
 static void zzerr(void)
 {
 	yyerror("syntax error");
@@ -1573,7 +1610,7 @@ int yyparse(void)
 	yynerrs = 0;
 	outtree = c_list();
 	musthave('\n', 0);
-	return yynerrs; /* 0/1 */
+	return (yynerrs != 0);
 }
 
 static struct op *pipeline(int cf)
@@ -1595,7 +1632,7 @@ static struct op *pipeline(int cf)
 				zzerr();
 			}
 
-			if (t->op_type != TPAREN && t->op_type != TCOM) {
+			if (t->type != TPAREN && t->type != TCOM) {
 				/* shell statement */
 				t = block(TPAREN, t, NOBLOCK, NOWORDS);
 			}
@@ -1629,7 +1666,7 @@ static struct op *andor(void)
 			}
 
 			t = block(c == LOGAND ? TAND : TOR, t, p, NOWORDS);
-		}
+		}						/* WHILE */
 
 		peeksym = c;
 	}
@@ -1653,8 +1690,8 @@ static struct op *c_list(void)
 			t = block(TASYNC, t, NOBLOCK, NOWORDS);
 
 		while ((c = yylex(0)) == ';' || c == '&'
-		 || (multiline && c == '\n')
-		) {
+			   || (multiline && c == '\n')) {
+
 			p = andor();
 			if (p== NULL)
 				return t;
@@ -1725,7 +1762,7 @@ static struct op *simple(void)
 		case WORD:
 			if (t == NULL) {
 				t = newtp();
-				t->op_type = TCOM;
+				t->type = TCOM;
 			}
 			peeksym = 0;
 			word(yylval.cp);
@@ -1777,7 +1814,7 @@ static struct op *command(int cf)
 			if (iolist == NULL)
 				return NULL;
 			t = newtp();
-			t->op_type = TCOM;
+			t->type = TCOM;
 		}
 		break;
 
@@ -1791,12 +1828,12 @@ static struct op *command(int cf)
 
 	case FOR:
 		t = newtp();
-		t->op_type = TFOR;
+		t->type = TFOR;
 		musthave(WORD, 0);
 		startl = 1;
 		t->str = yylval.cp;
 		multiline++;
-		t->op_words = wordlist();
+		t->words = wordlist();
 		c = yylex(0);
 		if (c != '\n' && c != ';')
 			peeksym = c;
@@ -1808,16 +1845,16 @@ static struct op *command(int cf)
 	case UNTIL:
 		multiline++;
 		t = newtp();
-		t->op_type = (c == WHILE ? TWHILE : TUNTIL);
+		t->type = c == WHILE ? TWHILE : TUNTIL;
 		t->left = c_list();
 		t->right = dogroup(1);
-		/* t->op_words = NULL; - newtp() did this */
+		t->words = NULL;
 		multiline--;
 		break;
 
 	case CASE:
 		t = newtp();
-		t->op_type = TCASE;
+		t->type = TCASE;
 		musthave(WORD, 0);
 		t->str = yylval.cp;
 		startl++;
@@ -1834,7 +1871,7 @@ static struct op *command(int cf)
 	case IF:
 		multiline++;
 		t = newtp();
-		t->op_type = TIF;
+		t->type = TIF;
 		t->left = c_list();
 		t->right = thenpart();
 		musthave(FI, 0);
@@ -1843,20 +1880,19 @@ static struct op *command(int cf)
 
 	case DOT:
 		t = newtp();
-		t->op_type = TDOT;
+		t->type = TDOT;
 
-		musthave(WORD, 0);              /* gets name of file */
+		musthave(WORD, 0);		/* gets name of file */
 		DBGPRINTF7(("COMMAND: DOT clause, yylval.cp is %s\n", yylval.cp));
 
-		word(yylval.cp);                /* add word to wdlist */
-		word(NOWORD);                   /* terminate  wdlist */
-		t->op_words = copyw();          /* dup wdlist */
+		word(yylval.cp);		/* add word to wdlist */
+		word(NOWORD);			/* terminate  wdlist */
+		t->words = copyw();		/* dup wdlist */
 		break;
 
 	}
 
-	while (synio(0))
-		continue;
+	while (synio(0));
 
 	t = namelist(t);
 	iolist = iosave;
@@ -1866,11 +1902,11 @@ static struct op *command(int cf)
 	return t;
 }
 
-static struct op *dowholefile(int type /*, int mark*/)
+static struct op *dowholefile(int type, int mark)
 {
 	struct op *t;
 
-	DBGPRINTF(("DOWHOLEFILE: enter, type=%d\n", type /*, mark*/));
+	DBGPRINTF(("DOWHOLEFILE: enter, type=%d, mark=%d\n", type, mark));
 
 	multiline++;
 	t = c_list();
@@ -1906,7 +1942,7 @@ static struct op *thenpart(void)
 		return NULL;
 	}
 	t = newtp();
-	/*t->op_type = 0; - newtp() did this */
+	t->type = 0;
 	t->left = c_list();
 	if (t->left == NULL)
 		zzerr();
@@ -1928,7 +1964,7 @@ static struct op *elsepart(void)
 
 	case ELIF:
 		t = newtp();
-		t->op_type = TELIF;
+		t->type = TELIF;
 		t->left = c_list();
 		t->right = thenpart();
 		return t;
@@ -1960,8 +1996,8 @@ static struct op *casepart(void)
 	DBGPRINTF7(("CASEPART: enter...\n"));
 
 	t = newtp();
-	t->op_type = TPAT;
-	t->op_words = pattern();
+	t->type = TPAT;
+	t->words = pattern();
 	musthave(')', 0);
 	t->left = c_list();
 	peeksym = yylex(CONTIN);
@@ -2029,12 +2065,13 @@ static struct op *block(int type, struct op *t1, struct op *t2, char **wp)
 	DBGPRINTF7(("BLOCK: enter, type=%d (%s)\n", type, T_CMD_NAMES[type]));
 
 	t = newtp();
-	t->op_type = type;
+	t->type = type;
 	t->left = t1;
 	t->right = t2;
-	t->op_words = wp;
+	t->words = wp;
 
-	DBGPRINTF7(("BLOCK: inserted %p between %p and %p\n", t, t1, t2));
+	DBGPRINTF7(("BLOCK: inserted %p between %p and %p\n", t, t1,
+				t2));
 
 	return t;
 }
@@ -2042,38 +2079,11 @@ static struct op *block(int type, struct op *t1, struct op *t2, char **wp)
 /* See if given string is a shell multiline (FOR, IF, etc) */
 static int rlookup(char *n)
 {
-	struct res {
-		char r_name[6];
-		int16_t r_val;
-	};
-	static const struct res restab[] = {
-		{ "for"  , FOR    },
-		{ "case" , CASE   },
-		{ "esac" , ESAC   },
-		{ "while", WHILE  },
-		{ "do"   , DO     },
-		{ "done" , DONE   },
-		{ "if"   , IF     },
-		{ "in"   , IN     },
-		{ "then" , THEN   },
-		{ "else" , ELSE   },
-		{ "elif" , ELIF   },
-		{ "until", UNTIL  },
-		{ "fi"   , FI     },
-		{ ";;"   , BREAK  },
-		{ "||"   , LOGOR  },
-		{ "&&"   , LOGAND },
-		{ "{"    , '{'    },
-		{ "}"    , '}'    },
-		{ "."    , DOT    },
-		{ },
-	};
-
 	const struct res *rp;
 
 	DBGPRINTF7(("RLOOKUP: enter, n is %s\n", n));
 
-	for (rp = restab; rp->r_name[0]; rp++)
+	for (rp = restab; rp->r_name; rp++)
 		if (strcmp(rp->r_name, n) == 0) {
 			DBGPRINTF7(("RLOOKUP: match, returning %d\n", rp->r_val));
 			return rp->r_val;	/* Return numeric code for shell multiline */
@@ -2088,7 +2098,12 @@ static struct op *newtp(void)
 	struct op *t;
 
 	t = (struct op *) tree(sizeof(*t));
-	memset(t, 0, sizeof(*t));
+	t->type = 0;
+	t->words = NULL;
+	t->ioact = NULL;
+	t->left = NULL;
+	t->right = NULL;
+	t->str = NULL;
 
 	DBGPRINTF3(("NEWTP: allocated %p\n", t));
 
@@ -2098,7 +2113,7 @@ static struct op *newtp(void)
 static struct op *namelist(struct op *t)
 {
 	DBGPRINTF7(("NAMELIST: enter, t=%p, type %s, iolist=%p\n", t,
-				T_CMD_NAMES[t->op_type], iolist));
+				T_CMD_NAMES[t->type], iolist));
 
 	if (iolist) {
 		iolist = addword((char *) NULL, iolist);
@@ -2106,8 +2121,8 @@ static struct op *namelist(struct op *t)
 	} else
 		t->ioact = NULL;
 
-	if (t->op_type != TCOM) {
-		if (t->op_type != TPAREN && t->ioact != NULL) {
+	if (t->type != TCOM) {
+		if (t->type != TPAREN && t->ioact != NULL) {
 			t = block(TPAREN, t, NOBLOCK, NOWORDS);
 			t->ioact = t->left->ioact;
 			t->left->ioact = NULL;
@@ -2116,7 +2131,7 @@ static struct op *namelist(struct op *t)
 	}
 
 	word(NOWORD);
-	t->op_words = copyw();
+	t->words = copyw();
 
 	return t;
 }
@@ -2126,7 +2141,7 @@ static char **copyw(void)
 	char **wd;
 
 	wd = getwords(wdlist);
-	wdlist = NULL;
+	wdlist = 0;
 	return wd;
 }
 
@@ -2140,7 +2155,7 @@ static struct ioword **copyio(void)
 	struct ioword **iop;
 
 	iop = (struct ioword **) getwords(iolist);
-	iolist = NULL;
+	iolist = 0;
 	return iop;
 }
 
@@ -2149,7 +2164,7 @@ static struct ioword *io(int u, int f, char *cp)
 	struct ioword *iop;
 
 	iop = (struct ioword *) tree(sizeof(*iop));
-	iop->io_fd = u;
+	iop->io_unit = u;
 	iop->io_flag = f;
 	iop->io_name = cp;
 	iolist = addword((char *) iop, iolist);
@@ -2173,14 +2188,14 @@ static int yylex(int cf)
 	atstart = startl;
 	startl = 0;
 	yylval.i = 0;
-	global_env.linep = line;
+	e.linep = line;
 
 /* MALAMO */
 	line[LINELIM - 1] = '\0';
 
  loop:
 	while ((c = my_getc(0)) == ' ' || c == '\t')	/* Skip whitespace */
-		continue;
+		;
 
 	switch (c) {
 	default:
@@ -2191,14 +2206,13 @@ static int yylex(int cf)
 				iounit = c - '0';
 				goto loop;
 			}
-			*global_env.linep++ = c;
+			*e.linep++ = c;
 			c = c1;
 		}
 		break;
 
-	case '#':	/* Comment, skip to next newline or End-of-string */
-		while ((c = my_getc(0)) != '\0' && c != '\n')
-			continue;
+	case '#':					/* Comment, skip to next newline or End-of-string */
+		while ((c = my_getc(0)) != '\0' && c != '\n');
 		unget(c);
 		goto loop;
 
@@ -2208,7 +2222,7 @@ static int yylex(int cf)
 
 	case '$':
 		DBGPRINTF9(("YYLEX: found $\n"));
-		*global_env.linep++ = c;
+		*e.linep++ = c;
 		c = my_getc(0);
 		if (c == '{') {
 			c = collect(c, '}');
@@ -2249,7 +2263,7 @@ static int yylex(int cf)
 		gethere();
 		startl = 1;
 		if (multiline || cf & CONTIN) {
-			if (interactive && global_env.iop <= iostack) {
+			if (interactive && e.iop <= iostack) {
 #if ENABLE_FEATURE_EDITING
 				current_prompt = cprompt->value;
 #else
@@ -2271,10 +2285,10 @@ static int yylex(int cf)
 
  pack:
 	while ((c = my_getc(0)) != '\0' && !any(c, "`$ '\"\t;&<>()|^\n")) {
-		if (global_env.linep >= elinep)
+		if (e.linep >= elinep)
 			err("word too long");
 		else
-			*global_env.linep++ = c;
+			*e.linep++ = c;
 	};
 
 	unget(c);
@@ -2282,7 +2296,7 @@ static int yylex(int cf)
 	if (any(c, "\"'`$"))
 		goto loop;
 
-	*global_env.linep++ = '\0';
+	*e.linep++ = '\0';
 
 	if (atstart) {
 		c = rlookup(line);
@@ -2303,7 +2317,7 @@ static int collect(int c, int c1)
 
 	DBGPRINTF8(("COLLECT: enter, c=%d, c1=%d\n", c, c1));
 
-	*global_env.linep++ = c;
+	*e.linep++ = c;
 	while ((c = my_getc(c1)) != c1) {
 		if (c == 0) {
 			unget(c);
@@ -2313,17 +2327,17 @@ static int collect(int c, int c1)
 			yyerror(s);
 			return YYERRCODE;
 		}
-		if (interactive && c == '\n' && global_env.iop <= iostack) {
+		if (interactive && c == '\n' && e.iop <= iostack) {
 #if ENABLE_FEATURE_EDITING
 			current_prompt = cprompt->value;
 #else
 			prs(cprompt->value);
 #endif
 		}
-		*global_env.linep++ = c;
+		*e.linep++ = c;
 	}
 
-	*global_env.linep++ = c;
+	*e.linep++ = c;
 
 	DBGPRINTF8(("COLLECT: return 0, line is %s\n", line));
 
@@ -2402,10 +2416,10 @@ static struct op **find1case(struct op *t, const char *w)
 		return NULL;
 	}
 
-	DBGPRINTF3(("FIND1CASE: enter, t->op_type=%d (%s)\n", t->op_type,
-				T_CMD_NAMES[t->op_type]));
+	DBGPRINTF3(("FIND1CASE: enter, t->type=%d (%s)\n", t->type,
+				T_CMD_NAMES[t->type]));
 
-	if (t->op_type == TLIST) {
+	if (t->type == TLIST) {
 		tp = find1case(t->left, w);
 		if (tp != NULL) {
 			DBGPRINTF3(("FIND1CASE: found one to the left, returning tp=%p\n", tp));
@@ -2415,7 +2429,7 @@ static struct op **find1case(struct op *t, const char *w)
 	} else
 		t1 = t;
 
-	for (wp = t1->op_words; *wp;) {
+	for (wp = t1->words; *wp;) {
 		cp = evalstr(*wp++, DOSUB);
 		if (cp && gmatch(w, cp)) {
 			DBGPRINTF3(("FIND1CASE: returning &t1->left= %p.\n",
@@ -2440,7 +2454,7 @@ static struct op *findcase(struct op *t, const char *w)
  * execute tree
  */
 
-static int execute(struct op *t, int *pin, int *pout, int no_fork)
+static int execute(struct op *t, int *pin, int *pout, int act)
 {
 	struct op *t1;
 	volatile int i, rv, a;
@@ -2460,42 +2474,41 @@ static int execute(struct op *t, int *pin, int *pout, int no_fork)
 		return 0;
 	}
 
-	DBGPRINTF(("EXECUTE: t=%p, t->op_type=%d (%s), t->op_words is %s\n", t,
-			   t->op_type, T_CMD_NAMES[t->op_type],
-			   ((t->op_words == NULL) ? "NULL" : t->op_words[0])));
+	DBGPRINTF(("EXECUTE: t=%p, t->type=%d (%s), t->words is %s\n", t,
+			   t->type, T_CMD_NAMES[t->type],
+			   ((t->words == NULL) ? "NULL" : t->words[0])));
 
 	rv = 0;
 	a = areanum++;
-	wp2 = t->op_words;
-	wp = (wp2 != NULL)
-		? eval(wp2, t->op_type == TCOM ? DOALL : DOALL & ~DOKEY)
+	wp = (wp2 = t->words) != NULL
+		? eval(wp2, t->type == TCOM ? DOALL : DOALL & ~DOKEY)
 		: NULL;
 
-	switch (t->op_type) {
+	switch (t->type) {
 	case TDOT:
 		DBGPRINTF3(("EXECUTE: TDOT\n"));
 
 		outtree_save = outtree;
 
-		newfile(evalstr(t->op_words[0], DOALL));
+		newfile(evalstr(t->words[0], DOALL));
 
-		t->left = dowholefile(TLIST /*, 0*/);
+		t->left = dowholefile(TLIST, 0);
 		t->right = NULL;
 
 		outtree = outtree_save;
 
 		if (t->left)
-			rv = execute(t->left, pin, pout, /* no_fork: */ 0);
+			rv = execute(t->left, pin, pout, 0);
 		if (t->right)
-			rv = execute(t->right, pin, pout, /* no_fork: */ 0);
+			rv = execute(t->right, pin, pout, 0);
 		break;
 
 	case TPAREN:
-		rv = execute(t->left, pin, pout, /* no_fork: */ 0);
+		rv = execute(t->left, pin, pout, 0);
 		break;
 
 	case TCOM:
-		rv = forkexec(t, pin, pout, no_fork, wp);
+		rv = forkexec(t, pin, pout, act, wp);
 		break;
 
 	case TPIPE:
@@ -2507,19 +2520,19 @@ static int execute(struct op *t, int *pin, int *pout, int no_fork)
 				break;
 			pv[0] = remap(pv[0]);
 			pv[1] = remap(pv[1]);
-			(void) execute(t->left, pin, pv, /* no_fork: */ 0);
-			rv = execute(t->right, pv, pout, /* no_fork: */ 0);
+			(void) execute(t->left, pin, pv, 0);
+			rv = execute(t->right, pv, pout, 0);
 		}
 		break;
 
 	case TLIST:
-		(void) execute(t->left, pin, pout, /* no_fork: */ 0);
-		rv = execute(t->right, pin, pout, /* no_fork: */ 0);
+		(void) execute(t->left, pin, pout, 0);
+		rv = execute(t->right, pin, pout, 0);
 		break;
 
 	case TASYNC:
 		{
-			smallint hinteractive = interactive;
+			int hinteractive = interactive;
 
 			DBGPRINTF7(("EXECUTE: TASYNC clause, calling vfork()...\n"));
 
@@ -2534,12 +2547,13 @@ static int execute(struct op *t, int *pin, int *pout, int no_fork)
 					close(0);
 					xopen(bb_dev_null, O_RDONLY);
 				}
-				_exit(execute(t->left, pin, pout, /* no_fork: */ 1));
+				_exit(execute(t->left, pin, pout, FEXEC));
 			}
 			interactive = hinteractive;
 			if (i != -1) {
 				setval(lookup("!"), putn(i));
-				closepipe(pin);
+				if (pin != NULL)
+					closepipe(pin);
 				if (interactive) {
 					prs(putn(i));
 					prs("\n");
@@ -2552,10 +2566,10 @@ static int execute(struct op *t, int *pin, int *pout, int no_fork)
 
 	case TOR:
 	case TAND:
-		rv = execute(t->left, pin, pout, /* no_fork: */ 0);
+		rv = execute(t->left, pin, pout, 0);
 		t1 = t->right;
-		if (t1 != NULL && (rv == 0) == (t->op_type == TAND))
-			rv = execute(t1, pin, pout, /* no_fork: */ 0);
+		if (t1 != NULL && (rv == 0) == (t->type == TAND))
+			rv = execute(t1, pin, pout, 0);
 		break;
 
 	case TFOR:
@@ -2566,21 +2580,16 @@ static int execute(struct op *t, int *pin, int *pout, int no_fork)
 				i = 0;
 		} else {
 			i = -1;
-			while (*wp++ != NULL)
-				continue;
+			while (*wp++ != NULL);
 		}
 		vp = lookup(t->str);
 		while (setjmp(bc.brkpt))
 			if (isbreak)
 				goto broken;
-		/* Restore areanum value. It may be incremented by execute()
-		 * below, and then "continue" may jump back to setjmp above */
-		areanum = a + 1;
-		freearea(areanum + 1);
 		brkset(&bc);
 		for (t1 = t->left; i-- && *wp != NULL;) {
 			setval(vp, *wp++);
-			rv = execute(t1, pin, pout, /* no_fork: */ 0);
+			rv = execute(t1, pin, pout, 0);
 		}
 		brklist = brklist->nextlev;
 		break;
@@ -2590,23 +2599,19 @@ static int execute(struct op *t, int *pin, int *pout, int no_fork)
 		while (setjmp(bc.brkpt))
 			if (isbreak)
 				goto broken;
-		/* Restore areanum value. It may be incremented by execute()
-		 * below, and then "continue" may jump back to setjmp above */
-		areanum = a + 1;
-		freearea(areanum + 1);
 		brkset(&bc);
 		t1 = t->left;
-		while ((execute(t1, pin, pout, /* no_fork: */ 0) == 0) == (t->op_type == TWHILE))
-			rv = execute(t->right, pin, pout, /* no_fork: */ 0);
+		while ((execute(t1, pin, pout, 0) == 0) == (t->type == TWHILE))
+			rv = execute(t->right, pin, pout, 0);
 		brklist = brklist->nextlev;
 		break;
 
 	case TIF:
 	case TELIF:
 		if (t->right != NULL) {
-			rv = !execute(t->left, pin, pout, /* no_fork: */ 0) ?
-				execute(t->right->left, pin, pout, /* no_fork: */ 0) :
-				execute(t->right->right, pin, pout, /* no_fork: */ 0);
+			rv = !execute(t->left, pin, pout, 0) ?
+				execute(t->right->left, pin, pout, 0) :
+				execute(t->right->right, pin, pout, 0);
 		}
 		break;
 
@@ -2622,7 +2627,7 @@ static int execute(struct op *t, int *pin, int *pout, int no_fork)
 		t1 = findcase(t->left, cp);
 		if (t1 != NULL) {
 			DBGPRINTF7(("EXECUTE: TCASE, calling execute(t=%p, t1=%p)...\n", t, t1));
-			rv = execute(t1, pin, pout, /* no_fork: */ 0);
+			rv = execute(t1, pin, pout, 0);
 			DBGPRINTF7(("EXECUTE: TCASE, back from execute(t=%p, t1=%p)...\n", t, t1));
 		}
 		break;
@@ -2640,7 +2645,7 @@ static int execute(struct op *t, int *pin, int *pout, int no_fork)
 		if (rv >= 0) {
 			t1 = t->left;
 			if (t1) {
-				rv = execute(t1, pin, pout, /* no_fork: */ 0);
+				rv = execute(t1, pin, pout, 0);
 			}
 		}
 		break;
@@ -2648,9 +2653,7 @@ static int execute(struct op *t, int *pin, int *pout, int no_fork)
 	};
 
  broken:
-// Restoring op_words is most likely not needed now: see comment in forkexec()
-// (also take a look at exec builtin (doexec) - it touches t->op_words)
-	t->op_words = wp2;
+	t->words = wp2;
 	isbreak = 0;
 	freehere(areanum);
 	freearea(areanum);
@@ -2670,6 +2673,8 @@ static int execute(struct op *t, int *pin, int *pout, int no_fork)
 	return rv;
 }
 
+typedef int (*builtin_func_ptr)(struct op *);
+
 static builtin_func_ptr inbuilt(const char *s)
 {
 	const struct builtincmd *bp;
@@ -2680,85 +2685,77 @@ static builtin_func_ptr inbuilt(const char *s)
 	return NULL;
 }
 
-static int forkexec(struct op *t, int *pin, int *pout, int no_fork, char **wp)
+static int forkexec(struct op *t, int *pin, int *pout, int act, char **wp)
 {
 	pid_t newpid;
-	int i;
-	builtin_func_ptr bltin = NULL;
-	const char *bltin_name = NULL;
-	const char *cp;
+	int i, rv;
+	builtin_func_ptr shcom = NULL;
+	int f;
+	const char *cp = NULL;
 	struct ioword **iopp;
 	int resetsig;
 	char **owp;
-	int forked;
+	int forked = 0;
 
 	int *hpin = pin;
 	int *hpout = pout;
 	char *hwp;
-	smallint hinteractive;
-	smallint hintr;
-	smallint hexecflg;
+	int hinteractive;
+	int hintr;
 	struct brkcon *hbrklist;
+	int hexecflg;
 
 #if __GNUC__
 	/* Avoid longjmp clobbering */
 	(void) &pin;
 	(void) &pout;
 	(void) &wp;
-	(void) &bltin;
+	(void) &shcom;
 	(void) &cp;
 	(void) &resetsig;
 	(void) &owp;
 #endif
 
-	DBGPRINTF(("FORKEXEC: t=%p, pin %p, pout %p, no_fork %d\n", t, pin,
-			pout, no_fork));
-	DBGPRINTF7(("FORKEXEC: t->op_words is %s\n",
-			((t->op_words == NULL) ? "NULL" : t->op_words[0])));
+	DBGPRINTF(("FORKEXEC: t=%p, pin %p, pout %p, act %d\n", t, pin,
+			   pout, act));
+	DBGPRINTF7(("FORKEXEC: t->words is %s\n",
+				((t->words == NULL) ? "NULL" : t->words[0])));
+
 	owp = wp;
 	resetsig = 0;
-	if (t->op_type == TCOM) {
+	rv = -1;					/* system-detected error */
+	if (t->type == TCOM) {
 		while (*wp++ != NULL)
 			continue;
 		cp = *wp;
 
 		/* strip all initial assignments */
-		/* FIXME: not correct wrt PATH=yyy command etc */
+		/* not correct wrt PATH=yyy command  etc */
 		if (FLAG['x']) {
 			DBGPRINTF9(("FORKEXEC: echo'ing, cp=%p, wp=%p, owp=%p\n",
 						cp, wp, owp));
 			echo(cp ? wp : owp);
 		}
 
-		if (cp == NULL) {
-			if (t->ioact == NULL) {
-				while ((cp = *owp++) != NULL && assign(cp, COPYV))
-					continue;
-				DBGPRINTF(("FORKEXEC: returning setstatus(0)\n"));
-				return setstatus(0);
-			}
-		} else { /* cp != NULL */
-			bltin_name = cp;
-			bltin = inbuilt(cp);
+		if (cp == NULL && t->ioact == NULL) {
+			while ((cp = *owp++) != NULL && assign(cp, COPYV))
+				continue;
+			DBGPRINTF(("FORKEXEC: returning setstatus()\n"));
+			return setstatus(0);
+		}
+		if (cp != NULL) {
+			shcom = inbuilt(cp);
 		}
 	}
 
-	forked = 0;
-	// We were pointing t->op_words to temporary (expanded) arg list:
-	// t->op_words = wp;
-	// and restored it later (in execute()), but "break"
-	// longjmps away (at "Run builtin" below), leaving t->op_words clobbered!
-	// See http://bugs.busybox.net/view.php?id=846.
-	// Now we do not touch t->op_words, but separately pass wp as param list
-	// to builtins
-	DBGPRINTF(("FORKEXEC: bltin %p, no_fork %d, owp %p\n", bltin,
-			no_fork, owp));
-	/* Don't fork if it is a lone builtin (not in pipe)
-	 * OR we are told to _not_ fork */
-	if ((!bltin || pin || pout)   /* not lone bltin AND */
-	 && !no_fork                  /* not told to avoid fork */
-	) {
-		/* Save values in case child alters them after vfork */
+	t->words = wp;
+	f = act;
+
+	DBGPRINTF(("FORKEXEC: shcom %p, f&FEXEC 0x%x, owp %p\n", shcom,
+			   f & FEXEC, owp));
+
+	if (shcom == NULL && (f & FEXEC) == 0) {
+		/* Save values in case the child process alters them */
 		hpin = pin;
 		hpout = pout;
 		hwp = *wp;
@@ -2768,9 +2765,11 @@ static int forkexec(struct op *t, int *pin, int *pout, int no_fork, char **wp)
 		hexecflg = execflg;
 
 		DBGPRINTF3(("FORKEXEC: calling vfork()...\n"));
+
 		newpid = vfork();
+
 		if (newpid == -1) {
-			DBGPRINTF(("FORKEXEC: ERROR, can't vfork()!\n"));
+			DBGPRINTF(("FORKEXEC: ERROR, cannot vfork()!\n"));
 			return -1;
 		}
 
@@ -2783,13 +2782,19 @@ static int forkexec(struct op *t, int *pin, int *pout, int no_fork, char **wp)
 			intr = hintr;
 			brklist = hbrklist;
 			execflg = hexecflg;
+/* moved up
+			if (i == -1)
+				return rv;
+*/
+			if (pin != NULL)
+				closepipe(pin);
 
-			closepipe(pin);
 			return (pout == NULL ? setstatus(waitfor(newpid, 0)) : 0);
 		}
 
-		/* Child */
-		DBGPRINTF(("FORKEXEC: child process, bltin=%p (%s)\n", bltin, bltin_name));
+		/* Must be the child process, pid should be 0 */
+		DBGPRINTF(("FORKEXEC: child process, shcom=%p\n", shcom));
+
 		if (interactive) {
 			signal(SIGINT, SIG_IGN);
 			signal(SIGQUIT, SIG_IGN);
@@ -2802,51 +2807,48 @@ static int forkexec(struct op *t, int *pin, int *pout, int no_fork, char **wp)
 		execflg = 0;
 	}
 
-	if (owp)
+	if (owp != NULL)
 		while ((cp = *owp++) != NULL && assign(cp, COPYV))
-			if (!bltin)
+			if (shcom == NULL)
 				export(lookup(cp));
 
-	if (pin) { /* NB: close _first_, then move fds! */
-		close(pin[1]);
-		xmove_fd(pin[0], 0);
+#ifdef COMPIPE
+	if ((pin != NULL || pout != NULL) && shcom != NULL && shcom != doexec) {
+		err("piping to/from shell builtins not yet done");
+		if (forked)
+			_exit(-1);
+		return -1;
 	}
-	if (pout) {
-		close(pout[0]);
+#endif
+
+	if (pin != NULL) {
+		xmove_fd(pin[0], 0);
+		if (pin[1] != 0) close(pin[1]);
+	}
+	if (pout != NULL) {
 		xmove_fd(pout[1], 1);
+		if (pout[1] != 1) close(pout[0]);
 	}
 
 	iopp = t->ioact;
-	if (iopp) {
-		if (bltin && bltin != doexec) {
-			prs(bltin_name);
-			err(": can't redirect shell command");
+	if (iopp != NULL) {
+		if (shcom != NULL && shcom != doexec) {
+			prs(cp);
+			err(": cannot redirect shell command");
 			if (forked)
 				_exit(-1);
 			return -1;
 		}
-		while (*iopp) {
+		while (*iopp)
 			if (iosetup(*iopp++, pin != NULL, pout != NULL)) {
-				/* system-detected error */
 				if (forked)
-					_exit(-1);
-				return -1;
+					_exit(rv);
+				return rv;
 			}
-		}
 	}
 
-	if (bltin) {
-		if (forked || pin || pout) {
-			/* Builtin in pipe: disallowed */
-			/* TODO: allow "exec"? */
-			prs(bltin_name);
-			err(": can't run builtin as part of pipe");
-			if (forked)
-				_exit(-1);
-			return -1;
-		}
-		/* Run builtin */
-		i = setstatus(bltin(t, wp));
+	if (shcom) {
+		i = setstatus((*shcom) (t));
 		if (forked)
 			_exit(i);
 		DBGPRINTF(("FORKEXEC: returning i=%d\n", i));
@@ -2861,10 +2863,10 @@ static int forkexec(struct op *t, int *pin, int *pout, int no_fork, char **wp)
 		signal(SIGQUIT, SIG_DFL);
 	}
 
-	if (t->op_type == TPAREN)
-		_exit(execute(t->left, NOPIPE, NOPIPE, /* no_fork: */ 1));
+	if (t->type == TPAREN)
+		_exit(execute(t->left, NOPIPE, NOPIPE, FEXEC));
 	if (wp[0] == NULL)
-		_exit(EXIT_SUCCESS);
+		_exit(0);
 
 	cp = rexecve(wp[0], wp, makenv(0, NULL));
 	prs(wp[0]);
@@ -2873,11 +2875,11 @@ static int forkexec(struct op *t, int *pin, int *pout, int no_fork, char **wp)
 	if (!execflg)
 		trap[0] = NULL;
 
-	DBGPRINTF(("FORKEXEC: calling leave(), pid=%d\n", getpid()));
+	DBGPRINTF(("FORKEXEC: calling leave(), pid=%d\n", newpid));
 
 	leave();
 	/* NOTREACHED */
-	return 0;
+	_exit(1);
 }
 
 /*
@@ -2893,13 +2895,13 @@ static int iosetup(struct ioword *iop, int pipein, int pipeout)
 	DBGPRINTF(("IOSETUP: iop %p, pipein %i, pipeout %i\n", iop,
 			   pipein, pipeout));
 
-	if (iop->io_fd == IODEFAULT)	/* take default */
-		iop->io_fd = iop->io_flag & (IOREAD | IOHERE) ? 0 : 1;
+	if (iop->io_unit == IODEFAULT)	/* take default */
+		iop->io_unit = iop->io_flag & (IOREAD | IOHERE) ? 0 : 1;
 
-	if (pipein && iop->io_fd == 0)
+	if (pipein && iop->io_unit == 0)
 		return 0;
 
-	if (pipeout && iop->io_fd == 1)
+	if (pipeout && iop->io_unit == 1)
 		return 0;
 
 	msg = iop->io_flag & (IOREAD | IOHERE) ? "open" : "create";
@@ -2920,7 +2922,6 @@ static int iosetup(struct ioword *iop, int pipein, int pipeout)
 			iop->io_flag = IOCLOSE;
 		iop->io_flag &= ~(IOREAD | IOWRITE);
 	}
-
 	switch (iop->io_flag) {
 	case IOREAD:
 		u = open(cp, O_RDONLY);
@@ -2938,28 +2939,28 @@ static int iosetup(struct ioword *iop, int pipein, int pipeout)
 			lseek(u, (long) 0, SEEK_END);
 			break;
 		}
-		/* fall through to creation if >>file doesn't exist */
-
 	case IOWRITE:
 		u = creat(cp, 0666);
 		break;
 
 	case IODUP:
-		u = dup2(*cp - '0', iop->io_fd);
+		u = dup2(*cp - '0', iop->io_unit);
 		break;
 
 	case IOCLOSE:
-		close(iop->io_fd);
+		close(iop->io_unit);
 		return 0;
 	}
-
 	if (u < 0) {
 		prs(cp);
-		prs(": can't ");
+		prs(": cannot ");
 		warn(msg);
 		return 1;
 	}
-	xmove_fd(u, iop->io_fd);
+	if (u != iop->io_unit) {
+		dup2(u, iop->io_unit);
+		close(u);
+	}
 	return 0;
 }
 
@@ -2983,7 +2984,7 @@ static int waitfor(int lastpid, int canintr)
 {
 	int pid, rv;
 	int s;
-	smallint oheedint = heedint;
+	int oheedint = heedint;
 
 	heedint = 0;
 	rv = 0;
@@ -3016,7 +3017,7 @@ static int waitfor(int lastpid, int canintr)
 					prs(" - core dumped");
 				if (rv >= ARRAY_SIZE(signame) || signame[rv])
 					prs("\n");
-				rv |= 0x80;
+				rv = -1;
 			} else
 				rv = WAITVAL(s);
 		}
@@ -3049,13 +3050,14 @@ static int setstatus(int s)
  */
 static const char *rexecve(char *c, char **v, char **envp)
 {
+	int i;
 	const char *sp;
 	char *tp;
-	int asis = 0;
+	int eacces = 0, asis = 0;
 	char *name = c;
 
 	if (ENABLE_FEATURE_SH_STANDALONE) {
-		if (find_applet_by_name(name) >= 0) {
+		if (find_applet_by_name(name)) {
 			/* We have to exec here since we vforked.  Running
 			 * run_applet_and_exit() won't work and bad things
 			 * will happen. */
@@ -3069,7 +3071,7 @@ static const char *rexecve(char *c, char **v, char **envp)
 	asis = (*sp == '\0');
 	while (asis || *sp != '\0') {
 		asis = 0;
-		tp = global_env.linep;
+		tp = e.linep;
 		for (; *sp != '\0'; tp++) {
 			*tp = *sp++;
 			if (*tp == ':') {
@@ -3077,40 +3079,35 @@ static const char *rexecve(char *c, char **v, char **envp)
 				break;
 			}
 		}
-		if (tp != global_env.linep)
+		if (tp != e.linep)
 			*tp++ = '/';
-		strcpy(tp, c);
+		for (i = 0; (*tp++ = c[i++]) != '\0';);
 
-		DBGPRINTF3(("REXECVE: global_env.linep is %s\n", global_env.linep));
+		DBGPRINTF3(("REXECVE: e.linep is %s\n", e.linep));
 
-		execve(global_env.linep, v, envp);
+		execve(e.linep, v, envp);
 
 		switch (errno) {
 		case ENOEXEC:
-			/* File is executable but file format isnt recognized */
-			/* Run it as a shell script */
-			/* (execve above didnt do it itself, unlike execvp) */
-			*v = global_env.linep;
-			v--;
-			tp = *v;
-			*v = (char*)DEFAULT_SHELL;
+			*v = e.linep;
+			tp = *--v;
+			*v = e.linep;
 			execve(DEFAULT_SHELL, v, envp);
 			*v = tp;
-			return "no shell";
+			return "no Shell";
 
 		case ENOMEM:
 			return (char *) bb_msg_memory_exhausted;
 
 		case E2BIG:
 			return "argument list too long";
+
+		case EACCES:
+			eacces++;
+			break;
 		}
 	}
-	if (errno == ENOENT) {
-		exstat = 127; /* standards require this */
-		return "not found";
-	}
-	exstat = 126; /* mimic bash */
-	return "can't execute";
+	return errno == ENOENT ? "not found" : "cannot execute";
 }
 
 /*
@@ -3143,14 +3140,14 @@ static int run(struct ioarg *argp, int (*f) (struct ioarg *))
 
 	errpt = ev;
 	if (newenv(setjmp(errpt)) == 0) {
-		wdlist = NULL;
-		iolist = NULL;
+		wdlist = 0;
+		iolist = 0;
 		pushio(argp, f);
-		global_env.iobase = global_env.iop;
+		e.iobase = e.iop;
 		yynerrs = 0;
 		failpt = rt;
 		if (setjmp(failpt) == 0 && yyparse() == 0)
-			rv = execute(outtree, NOPIPE, NOPIPE, /* no_fork: */ 0);
+			rv = execute(outtree, NOPIPE, NOPIPE, 0);
 		quitenv();
 	} else {
 		DBGPRINTF(("RUN: error from newenv()!\n"));
@@ -3171,7 +3168,7 @@ static int run(struct ioarg *argp, int (*f) (struct ioarg *))
  * built-in commands: doX
  */
 
-static int dohelp(struct op *t UNUSED_PARAM, char **args UNUSED_PARAM)
+static int dohelp(struct op *t)
 {
 	int col;
 	const struct builtincmd *x;
@@ -3191,15 +3188,15 @@ static int dohelp(struct op *t UNUSED_PARAM, char **args UNUSED_PARAM)
 	}
 #if ENABLE_FEATURE_SH_STANDALONE
 	{
-		const char *applet = applet_names;
+		const struct bb_applet *applet = applets;
 
-		while (*applet) {
-			col += printf("%c%s", ((col == 0) ? '\t' : ' '), applet);
+		while (applet->name) {
+			col += printf("%c%s", ((col == 0) ? '\t' : ' '), applet->name);
 			if (col > 60) {
 				bb_putchar('\n');
 				col = 0;
 			}
-			applet += strlen(applet) + 1;
+			applet++;
 		}
 	}
 #endif
@@ -3207,16 +3204,16 @@ static int dohelp(struct op *t UNUSED_PARAM, char **args UNUSED_PARAM)
 	return EXIT_SUCCESS;
 }
 
-static int dolabel(struct op *t UNUSED_PARAM, char **args UNUSED_PARAM)
+static int dolabel(struct op *t)
 {
 	return 0;
 }
 
-static int dochdir(struct op *t UNUSED_PARAM, char **args)
+static int dochdir(struct op *t)
 {
 	const char *cp, *er;
 
-	cp = args[1];
+	cp = t->words[1];
 	if (cp == NULL) {
 		cp = homedir->value;
 		if (cp != NULL)
@@ -3233,11 +3230,11 @@ static int dochdir(struct op *t UNUSED_PARAM, char **args)
 	return 1;
 }
 
-static int doshift(struct op *t UNUSED_PARAM, char **args)
+static int doshift(struct op *t)
 {
 	int n;
 
-	n = args[1] ? getn(args[1]) : 1;
+	n = t->words[1] ? getn(t->words[1]) : 1;
 	if (dolc < n) {
 		err("nothing to shift");
 		return 1;
@@ -3252,7 +3249,7 @@ static int doshift(struct op *t UNUSED_PARAM, char **args)
 /*
  * execute login and newgrp directly
  */
-static int dologin(struct op *t UNUSED_PARAM, char **args)
+static int dologin(struct op *t)
 {
 	const char *cp;
 
@@ -3260,64 +3257,55 @@ static int dologin(struct op *t UNUSED_PARAM, char **args)
 		signal(SIGINT, SIG_DFL);
 		signal(SIGQUIT, SIG_DFL);
 	}
-	cp = rexecve(args[0], args, makenv(0, NULL));
-	prs(args[0]);
+	cp = rexecve(t->words[0], t->words, makenv(0, NULL));
+	prs(t->words[0]);
 	prs(": ");
 	err(cp);
 	return 1;
 }
 
-static int doumask(struct op *t UNUSED_PARAM, char **args)
+static int doumask(struct op *t)
 {
-	int i;
+	int i, n;
 	char *cp;
 
-	cp = args[1];
+	cp = t->words[1];
 	if (cp == NULL) {
 		i = umask(0);
 		umask(i);
-		printf("%04o\n", i);
+		for (n = 3 * 4; (n -= 3) >= 0;)
+			fputc('0' + ((i >> n) & 07), stderr);
+		fputc('\n', stderr);
 	} else {
-		i = bb_strtou(cp, NULL, 8);
-		if (errno) {
-			err("umask: bad octal number");
-			return 1;
-		}
-		umask(i);
+/* huh??? '8','9' are not allowed! */
+		for (n = 0; *cp >= '0' && *cp <= '9'; cp++)
+			n = n * 8 + (*cp - '0');
+		umask(n);
 	}
 	return 0;
 }
 
-static int doexec(struct op *t, char **args)
+static int doexec(struct op *t)
 {
+	int i;
 	jmp_buf ex;
 	xint *ofail;
-	char **sv_words;
 
 	t->ioact = NULL;
-	if (!args[1])
+	for (i = 0; (t->words[i] = t->words[i + 1]) != NULL; i++);
+	if (i == 0)
 		return 1;
-
 	execflg = 1;
 	ofail = failpt;
 	failpt = ex;
-
-	sv_words = t->op_words;
-	t->op_words = args + 1;
-// TODO: test what will happen with "exec break" -
-// will it leave t->op_words pointing to garbage?
-// (see http://bugs.busybox.net/view.php?id=846)
 	if (setjmp(failpt) == 0)
-		execute(t, NOPIPE, NOPIPE, /* no_fork: */ 1);
-	t->op_words = sv_words;
-
+		execute(t, NOPIPE, NOPIPE, FEXEC);
 	failpt = ofail;
 	execflg = 0;
-
 	return 1;
 }
 
-static int dodot(struct op *t UNUSED_PARAM, char **args)
+static int dodot(struct op *t)
 {
 	int i;
 	const char *sp;
@@ -3325,10 +3313,9 @@ static int dodot(struct op *t UNUSED_PARAM, char **args)
 	char *cp;
 	int maltmp;
 
-	DBGPRINTF(("DODOT: enter, t=%p, tleft %p, tright %p, global_env.linep is %s\n",
-		t, t->left, t->right, ((global_env.linep == NULL) ? "NULL" : global_env.linep)));
+	DBGPRINTF(("DODOT: enter, t=%p, tleft %p, tright %p, e.linep is %s\n", t, t->left, t->right, ((e.linep == NULL) ? "NULL" : e.linep)));
 
-	cp = args[1];
+	cp = t->words[1];
 	if (cp == NULL) {
 		DBGPRINTF(("DODOT: bad args, ret 0\n"));
 		return 0;
@@ -3337,25 +3324,25 @@ static int dodot(struct op *t UNUSED_PARAM, char **args)
 
 	sp = any('/', cp) ? ":" : path->value;
 
-	DBGPRINTF(("DODOT: sp is %s,  global_env.linep is %s\n",
+	DBGPRINTF(("DODOT: sp is %s,  e.linep is %s\n",
 			   ((sp == NULL) ? "NULL" : sp),
-			   ((global_env.linep == NULL) ? "NULL" : global_env.linep)));
+			   ((e.linep == NULL) ? "NULL" : e.linep)));
 
 	while (*sp) {
-		tp = global_env.linep;
+		tp = e.linep;
 		while (*sp && (*tp = *sp++) != ':')
 			tp++;
-		if (tp != global_env.linep)
+		if (tp != e.linep)
 			*tp++ = '/';
-		strcpy(tp, cp);
+
+		for (i = 0; (*tp++ = cp[i++]) != '\0';);
 
 		/* Original code */
-		i = open(global_env.linep, O_RDONLY);
+		i = open(e.linep, O_RDONLY);
 		if (i >= 0) {
 			exstat = 0;
 			maltmp = remap(i);
-			DBGPRINTF(("DODOT: remap=%d, exstat=%d, global_env.iofd %d, i %d, global_env.linep is %s\n",
-				maltmp, exstat, global_env.iofd, i, global_env.linep));
+			DBGPRINTF(("DODOT: remap=%d, exstat=%d, e.iofd %d, i %d, e.linep is %s\n", maltmp, exstat, e.iofd, i, e.linep));
 
 			next(maltmp);		/* Basically a PUSHIO */
 
@@ -3371,12 +3358,12 @@ static int dodot(struct op *t UNUSED_PARAM, char **args)
 	return -1;
 }
 
-static int dowait(struct op *t UNUSED_PARAM, char **args)
+static int dowait(struct op *t)
 {
 	int i;
 	char *cp;
 
-	cp = args[1];
+	cp = t->words[1];
 	if (cp != NULL) {
 		i = getn(cp);
 		if (i == 0)
@@ -3387,19 +3374,19 @@ static int dowait(struct op *t UNUSED_PARAM, char **args)
 	return 0;
 }
 
-static int doread(struct op *t UNUSED_PARAM, char **args)
+static int doread(struct op *t)
 {
 	char *cp, **wp;
 	int nb = 0;
 	int nl = 0;
 
-	if (args[1] == NULL) {
+	if (t->words[1] == NULL) {
 		err("Usage: read name ...");
 		return 1;
 	}
-	for (wp = args + 1; *wp; wp++) {
-		for (cp = global_env.linep; !nl && cp < elinep - 1; cp++) {
-			nb = nonblock_safe_read(STDIN_FILENO, cp, sizeof(*cp));
+	for (wp = t->words + 1; *wp; wp++) {
+		for (cp = e.linep; !nl && cp < elinep - 1; cp++) {
+			nb = read(0, cp, sizeof(*cp));
 			if (nb != sizeof(*cp))
 				break;
 			nl = (*cp == '\n');
@@ -3409,22 +3396,22 @@ static int doread(struct op *t UNUSED_PARAM, char **args)
 		*cp = '\0';
 		if (nb <= 0)
 			break;
-		setval(lookup(*wp), global_env.linep);
+		setval(lookup(*wp), e.linep);
 	}
 	return nb <= 0;
 }
 
-static int doeval(struct op *t UNUSED_PARAM, char **args)
+static int doeval(struct op *t)
 {
-	return RUN(awordlist, args + 1, wdchar);
+	return RUN(awordlist, t->words + 1, wdchar);
 }
 
-static int dotrap(struct op *t UNUSED_PARAM, char **args)
+static int dotrap(struct op *t)
 {
 	int n, i;
 	int resetsig;
 
-	if (args[1] == NULL) {
+	if (t->words[1] == NULL) {
 		for (i = 0; i <= _NSIG; i++)
 			if (trap[i]) {
 				prn(i);
@@ -3434,14 +3421,14 @@ static int dotrap(struct op *t UNUSED_PARAM, char **args)
 			}
 		return 0;
 	}
-	resetsig = isdigit(args[1][0]);
-	for (i = resetsig ? 1 : 2; args[i] != NULL; ++i) {
-		n = getsig(args[i]);
+	resetsig = isdigit(*t->words[1]);
+	for (i = resetsig ? 1 : 2; t->words[i] != NULL; ++i) {
+		n = getsig(t->words[i]);
 		freecell(trap[n]);
 		trap[n] = 0;
 		if (!resetsig) {
-			if (args[1][0] != '\0') {
-				trap[n] = strsave(args[1], 0);
+			if (*t->words[1] != '\0') {
+				trap[n] = strsave(t->words[1], 0);
 				setsig(n, sig);
 			} else
 				setsig(n, SIG_IGN);
@@ -3500,14 +3487,14 @@ static int getn(char *as)
 	return n * m;
 }
 
-static int dobreak(struct op *t UNUSED_PARAM, char **args)
+static int dobreak(struct op *t)
 {
-	return brkcontin(args[1], 1);
+	return brkcontin(t->words[1], 1);
 }
 
-static int docontinue(struct op *t UNUSED_PARAM, char **args)
+static int docontinue(struct op *t)
 {
-	return brkcontin(args[1], 0);
+	return brkcontin(t->words[1], 0);
 }
 
 static int brkcontin(char *cp, int val)
@@ -3528,17 +3515,17 @@ static int brkcontin(char *cp, int val)
 		err("bad break/continue level");
 		return 1;
 	}
-	isbreak = (val != 0);
+	isbreak = val;
 	longjmp(bc->brkpt, 1);
 	/* NOTREACHED */
 }
 
-static int doexit(struct op *t UNUSED_PARAM, char **args)
+static int doexit(struct op *t)
 {
 	char *cp;
 
 	execflg = 0;
-	cp = args[1];
+	cp = t->words[1];
 	if (cp != NULL)
 		setstatus(getn(cp));
 
@@ -3549,15 +3536,15 @@ static int doexit(struct op *t UNUSED_PARAM, char **args)
 	return 0;
 }
 
-static int doexport(struct op *t UNUSED_PARAM, char **args)
+static int doexport(struct op *t)
 {
-	rdexp(args + 1, export, EXPORT);
+	rdexp(t->words + 1, export, EXPORT);
 	return 0;
 }
 
-static int doreadonly(struct op *t UNUSED_PARAM, char **args)
+static int doreadonly(struct op *t)
 {
-	rdexp(args + 1, ronly, RONLY);
+	rdexp(t->words + 1, ronly, RONLY);
 	return 0;
 }
 
@@ -3572,8 +3559,7 @@ static void rdexp(char **wp, void (*f) (struct var *), int key)
 				char *cp;
 
 				assign(*wp, COPYV);
-				for (cp = *wp; *cp != '='; cp++)
-					continue;
+				for (cp = *wp; *cp != '='; cp++);
 				*cp = '\0';
 			}
 			if (checkname(*wp))
@@ -3591,20 +3577,21 @@ static void badid(char *s)
 	err(": bad identifier");
 }
 
-static int doset(struct op *t UNUSED_PARAM, char **args)
+static int doset(struct op *t)
 {
 	struct var *vp;
 	char *cp;
 	int n;
 
-	cp = args[1];
+	cp = t->words[1];
 	if (cp == NULL) {
 		for (vp = vlist; vp; vp = vp->next)
 			varput(vp->name, 1);
 		return 0;
 	}
 	if (*cp == '-') {
-		args++;
+		/* bad: t->words++; */
+		for (n = 0; (t->words[n] = t->words[n + 1]) != NULL; n++);
 		if (*++cp == 0)
 			FLAG['x'] = FLAG['v'] = 0;
 		else {
@@ -3624,12 +3611,12 @@ static int doset(struct op *t UNUSED_PARAM, char **args)
 		}
 		setdash();
 	}
-	if (args[1]) {
-		args[0] = dolv[0];
-		for (n = 1; args[n]; n++)
-			setarea((char *) args[n], 0);
+	if (t->words[1]) {
+		t->words[0] = dolv[0];
+		for (n = 1; t->words[n]; n++)
+			setarea((char *) t->words[n], 0);
 		dolc = n - 1;
-		dolv = args;
+		dolv = t->words;
 		setval(lookup("#"), putn(dolc));
 		setarea((char *) (dolv - 1), 0);
 	}
@@ -3649,40 +3636,21 @@ static void varput(char *s, int out)
  * Copyright (c) 1999 Herbert Xu <herbert@debian.org>
  * This file contains code for the times builtin.
  */
-static void times_fmt(char *buf, clock_t val, unsigned clk_tck)
-{
-	unsigned min, sec;
-	if (sizeof(val) > sizeof(int))
-		sec = ((unsigned long)val) / clk_tck;
-	else
-		sec = ((unsigned)val) / clk_tck;
-	min = sec / 60;
-#if ENABLE_DESKTOP
-	sprintf(buf, "%um%u.%03us", min, (sec - min * 60),
-	/* msec: */ ((unsigned)(val - (clock_t)sec * clk_tck)) * 1000 / clk_tck
-	);
-#else
-	sprintf(buf, "%um%us", min, (sec - min * 60));
-#endif
-}
-
-static int dotimes(struct op *t UNUSED_PARAM, char **args UNUSED_PARAM)
+static int dotimes(struct op *t)
 {
 	struct tms buf;
-	unsigned clk_tck = sysconf(_SC_CLK_TCK);
-	/* How much do we need for "NmN.NNNs" ? */
-	enum { TIMEBUF_SIZE = sizeof(int)*3 + sizeof(int)*3 + 6 };
-	char u[TIMEBUF_SIZE], s[TIMEBUF_SIZE];
-	char cu[TIMEBUF_SIZE], cs[TIMEBUF_SIZE];
+	long clk_tck = sysconf(_SC_CLK_TCK);
 
 	times(&buf);
-
-	times_fmt(u, buf.tms_utime, clk_tck);
-	times_fmt(s, buf.tms_stime, clk_tck);
-	times_fmt(cu, buf.tms_cutime, clk_tck);
-	times_fmt(cs, buf.tms_cstime, clk_tck);
-
-	printf("%s %s\n%s %s\n", u, s, cu, cs);
+	printf("%dm%fs %dm%fs\n%dm%fs %dm%fs\n",
+		   (int) (buf.tms_utime / clk_tck / 60),
+		   ((double) buf.tms_utime) / clk_tck,
+		   (int) (buf.tms_stime / clk_tck / 60),
+		   ((double) buf.tms_stime) / clk_tck,
+		   (int) (buf.tms_cutime / clk_tck / 60),
+		   ((double) buf.tms_cutime) / clk_tck,
+		   (int) (buf.tms_cstime / clk_tck / 60),
+		   ((double) buf.tms_cstime) / clk_tck);
 	return 0;
 }
 
@@ -3725,7 +3693,7 @@ static char **eval(char **ap, int f)
 					expand(*wf, &wb, f & ~DOGLOB);
 			}
 		}
-		for (wb = addword((char *) NULL, wb); *ap; ap++) {
+		for (wb = addword((char *) 0, wb); *ap; ap++) {
 			if (!FLAG['k'] || !isassign(*ap))
 				expand(*ap, &wb, f & ~DOKEY);
 		}
@@ -3786,9 +3754,9 @@ static int expand(const char *cp, struct wdblock **wbp, int f)
 	errpt = ev;
 	if (newenv(setjmp(errpt)) == 0) {
 		PUSHIO(aword, cp, strchar);
-		global_env.iobase = global_env.iop;
+		e.iobase = e.iop;
 		while ((xp = blank(f)) && gflg == 0) {
-			global_env.linep = xp;
+			e.linep = xp;
 			xp = strsave(xp, areanum);
 			if ((f & DOGLOB) == 0) {
 				if (f & DOTRIM)
@@ -3837,7 +3805,7 @@ static char *blank(int f)
 
 	DBGPRINTF3(("BLANK: enter, f=%d\n", f));
 
-	sp = global_env.linep;
+	sp = e.linep;
 	scanequals = f & DOKEY;
 	foundequals = 0;
 
@@ -3845,9 +3813,9 @@ static char *blank(int f)
 	c = subgetc('"', foundequals);
 	switch (c) {
 	case 0:
-		if (sp == global_env.linep)
+		if (sp == e.linep)
 			return 0;
-		*global_env.linep++ = 0;
+		*e.linep++ = 0;
 		return sp;
 
 	default:
@@ -3865,7 +3833,7 @@ static char *blank(int f)
 				break;
 			if (c == '\'' || !any(c, "$`\""))
 				c |= QUOTE;
-			*global_env.linep++ = c;
+			*e.linep++ = c;
 		}
 		c = 0;
 	}
@@ -3890,9 +3858,9 @@ static char *blank(int f)
 			} else if (!isalnum(c) && c != '_')
 				scanequals = 0;
 		}
-		*global_env.linep++ = c;
+		*e.linep++ = c;
 	}
-	*global_env.linep++ = 0;
+	*e.linep++ = 0;
 	return sp;
 }
 
@@ -3911,13 +3879,13 @@ static int subgetc(char ec, int quoted)
 		if (c == '`') {
 			if (grave(quoted) == 0)
 				return 0;
-			global_env.iop->task = XGRAVE;
+			e.iop->task = XGRAVE;
 			goto again;
 		}
 		if (c == '$') {
 			c = dollar(quoted);
 			if (c == 0) {
-				global_env.iop->task = XDOLL;
+				e.iop->task = XDOLL;
 				goto again;
 			}
 		}
@@ -3939,38 +3907,38 @@ static int dollar(int quoted)
 	DBGPRINTF3(("DOLLAR: enter, quoted=%d\n", quoted));
 
 	c = readc();
-	s = global_env.linep;
+	s = e.linep;
 	if (c != '{') {
-		*global_env.linep++ = c;
+		*e.linep++ = c;
 		if (isalpha(c) || c == '_') {
 			while ((c = readc()) != 0 && (isalnum(c) || c == '_'))
-				if (global_env.linep < elinep)
-					*global_env.linep++ = c;
+				if (e.linep < elinep)
+					*e.linep++ = c;
 			unget(c);
 		}
 		c = 0;
 	} else {
-		oiop = global_env.iop;
-		otask = global_env.iop->task;
+		oiop = e.iop;
+		otask = e.iop->task;
 
-		global_env.iop->task = XOTHER;
+		e.iop->task = XOTHER;
 		while ((c = subgetc('"', 0)) != 0 && c != '}' && c != '\n')
-			if (global_env.linep < elinep)
-				*global_env.linep++ = c;
-		if (oiop == global_env.iop)
-			global_env.iop->task = otask;
+			if (e.linep < elinep)
+				*e.linep++ = c;
+		if (oiop == e.iop)
+			e.iop->task = otask;
 		if (c != '}') {
 			err("unclosed ${");
-			gflg = 1;
+			gflg++;
 			return c;
 		}
 	}
-	if (global_env.linep >= elinep) {
+	if (e.linep >= elinep) {
 		err("string in ${} too long");
-		gflg = 1;
-		global_env.linep -= 10;
+		gflg++;
+		e.linep -= 10;
 	}
-	*global_env.linep = 0;
+	*e.linep = 0;
 	if (*s)
 		for (cp = s + 1; *cp; cp++)
 			if (any(*cp, "=-+?")) {
@@ -3982,7 +3950,7 @@ static int dollar(int quoted)
 		if (dolc > 1) {
 			/* currently this does not distinguish $* and $@ */
 			/* should check dollar */
-			global_env.linep = s;
+			e.linep = s;
 			PUSHIO(awordlist, dolv + 1, dolchar);
 			return 0;
 		} else {				/* trap the nasty ${=} */
@@ -3996,8 +3964,8 @@ static int dollar(int quoted)
 		switch (c) {
 		case '=':
 			if (isdigit(*s)) {
-				err("can't use ${...=...} with $n");
-				gflg = 1;
+				err("cannot use ${...=...} with $n");
+				gflg++;
 				break;
 			}
 			setval(vp, cp);
@@ -4014,7 +3982,7 @@ static int dollar(int quoted)
 				err(s);
 			} else
 				err(cp);
-			gflg = 1;
+			gflg++;
 			break;
 		}
 	} else if (c == '+')
@@ -4022,9 +3990,9 @@ static int dollar(int quoted)
 	if (FLAG['u'] && dolp == null) {
 		prs("unset variable: ");
 		err(s);
-		gflg = 1;
+		gflg++;
 	}
-	global_env.linep = s;
+	e.linep = s;
 	PUSHIO(aword, dolp, quoted ? qstrchar : strchar);
 	return 0;
 }
@@ -4054,7 +4022,7 @@ static int grave(int quoted)
 	(void) &cp;
 #endif
 
-	for (cp = global_env.iop->argp->aword; *cp != '`'; cp++) {
+	for (cp = e.iop->argp->aword; *cp != '`'; cp++) {
 		if (*cp == 0) {
 			err("no closing `");
 			return 0;
@@ -4062,7 +4030,7 @@ static int grave(int quoted)
 	}
 
 	/* string copy with dollar expansion */
-	src = global_env.iop->argp->aword;
+	src = e.iop->argp->aword;
 	dest = child_cmd;
 	count = 0;
 	ignore = 0;
@@ -4074,12 +4042,8 @@ static int grave(int quoted)
 			ignore_once = 1;
 		if (*src == '$' && !ignore && !ignore_once) {
 			struct var *vp;
-			/* moved to G to reduce stack usage
 			char var_name[LINELIM];
 			char alt_value[LINELIM];
-			*/
-#define var_name (G.grave__var_name)
-#define alt_value (G.grave__alt_value)
 			int var_index = 0;
 			int alt_index = 0;
 			char operator = 0;
@@ -4167,8 +4131,6 @@ static int grave(int quoted)
 					count++;
 				}
 			}
-#undef var_name
-#undef alt_value
 		} else {
 			*dest++ = *src++;
 			count++;
@@ -4180,8 +4142,7 @@ static int grave(int quoted)
 	if (openpipe(pf) < 0)
 		return 0;
 
-	while ((i = vfork()) == -1 && errno == EAGAIN)
-		continue;
+	while ((i = vfork()) == -1 && errno == EAGAIN);
 
 	DBGPRINTF3(("GRAVE: i is %p\n", io));
 
@@ -4191,8 +4152,8 @@ static int grave(int quoted)
 		return 0;
 	}
 	if (i != 0) {
-		waitpid(i, NULL, 0); // safe_waitpid?
-		global_env.iop->argp->aword = ++cp;
+		waitpid(i, NULL, 0);
+		e.iop->argp->aword = ++cp;
 		close(pf[1]);
 		PUSHIO(afile, remap(pf[0]),
 			(int (*)(struct ioarg *)) ((quoted) ? qgravechar : gravechar));
@@ -4210,8 +4171,7 @@ static int grave(int quoted)
 	 *  echo "$files" >zz
 	 */
 	xmove_fd(pf[1], 1);
-	if (pf[0] != 1)
-		close(pf[0]);
+	if (pf[0] != 1) close(pf[0]);
 
 	argument_list[0] = (char *) DEFAULT_SHELL;
 	argument_list[1] = (char *) "-c";
@@ -4222,7 +4182,7 @@ static int grave(int quoted)
 	prs(argument_list[0]);
 	prs(": ");
 	err(cp);
-	_exit(EXIT_FAILURE);
+	_exit(1);
 }
 
 
@@ -4279,10 +4239,10 @@ static struct wdblock *glob(char *cp, struct wdblock *wb)
 				DELETE(cl->w_words[i]);
 			DELETE(cl);
 		}
+		for (i = 0; i < cl->w_nword; i++)
+			unquote(cl->w_words[i]);
+		glob0((char *) cl->w_words, cl->w_nword, sizeof(char *), xstrcmp);
 		if (cl->w_nword) {
-			for (i = 0; i < cl->w_nword; i++)
-				unquote(cl->w_words[i]);
-			qsort_string_vector(cl->w_words, cl->w_nword);
 			for (i = 0; i < cl->w_nword; i++)
 				wb = addword(cl->w_words[i], wb);
 			DELETE(cl);
@@ -4306,13 +4266,11 @@ static void globname(char *we, char *pp)
 	for (np = we; np != pp; pp--)
 		if (pp[-1] == '/')
 			break;
-	dp = cp = get_space((int) (pp - np) + 3);
-	while (np < pp)
+	for (dp = cp = space((int) (pp - np) + 3); np < pp;)
 		*cp++ = *np++;
 	*cp++ = '.';
 	*cp = '\0';
-	gp = cp = get_space(strlen(pp) + 1);
-	while (*np && *np != '/')
+	for (gp = cp = space(strlen(pp) + 1); *np && *np != '/';)
 		*cp++ = *np++;
 	*cp = '\0';
 	dirp = opendir(dp);
@@ -4324,7 +4282,9 @@ static void globname(char *we, char *pp)
 	dname[NAME_MAX] = '\0';
 	while ((de = readdir(dirp)) != NULL) {
 		/* XXX Hmmm... What this could be? (abial) */
-		/* if (ent[j].d_ino == 0) continue;
+		/*
+		   if (ent[j].d_ino == 0)
+		      continue;
 		 */
 		strncpy(dname, de->d_name, NAME_MAX);
 		if (dname[0] == '.')
@@ -4359,14 +4319,12 @@ static char *generate(char *start1, char *end1, char *middle, char *end)
 	char *p;
 	char *op, *xp;
 
-	p = op = get_space((int)(end1 - start1) + strlen(middle) + strlen(end) + 2);
-	xp = start1;
-	while (xp != end1)
+	p = op = space((int)(end1 - start1) + strlen(middle) + strlen(end) + 2);
+	for (xp = start1; xp != end1;)
 		*op++ = *xp++;
-	xp = middle;
-	while (*xp != '\0')
-		*op++ = *xp++;
-	strcpy(op, end);
+	for (xp = middle; (*op++ = *xp++) != '\0';);
+	op--;
+	for (xp = end; (*op++ = *xp++) != '\0';);
 	return p;
 }
 
@@ -4382,6 +4340,11 @@ static int anyspcl(struct wdblock *wb)
 	return 0;
 }
 
+static int xstrcmp(char *p1, char *p2)
+{
+	return strcmp(*(char **) p1, *(char **) p2);
+}
+
 
 /* -------- word.c -------- */
 
@@ -4389,7 +4352,7 @@ static struct wdblock *newword(int nw)
 {
 	struct wdblock *wb;
 
-	wb = get_space(sizeof(*wb) + nw * sizeof(char *));
+	wb = (struct wdblock *) space(sizeof(*wb) + nw * sizeof(char *));
 	wb->w_bsize = nw;
 	wb->w_nword = 0;
 	return wb;
@@ -4426,11 +4389,127 @@ static char **getwords(struct wdblock *wb)
 		DELETE(wb);
 		return NULL;
 	}
-	nb = sizeof(*wd) * wb->w_nword;
-	wd = get_space(nb);
-	memcpy(wd, wb->w_words, nb);
-	DELETE(wb);			/* perhaps should done by caller */
+	wd = (char **) space(nb = sizeof(*wd) * wb->w_nword);
+	memcpy((char *) wd, (char *) wb->w_words, nb);
+	DELETE(wb);					/* perhaps should done by caller */
 	return wd;
+}
+
+static int (*func) (char *, char *);
+static int globv;
+
+static void glob3(char *i, char *j, char *k)
+{
+	char *index1, *index2, *index3;
+	int c;
+	int m;
+
+	m = globv;
+	index1 = i;
+	index2 = j;
+	index3 = k;
+	do {
+		c = *index1;
+		*index1++ = *index3;
+		*index3++ = *index2;
+		*index2++ = c;
+	} while (--m);
+}
+
+static void glob2(char *i, char *j)
+{
+	char *index1, *index2, c;
+	int m;
+
+	m = globv;
+	index1 = i;
+	index2 = j;
+	do {
+		c = *index1;
+		*index1++ = *index2;
+		*index2++ = c;
+	} while (--m);
+}
+
+static void glob1(char *base, char *lim)
+{
+	char *i, *j;
+	int v2;
+	char *lptr, *hptr;
+	int c;
+	unsigned n;
+
+	v2 = globv;
+
+ top:
+	n = (int) (lim - base);
+	if (n <= v2)
+		return;
+	n = v2 * (n / (2 * v2));
+	hptr = lptr = base + n;
+	i = base;
+	j = lim - v2;
+	for (;;) {
+		if (i < lptr) {
+			c = (*func) (i, lptr);
+			if (c == 0) {
+				lptr -= v2;
+				glob2(i, lptr);
+				continue;
+			}
+			if (c < 0) {
+				i += v2;
+				continue;
+			}
+		}
+
+ begin:
+		if (j > hptr) {
+			c = (*func) (hptr, j);
+			if (c == 0) {
+				hptr += v2;
+				glob2(hptr, j);
+				goto begin;
+			}
+			if (c > 0) {
+				if (i == lptr) {
+					hptr += v2;
+					glob3(i, hptr, j);
+					i = (lptr += v2);
+					goto begin;
+				}
+				glob2(i, j);
+				j -= v2;
+				i += v2;
+				continue;
+			}
+			j -= v2;
+			goto begin;
+		}
+
+
+		if (i == lptr) {
+			if (lptr - base >= lim - hptr) {
+				glob1(hptr + v2, lim);
+				lim = lptr;
+			} else {
+				glob1(base, lptr);
+				base = hptr + v2;
+			}
+			goto top;
+		}
+
+		lptr -= v2;
+		glob3(j, lptr, i);
+		j = (hptr -= v2);
+	}
+}
+
+static void glob0(char *a0, unsigned a1, int a2, int (*a3) (char *, char *))
+{
+	func = a3;
+	globv = a2;
+	glob1(a0, a0 + a1 * a2);
 }
 
 
@@ -4444,15 +4523,14 @@ static int my_getc(int ec)
 {
 	int c;
 
-	if (global_env.linep > elinep) {
-		while ((c = readc()) != '\n' && c)
-			continue;
+	if (e.linep > elinep) {
+		while ((c = readc()) != '\n' && c);
 		err("input line too long");
-		gflg = 1;
+		gflg++;
 		return c;
 	}
 	c = readc();
-	if ((ec != '\'') && (ec != '`') && (global_env.iop->task != XGRAVE)) {
+	if ((ec != '\'') && (ec != '`') && (e.iop->task != XGRAVE)) {
 		if (c == '\\') {
 			c = readc();
 			if (c == '\n' && ec != '\"')
@@ -4465,53 +4543,53 @@ static int my_getc(int ec)
 
 static void unget(int c)
 {
-	if (global_env.iop >= global_env.iobase)
-		global_env.iop->peekc = c;
+	if (e.iop >= e.iobase)
+		e.iop->peekc = c;
 }
 
 static int eofc(void)
 {
-	return global_env.iop < global_env.iobase || (global_env.iop->peekc == 0 && global_env.iop->prev == 0);
+	return e.iop < e.iobase || (e.iop->peekc == 0 && e.iop->prev == 0);
 }
 
 static int readc(void)
 {
 	int c;
 
-	RCPRINTF(("READC: global_env.iop %p, global_env.iobase %p\n", global_env.iop, global_env.iobase));
+	RCPRINTF(("READC: e.iop %p, e.iobase %p\n", e.iop, e.iobase));
 
-	for (; global_env.iop >= global_env.iobase; global_env.iop--) {
-		RCPRINTF(("READC: global_env.iop %p, peekc 0x%x\n", global_env.iop, global_env.iop->peekc));
-		c = global_env.iop->peekc;
+	for (; e.iop >= e.iobase; e.iop--) {
+		RCPRINTF(("READC: e.iop %p, peekc 0x%x\n", e.iop, e.iop->peekc));
+		c = e.iop->peekc;
 		if (c != '\0') {
-			global_env.iop->peekc = 0;
+			e.iop->peekc = 0;
 			return c;
 		}
-		if (global_env.iop->prev != 0) {
-			c = (*global_env.iop->iofn)(global_env.iop->argp, global_env.iop);
+		if (e.iop->prev != 0) {
+			c = (*e.iop->iofn)(e.iop->argp, e.iop);
 			if (c != '\0') {
 				if (c == -1) {
-					global_env.iop++;
+					e.iop++;
 					continue;
 				}
-				if (global_env.iop == iostack)
+				if (e.iop == iostack)
 					ioecho(c);
-				global_env.iop->prev = c;
-				return c;
+				e.iop->prev = c;
+				return e.iop->prev;
 			}
-			if (global_env.iop->task == XIO && global_env.iop->prev != '\n') {
-				global_env.iop->prev = 0;
-				if (global_env.iop == iostack)
+			if (e.iop->task == XIO && e.iop->prev != '\n') {
+				e.iop->prev = 0;
+				if (e.iop == iostack)
 					ioecho('\n');
 				return '\n';
 			}
 		}
-		if (global_env.iop->task == XIO) {
+		if (e.iop->task == XIO) {
 			if (multiline) {
-				global_env.iop->prev = 0;
-				return 0;
+				e.iop->prev = 0;
+				return e.iop->prev;
 			}
-			if (interactive && global_env.iop == iostack + 1) {
+			if (interactive && e.iop == iostack + 1) {
 #if ENABLE_FEATURE_EDITING
 				current_prompt = prompt->value;
 #else
@@ -4521,13 +4599,14 @@ static int readc(void)
 		}
 	}							/* FOR */
 
-	if (global_env.iop >= iostack) {
-		RCPRINTF(("READC: return 0, global_env.iop %p\n", global_env.iop));
+	if (e.iop >= iostack) {
+		RCPRINTF(("READC: return 0, e.iop %p\n", e.iop));
 		return 0;
 	}
 
 	DBGPRINTF(("READC: leave()...\n"));
 	leave();
+
 	/* NOTREACHED */
 	return 0;
 }
@@ -4535,78 +4614,79 @@ static int readc(void)
 static void ioecho(char c)
 {
 	if (FLAG['v'])
-		write(STDERR_FILENO, &c, sizeof c);
+		write(2, &c, sizeof c);
 }
+
 
 static void pushio(struct ioarg *argp, int (*fn) (struct ioarg *))
 {
-	DBGPRINTF(("PUSHIO: argp %p, argp->afid 0x%x, global_env.iop %p\n", argp,
-			   argp->afid, global_env.iop));
+	DBGPRINTF(("PUSHIO: argp %p, argp->afid 0x%x, e.iop %p\n", argp,
+			   argp->afid, e.iop));
 
 	/* Set env ptr for io source to next array spot and check for array overflow */
-	if (++global_env.iop >= &iostack[NPUSH]) {
-		global_env.iop--;
+	if (++e.iop >= &iostack[NPUSH]) {
+		e.iop--;
 		err("Shell input nested too deeply");
-		gflg = 1;
+		gflg++;
 		return;
 	}
 
 	/* We did not overflow the NPUSH array spots so setup data structs */
 
-	global_env.iop->iofn = (int (*)(struct ioarg *, struct io *)) fn;	/* Store data source func ptr */
+	e.iop->iofn = (int (*)(struct ioarg *, struct io *)) fn;	/* Store data source func ptr */
 
 	if (argp->afid != AFID_NOBUF)
-		global_env.iop->argp = argp;
+		e.iop->argp = argp;
 	else {
 
-		global_env.iop->argp = ioargstack + (global_env.iop - iostack);	/* MAL - index into stack */
-		*global_env.iop->argp = *argp;	/* copy data from temp area into stack spot */
+		e.iop->argp = ioargstack + (e.iop - iostack);	/* MAL - index into stack */
+		*e.iop->argp = *argp;	/* copy data from temp area into stack spot */
 
 		/* MAL - mainbuf is for 1st data source (command line?) and all nested use a single shared buffer? */
 
-		if (global_env.iop == &iostack[0])
-			global_env.iop->argp->afbuf = &mainbuf;
+		if (e.iop == &iostack[0])
+			e.iop->argp->afbuf = &mainbuf;
 		else
-			global_env.iop->argp->afbuf = &sharedbuf;
+			e.iop->argp->afbuf = &sharedbuf;
 
 		/* MAL - if not a termimal AND (commandline OR readable file) then give it a buffer id? */
 		/* This line appears to be active when running scripts from command line */
-		if ((isatty(global_env.iop->argp->afile) == 0)
-			&& (global_env.iop == &iostack[0]
-				|| lseek(global_env.iop->argp->afile, 0L, SEEK_CUR) != -1)) {
+		if ((isatty(e.iop->argp->afile) == 0)
+			&& (e.iop == &iostack[0]
+				|| lseek(e.iop->argp->afile, 0L, SEEK_CUR) != -1)) {
 			if (++bufid == AFID_NOBUF)	/* counter rollover check, AFID_NOBUF = 11111111  */
 				bufid = AFID_ID;	/* AFID_ID = 0 */
 
-			global_env.iop->argp->afid = bufid;	/* assign buffer id */
+			e.iop->argp->afid = bufid;	/* assign buffer id */
 		}
 
-		DBGPRINTF(("PUSHIO: iostack %p,  global_env.iop %p, afbuf %p\n",
-				   iostack, global_env.iop, global_env.iop->argp->afbuf));
-		DBGPRINTF(("PUSHIO: mbuf %p, sbuf %p, bid %d, global_env.iop %p\n",
-				   &mainbuf, &sharedbuf, bufid, global_env.iop));
+		DBGPRINTF(("PUSHIO: iostack %p,  e.iop %p, afbuf %p\n",
+				   iostack, e.iop, e.iop->argp->afbuf));
+		DBGPRINTF(("PUSHIO: mbuf %p, sbuf %p, bid %d, e.iop %p\n",
+				   &mainbuf, &sharedbuf, bufid, e.iop));
 
 	}
 
-	global_env.iop->prev = ~'\n';
-	global_env.iop->peekc = 0;
-	global_env.iop->xchar = 0;
-	global_env.iop->nlcount = 0;
+	e.iop->prev = ~'\n';
+	e.iop->peekc = 0;
+	e.iop->xchar = 0;
+	e.iop->nlcount = 0;
 
 	if (fn == filechar || fn == linechar)
-		global_env.iop->task = XIO;
+		e.iop->task = XIO;
 	else if (fn == (int (*)(struct ioarg *)) gravechar
-	      || fn == (int (*)(struct ioarg *)) qgravechar)
-		global_env.iop->task = XGRAVE;
+	 || fn == (int (*)(struct ioarg *)) qgravechar)
+		e.iop->task = XGRAVE;
 	else
-		global_env.iop->task = XOTHER;
+		e.iop->task = XOTHER;
 }
 
 static struct io *setbase(struct io *ip)
 {
 	struct io *xp;
 
-	xp = global_env.iobase;
-	global_env.iobase = ip;
+	xp = e.iobase;
+	e.iobase = ip;
 	return xp;
 }
 
@@ -4615,16 +4695,16 @@ static struct io *setbase(struct io *ip)
  */
 
 /*
- * Produce the characters of a string, then a newline, then NUL.
+ * Produce the characters of a string, then a newline, then EOF.
  */
 static int nlchar(struct ioarg *ap)
 {
-	char c;
+	int c;
 
 	if (ap->aword == NULL)
-		return '\0';
+		return 0;
 	c = *ap->aword++;
-	if (c == '\0') {
+	if (c == 0) {
 		ap->aword = NULL;
 		return '\n';
 	}
@@ -4724,7 +4804,7 @@ static int filechar(struct ioarg *ap)
 			if (i)
 				lseek(ap->afile, ap->afpos, SEEK_SET);
 
-			i = nonblock_safe_read(ap->afile, bp->buf, sizeof(bp->buf));
+			i = safe_read(ap->afile, bp->buf, sizeof(bp->buf));
 			if (i <= 0) {
 				closef(ap->afile);
 				return 0;
@@ -4744,18 +4824,16 @@ static int filechar(struct ioarg *ap)
 		static int position = 0, size = 0;
 
 		while (size == 0 || position >= size) {
-			size = read_line_input(current_prompt, filechar_cmdbuf, BUFSIZ, line_input_state);
-			if (size < 0) /* Error/EOF */
-				exit(EXIT_SUCCESS);
+			read_line_input(current_prompt, filechar_cmdbuf, BUFSIZ, line_input_state);
+			size = strlen(filechar_cmdbuf);
 			position = 0;
-			/* if Ctrl-C, size == 0 and loop will repeat */
 		}
 		c = filechar_cmdbuf[position];
 		position++;
 		return c;
 	}
 #endif
-	i = nonblock_safe_read(ap->afile, &c, sizeof(c));
+	i = safe_read(ap->afile, &c, sizeof(c));
 	return i == sizeof(c) ? (c & 0x7f) : (closef(ap->afile), 0);
 }
 
@@ -4766,7 +4844,7 @@ static int herechar(struct ioarg *ap)
 {
 	char c;
 
-	if (nonblock_safe_read(ap->afile, &c, sizeof(c)) != sizeof(c)) {
+	if (read(ap->afile, &c, sizeof(c)) != sizeof(c)) {
 		close(ap->afile);
 		c = '\0';
 	}
@@ -4831,7 +4909,7 @@ static int linechar(struct ioarg *ap)
 }
 
 /*
- * Remap fd into shell's fd space
+ * remap fd into Shell's fd space
  */
 static int remap(int fd)
 {
@@ -4839,9 +4917,9 @@ static int remap(int fd)
 	int map[NOFILE];
 	int newfd;
 
-	DBGPRINTF(("REMAP: fd=%d, global_env.iofd=%d\n", fd, global_env.iofd));
+	DBGPRINTF(("REMAP: fd=%d, e.iofd=%d\n", fd, e.iofd));
 
-	if (fd < global_env.iofd) {
+	if (fd < e.iofd) {
 		for (i = 0; i < NOFILE; i++)
 			map[i] = 0;
 
@@ -4849,7 +4927,7 @@ static int remap(int fd)
 			map[fd] = 1;
 			newfd = dup(fd);
 			fd = newfd;
-		} while (fd >= 0 && fd < global_env.iofd);
+		} while (fd >= 0 && fd < e.iofd);
 
 		for (i = 0; i < NOFILE; i++)
 			if (map[i])
@@ -4875,8 +4953,8 @@ static int openpipe(int *pv)
 static void closepipe(int *pv)
 {
 	if (pv != NULL) {
-		close(pv[0]);
-		close(pv[1]);
+		close(*pv++);
+		close(*pv);
 	}
 }
 
@@ -4893,7 +4971,7 @@ static void markhere(char *s, struct ioword *iop)
 
 	DBGPRINTF7(("MARKHERE: enter, s=%p\n", s));
 
-	h = get_space(sizeof(struct here));
+	h = (struct here *) space(sizeof(struct here));
 	if (h == NULL)
 		return;
 
@@ -4921,7 +4999,7 @@ static void markhere(char *s, struct ioword *iop)
 			*s &= ~QUOTE;
 		}
 	}
-	h->h_dosub = ((iop->io_flag & IOXHERE) ? '\0' : '\'');
+	h->h_dosub = iop->io_flag & IOXHERE;
 }
 
 static void gethere(void)
@@ -4932,7 +5010,7 @@ static void gethere(void)
 
 	/* Scan here files first leaving inhere list in place */
 	for (hp = h = inhere; h != NULL; hp = h, h = h->h_next)
-		readhere(&h->h_iop->io_name, h->h_tag, h->h_dosub /* NUL or ' */);
+		readhere(&h->h_iop->io_name, h->h_tag, h->h_dosub ? 0 : '\'');
 
 	/* Make inhere list active - keep list intact for scraphere */
 	if (hp != NULL) {
@@ -4962,10 +5040,10 @@ static void readhere(char **name, char *s, int ec)
 	if (newenv(setjmp(errpt)) != 0)
 		unlink(tname);
 	else {
-		pushio(global_env.iop->argp, (int (*)(struct ioarg *)) global_env.iop->iofn);
-		global_env.iobase = global_env.iop;
+		pushio(e.iop->argp, (int (*)(struct ioarg *)) e.iop->iofn);
+		e.iobase = e.iop;
 		for (;;) {
-			if (interactive && global_env.iop <= iostack) {
+			if (interactive && e.iop <= iostack) {
 #if ENABLE_FEATURE_EDITING
 				current_prompt = cprompt->value;
 #else
@@ -5031,7 +5109,7 @@ static int herein(char *hname, int xdoll)
 		errpt = ev;
 		if (newenv(setjmp(errpt)) == 0) {
 			PUSHIO(afile, hf, herechar);
-			setbase(global_env.iop);
+			setbase(e.iop);
 			while ((c = subgetc(0, 0)) != 0) {
 				c &= ~QUOTE;
 				write(tf, &c, sizeof c);
@@ -5068,7 +5146,7 @@ static void freehere(int area)
 	DBGPRINTF6(("FREEHERE: enter, area=%d\n", area));
 
 	hl = NULL;
-	for (h = acthere; h != NULL; h = h->h_next) {
+	for (h = acthere; h != NULL; h = h->h_next)
 		if (getarea((char *) h) >= area) {
 			if (h->h_iop->io_name != NULL)
 				unlink(h->h_iop->io_name);
@@ -5076,10 +5154,8 @@ static void freehere(int area)
 				acthere = h->h_next;
 			else
 				hl->h_next = h->h_next;
-		} else {
+		} else
 			hl = h;
-		}
-	}
 }
 
 
@@ -5097,10 +5173,10 @@ int msh_main(int argc, char **argv)
 	char *name, **ap;
 	int (*iof) (struct ioarg *);
 
-	INIT_G();
-
+	PTR_TO_GLOBALS = xzalloc(sizeof(G));
 	sharedbuf.id = AFID_NOBUF;
 	mainbuf.id = AFID_NOBUF;
+	e.linep = line;
 	elinep = line + sizeof(line) - 5;
 
 #if ENABLE_FEATURE_EDITING
@@ -5199,7 +5275,7 @@ int msh_main(int argc, char **argv)
 					break;
 
 				case 'i':
-					interactive = 1;
+					interactive++;
 				default:
 					if (*s >= 'a' && *s <= 'z')
 						FLAG[(int) *s]++;
@@ -5217,7 +5293,7 @@ int msh_main(int argc, char **argv)
 
 /* Shell is non-interactive, activate printf-based debug */
 #ifdef MSHDEBUG
-			mshdbg = mshdbg_var->value[0] - '0';
+			mshdbg = (int) (((char) (mshdbg_var->value[0])) - '0');
 			if (mshdbg < 0)
 				mshdbg = 0;
 #endif
@@ -5225,17 +5301,17 @@ int msh_main(int argc, char **argv)
 
 			name = *++argv;
 			if (newfile(name))
-				exit(EXIT_FAILURE);  /* Exit on error */
+				exit(1);		/* Exit on error */
 		}
 	}
 
 	setdash();
 
 	/* This won't be true if PUSHIO has been called, say from newfile() above */
-	if (global_env.iop < iostack) {
+	if (e.iop < iostack) {
 		PUSHIO(afile, 0, iof);
 		if (isatty(0) && isatty(1) && !cflag) {
-			interactive = 1;
+			interactive++;
 #if !ENABLE_FEATURE_SH_EXTRA_QUIET
 #ifdef MSHDEBUG
 			printf("\n\n%s built-in shell (msh with debug)\n", bb_banner);
@@ -5249,7 +5325,7 @@ int msh_main(int argc, char **argv)
 
 	signal(SIGQUIT, qflag);
 	if (name && name[0] == '-') {
-		interactive = 1;
+		interactive++;
 		f = open(".profile", O_RDONLY);
 		if (f >= 0)
 			next(remap(f));
@@ -5262,28 +5338,25 @@ int msh_main(int argc, char **argv)
 
 	if (signal(SIGINT, SIG_IGN) != SIG_IGN)
 		signal(SIGINT, onintr);
-
-/* Handle "msh SCRIPT VAR=val params..." */
-/* Disabled: bash does not do it! */
-#if 0
-	argv++;
-	/* skip leading args of the form VAR=val */
-	while (*argv && assign(*argv, !COPYV)) {
-		argc--;
-		argv++;
-	}
-	argv--;
-#endif
 	dolv = argv;
 	dolc = argc;
 	dolv[0] = name;
-
+	if (dolc > 1) {
+		for (ap = ++argv; --argc > 0;) {
+			*ap = *argv++;
+			if (assign(*ap, !COPYV)) {
+				dolc--;			/* keyword */
+			} else {
+				ap++;
+			}
+		}
+	}
 	setval(lookup("#"), putn((--dolc < 0) ? (dolc = 0) : dolc));
 
-	DBGPRINTF(("MSH_MAIN: begin FOR loop, interactive %d, global_env.iop %p, iostack %p\n", interactive, global_env.iop, iostack));
+	DBGPRINTF(("MSH_MAIN: begin FOR loop, interactive %d, e.iop %p, iostack %p\n", interactive, e.iop, iostack));
 
 	for (;;) {
-		if (interactive && global_env.iop <= iostack) {
+		if (interactive && e.iop <= iostack) {
 #if ENABLE_FEATURE_EDITING
 			current_prompt = prompt->value;
 #else

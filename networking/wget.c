@@ -6,6 +6,7 @@
  *
  */
 
+#include <getopt.h>	/* for struct option */
 #include "libbb.h"
 
 struct host_info {
@@ -35,7 +36,7 @@ struct globals {
 };
 #define G (*(struct globals*)&bb_common_bufsiz1)
 struct BUG_G_too_big {
-	char BUG_G_too_big[sizeof(G) <= COMMON_BUFSIZE ? 1 : -1];
+        char BUG_G_too_big[sizeof(G) <= COMMON_BUFSIZE ? 1 : -1];
 };
 #define content_len     (G.content_len    )
 #define beg_range       (G.beg_range      )
@@ -54,9 +55,9 @@ enum {
 	STALLTIME = 5                   /* Seconds when xfer considered "stalled" */
 };
 
-static unsigned int getttywidth(void)
+static int getttywidth(void)
 {
-	unsigned width;
+	int width;
 	get_terminal_width_height(0, &width, NULL);
 	return width;
 }
@@ -143,8 +144,13 @@ static void progressmeter(int flag)
 		transferred = 0;
 		fputc('\n', stderr);
 	} else {
-		if (flag == -1) { /* first call to progressmeter */
-			signal_SA_RESTART_empty_mask(SIGALRM, progressmeter);
+		if (flag == -1) {
+			/* first call to progressmeter */
+			struct sigaction sa;
+			sa.sa_handler = progressmeter;
+			sigemptyset(&sa.sa_mask);
+			sa.sa_flags = SA_RESTART;
+			sigaction(SIGALRM, &sa, NULL);
 		}
 		alarm(1);
 	}
@@ -188,7 +194,7 @@ static void progressmeter(int flag)
  */
 #else /* FEATURE_WGET_STATUSBAR */
 
-static ALWAYS_INLINE void progressmeter(int flag UNUSED_PARAM) { }
+static ALWAYS_INLINE void progressmeter(int flag) { }
 
 #endif
 
@@ -386,7 +392,7 @@ static char *gethdr(char *buf, size_t bufsiz, FILE *fp /*, int *istrunc*/)
 
 
 int wget_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int wget_main(int argc UNUSED_PARAM, char **argv)
+int wget_main(int argc, char **argv)
 {
 	char buf[512];
 	struct host_info server, target;
@@ -417,17 +423,15 @@ int wget_main(int argc UNUSED_PARAM, char **argv)
 		KEY_content_length = 1, KEY_transfer_encoding, KEY_chunked, KEY_location
 	};
 	enum {
-		WGET_OPT_CONTINUE   = (1 << 0),
-		WGET_OPT_SPIDER	    = (1 << 1),
-		WGET_OPT_QUIET      = (1 << 2),
-		WGET_OPT_OUTNAME    = (1 << 3),
-		WGET_OPT_PREFIX     = (1 << 4),
-		WGET_OPT_PROXY      = (1 << 5),
-		WGET_OPT_USER_AGENT = (1 << 6),
-		WGET_OPT_RETRIES    = (1 << 7),
-		WGET_OPT_NETWORK_READ_TIMEOUT = (1 << 8),
-		WGET_OPT_PASSIVE    = (1 << 9),
-		WGET_OPT_HEADER     = (1 << 10),
+		WGET_OPT_CONTINUE   = 0x1,
+		WGET_OPT_SPIDER	    = 0x2,
+		WGET_OPT_QUIET      = 0x4,
+		WGET_OPT_OUTNAME    = 0x8,
+		WGET_OPT_PREFIX     = 0x10,
+		WGET_OPT_PROXY      = 0x20,
+		WGET_OPT_USER_AGENT = 0x40,
+		WGET_OPT_PASSIVE    = 0x80,
+		WGET_OPT_HEADER     = 0x100,
 	};
 #if ENABLE_FEATURE_WGET_LONG_OPTIONS
 	static const char wget_longopts[] ALIGN1 =
@@ -439,10 +443,6 @@ int wget_main(int argc UNUSED_PARAM, char **argv)
 		"directory-prefix\0" Required_argument "P"
 		"proxy\0"            Required_argument "Y"
 		"user-agent\0"       Required_argument "U"
-		/* Ignored: */
-		// "tries\0"            Required_argument "t"
-		// "timeout\0"          Required_argument "T"
-		/* Ignored (we always use PASV): */
 		"passive-ftp\0"      No_argument       "\xff"
 		"header\0"           Required_argument "\xfe"
 		;
@@ -455,11 +455,9 @@ int wget_main(int argc UNUSED_PARAM, char **argv)
 #endif
 	/* server.allocated = target.allocated = NULL; */
 	opt_complementary = "-1" USE_FEATURE_WGET_LONG_OPTIONS(":\xfe::");
-	opt = getopt32(argv, "csqO:P:Y:U:" /*ignored:*/ "t:T:",
+	opt = getopt32(argv, "csqO:P:Y:U:",
 				&fname_out, &dir_prefix,
-				&proxy_flag, &user_agent,
-				NULL, /* -t RETRIES */
-				NULL /* -T NETWORK_READ_TIMEOUT */
+				&proxy_flag, &user_agent
 				USE_FEATURE_WGET_LONG_OPTIONS(, &headers_llist)
 				);
 	if (strcmp(proxy_flag, "off") == 0) {
@@ -477,7 +475,8 @@ int wget_main(int argc UNUSED_PARAM, char **argv)
 		}
 		extra_headers = cp = xmalloc(size);
 		while (headers_llist) {
-			cp += sprintf(cp, "%s\r\n", (char*)llist_pop(&headers_llist));
+			cp += sprintf(cp, "%s\r\n", headers_llist->data);
+			headers_llist = headers_llist->link;
 		}
 	}
 #endif
@@ -536,7 +535,7 @@ int wget_main(int argc UNUSED_PARAM, char **argv)
 	lsa = xhost2sockaddr(server.host, server.port);
 	if (!(opt & WGET_OPT_QUIET)) {
 		fprintf(stderr, "Connecting to %s (%s)\n", server.host,
-				xmalloc_sockaddr2dotted(&lsa->u.sa));
+				xmalloc_sockaddr2dotted(&lsa->sa));
 		/* We leak result of xmalloc_sockaddr2dotted */
 	}
 
@@ -606,31 +605,6 @@ int wget_main(int argc UNUSED_PARAM, char **argv)
 					/* eat all remaining headers */;
 				goto read_response;
 			case 200:
-/*
-Response 204 doesn't say "null file", it says "metadata
-has changed but data didn't":
-
-"10.2.5 204 No Content
-The server has fulfilled the request but does not need to return
-an entity-body, and might want to return updated metainformation.
-The response MAY include new or updated metainformation in the form
-of entity-headers, which if present SHOULD be associated with
-the requested variant.
-
-If the client is a user agent, it SHOULD NOT change its document
-view from that which caused the request to be sent. This response
-is primarily intended to allow input for actions to take place
-without causing a change to the user agent's active document view,
-although any new or updated metainformation SHOULD be applied
-to the document currently in the user agent's active view.
-
-The 204 response MUST NOT include a message-body, and thus
-is always terminated by the first empty line after the header fields."
-
-However, in real world it was observed that some web servers
-(e.g. Boa/0.94.14rc21) simply use code 204 when file size is zero.
-*/
-			case 204:
 				break;
 			case 300:	/* redirection */
 			case 301:
@@ -640,7 +614,7 @@ However, in real world it was observed that some web servers
 			case 206:
 				if (beg_range)
 					break;
-				/* fall through */
+				/*FALLTHRU*/
 			default:
 				/* Show first line only and kill any ESC tricks */
 				buf[strcspn(buf, "\n\r\x1b")] = '\0';
@@ -711,7 +685,7 @@ However, in real world it was observed that some web servers
 		case 331:
 			if (ftpcmd("PASS ", str, sfp, buf) == 230)
 				break;
-			/* fall through (failed login) */
+			/* FALLTHRU (failed login) */
 		default:
 			bb_error_msg_and_die("ftp login: %s", buf+4);
 		}

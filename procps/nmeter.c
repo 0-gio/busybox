@@ -22,14 +22,11 @@
 
 typedef unsigned long long ullong;
 
-enum {  /* Preferably use powers of 2 */
-	PROC_MIN_FILE_SIZE = 256,
-	PROC_MAX_FILE_SIZE = 16 * 1024,
-};
+enum { PROC_FILE_SIZE = 4096 };
 
 typedef struct proc_file {
 	char *file;
-	int file_sz;
+	//const char *name;
 	smallint last_gen;
 } proc_file;
 
@@ -78,11 +75,11 @@ struct globals {
 #define proc_diskstats     (G.proc_diskstats    )
 #define proc_sys_fs_filenr (G.proc_sys_fs_filenr)
 #define INIT_G() do { \
-	SET_PTR_TO_GLOBALS(xzalloc(sizeof(G))); \
-	cur_outbuf = outbuf; \
-	final_str = "\n"; \
-	deltanz = delta = 1000000; \
-} while (0)
+		PTR_TO_GLOBALS = xzalloc(sizeof(G)); \
+		cur_outbuf = outbuf; \
+		final_str = "\n"; \
+		deltanz = delta = 1000000; \
+	} while (0)
 
 // We depend on this being a char[], not char* - we take sizeof() of it
 #define outbuf bb_common_bufsiz1
@@ -101,7 +98,7 @@ static void print_outbuf(void)
 {
 	int sz = cur_outbuf - outbuf;
 	if (sz > 0) {
-		xwrite(STDOUT_FILENO, outbuf, sz);
+		xwrite(1, outbuf, sz);
 		cur_outbuf = outbuf;
 	}
 }
@@ -127,47 +124,36 @@ static void put_question_marks(int count)
 		put_c('?');
 }
 
-static void readfile_z(proc_file *pf, const char* fname)
+static void readfile_z(char *buf, int sz, const char* fname)
 {
 // open_read_close() will do two reads in order to be sure we are at EOF,
 // and we don't need/want that.
-	int fd;
-	int sz, rdsz;
-	char *buf;
+//	sz = open_read_close(fname, buf, sz-1);
 
-	sz = pf->file_sz;
-	buf = pf->file;
-	if (!buf) {
-		buf = xmalloc(PROC_MIN_FILE_SIZE);
-		sz = PROC_MIN_FILE_SIZE;
-	}
- again:
-	fd = xopen(fname, O_RDONLY);
+	int fd = xopen(fname, O_RDONLY);
 	buf[0] = '\0';
-	rdsz = read(fd, buf, sz-1);
-	close(fd);
-	if (rdsz > 0) {
-		if (rdsz == sz-1 && sz < PROC_MAX_FILE_SIZE) {
-			sz *= 2;
-			buf = xrealloc(buf, sz);
-			goto again;
-		}
-		buf[rdsz] = '\0';
+	if (fd >= 0) {
+		sz = read(fd, buf, sz-1);
+		if (sz > 0) buf[sz] = '\0';
+		close(fd);
 	}
-	pf->file_sz = sz;
-	pf->file = buf;
 }
 
 static const char* get_file(proc_file *pf)
 {
 	if (pf->last_gen != gen) {
 		pf->last_gen = gen;
-		readfile_z(pf, proc_name[pf - &first_proc_file]);
+		// We allocate PROC_FILE_SIZE bytes. This wastes memory,
+		// but allows us to allocate only once (at first sample)
+		// per proc file, and reuse buffer for each sample
+		if (!pf->file)
+			pf->file = xmalloc(PROC_FILE_SIZE);
+		readfile_z(pf->file, PROC_FILE_SIZE, proc_name[pf - &first_proc_file]);
 	}
 	return pf->file;
 }
 
-static ullong read_after_slash(const char *p)
+static inline ullong read_after_slash(const char *p)
 {
 	p = strchr(p, '/');
 	if (!p) return 0;
@@ -242,7 +228,7 @@ static int rdval_loadavg(const char* p, ullong *vec, ...)
 //   3  1 hda1 0 0 0 0 <- ignore if only 4 fields
 static int rdval_diskstats(const char* p, ullong *vec)
 {
-	ullong rd = rd; // for compiler
+	ullong rd = 0; // to avoid "warning: 'rd' might be used uninitialized"
 	int indexline = 0;
 	vec[0] = 0;
 	vec[1] = 0;
@@ -271,10 +257,7 @@ static int rdval_diskstats(const char* p, ullong *vec)
 static void scale(ullong ul)
 {
 	char buf[5];
-
-	/* see http://en.wikipedia.org/wiki/Tera */
-	smart_ulltoa4(ul, buf, " kmgtpezy");
-	buf[4] = '\0';
+	smart_ulltoa5(ul, buf);
 	put(buf);
 }
 
@@ -289,26 +272,26 @@ typedef struct a { \
 S_STAT(s_stat)
 S_STAT_END(s_stat)
 
-static void collect_literal(s_stat *s UNUSED_PARAM)
+static void collect_literal(s_stat *s)
 {
 }
 
 static s_stat* init_literal(void)
 {
-	s_stat *s = xzalloc(sizeof(*s));
+	s_stat *s = xmalloc(sizeof(s_stat));
 	s->collect = collect_literal;
 	return (s_stat*)s;
 }
 
 static s_stat* init_delay(const char *param)
 {
-	delta = strtoul(param, NULL, 0) * 1000; /* param can be "" */
+	delta = bb_strtoi(param, NULL, 0) * 1000;
 	deltanz = delta > 0 ? delta : 1;
 	need_seconds = (1000000%deltanz) != 0;
 	return NULL;
 }
 
-static s_stat* init_cr(const char *param UNUSED_PARAM)
+static s_stat* init_cr(const char *param)
 {
 	final_str = "\r";
 	return (s_stat*)0;
@@ -383,13 +366,13 @@ static void collect_cpu(cpu_stat *s)
 static s_stat* init_cpu(const char *param)
 {
 	int sz;
-	cpu_stat *s = xzalloc(sizeof(*s));
+	cpu_stat *s = xmalloc(sizeof(cpu_stat));
 	s->collect = collect_cpu;
-	sz = strtoul(param, NULL, 0); /* param can be "" */
+	sz = strtol(param, NULL, 0);
 	if (sz < 10) sz = 10;
 	if (sz > 1000) sz = 1000;
-	s->bar = xzalloc(sz+1);
-	/*s->bar[sz] = '\0'; - xzalloc did it */
+	s->bar = xmalloc(sz+1);
+	s->bar[sz] = '\0';
 	s->bar_sz = sz;
 	return (s_stat*)s;
 }
@@ -418,13 +401,13 @@ static void collect_int(int_stat *s)
 
 static s_stat* init_int(const char *param)
 {
-	int_stat *s = xzalloc(sizeof(*s));
+	int_stat *s = xmalloc(sizeof(int_stat));
 	s->collect = collect_int;
-	if (param[0] == '\0') {
+	if (param[0]=='\0') {
 		s->no = 1;
 	} else {
-		int n = xatoi_u(param);
-		s->no = n + 2;
+		int n = strtoul(param, NULL, 0);
+		s->no = n+2;
 	}
 	return (s_stat*)s;
 }
@@ -450,9 +433,9 @@ static void collect_ctx(ctx_stat *s)
 	scale(data[0] - old);
 }
 
-static s_stat* init_ctx(const char *param UNUSED_PARAM)
+static s_stat* init_ctx(const char *param)
 {
-	ctx_stat *s = xzalloc(sizeof(*s));
+	ctx_stat *s = xmalloc(sizeof(ctx_stat));
 	s->collect = collect_ctx;
 	return (s_stat*)s;
 }
@@ -492,9 +475,9 @@ static void collect_blk(blk_stat *s)
 	scale(data[1]*512);
 }
 
-static s_stat* init_blk(const char *param UNUSED_PARAM)
+static s_stat* init_blk(const char *param)
 {
-	blk_stat *s = xzalloc(sizeof(*s));
+	blk_stat *s = xmalloc(sizeof(blk_stat));
 	s->collect = collect_blk;
 	s->lookfor = "page";
 	return (s_stat*)s;
@@ -505,7 +488,7 @@ S_STAT(fork_stat)
 	ullong old;
 S_STAT_END(fork_stat)
 
-static void collect_thread_nr(fork_stat *s UNUSED_PARAM)
+static void collect_thread_nr(fork_stat *s)
 {
 	ullong data[1];
 
@@ -534,7 +517,7 @@ static void collect_fork(fork_stat *s)
 
 static s_stat* init_fork(const char *param)
 {
-	fork_stat *s = xzalloc(sizeof(*s));
+	fork_stat *s = xmalloc(sizeof(fork_stat));
 	if (*param == 'n') {
 		s->collect = collect_thread_nr;
 	} else {
@@ -574,14 +557,16 @@ static void collect_if(if_stat *s)
 
 static s_stat* init_if(const char *device)
 {
-	if_stat *s = xzalloc(sizeof(*s));
+	if_stat *s = xmalloc(sizeof(if_stat));
 
 	if (!device || !device[0])
 		bb_show_usage();
 	s->collect = collect_if;
 
 	s->device = device;
-	s->device_colon = xasprintf("%s:", device);
+	s->device_colon = xmalloc(strlen(device)+2);
+	strcpy(s->device_colon, device);
+	strcat(s->device_colon, ":");
 	return (s_stat*)s;
 }
 
@@ -637,7 +622,7 @@ static void collect_mem(mem_stat *s)
 		put_question_marks(4);
 		return;
 	}
-	if (s->opt == 't') {
+	if (s->opt == 'f') {
 		scale(m_total << 10);
 		return;
 	}
@@ -662,7 +647,7 @@ static void collect_mem(mem_stat *s)
 
 static s_stat* init_mem(const char *param)
 {
-	mem_stat *s = xzalloc(sizeof(*s));
+	mem_stat *s = xmalloc(sizeof(mem_stat));
 	s->collect = collect_mem;
 	s->opt = param[0];
 	return (s_stat*)s;
@@ -672,7 +657,7 @@ static s_stat* init_mem(const char *param)
 S_STAT(swp_stat)
 S_STAT_END(swp_stat)
 
-static void collect_swp(swp_stat *s UNUSED_PARAM)
+static void collect_swp(swp_stat *s)
 {
 	ullong s_total[1];
 	ullong s_free[1];
@@ -685,9 +670,9 @@ static void collect_swp(swp_stat *s UNUSED_PARAM)
 	scale((s_total[0]-s_free[0]) << 10);
 }
 
-static s_stat* init_swp(const char *param UNUSED_PARAM)
+static s_stat* init_swp(const char *param)
 {
-	swp_stat *s = xzalloc(sizeof(*s));
+	swp_stat *s = xmalloc(sizeof(swp_stat));
 	s->collect = collect_swp;
 	return (s_stat*)s;
 }
@@ -696,7 +681,7 @@ static s_stat* init_swp(const char *param UNUSED_PARAM)
 S_STAT(fd_stat)
 S_STAT_END(fd_stat)
 
-static void collect_fd(fd_stat *s UNUSED_PARAM)
+static void collect_fd(fd_stat *s)
 {
 	ullong data[2];
 
@@ -708,9 +693,9 @@ static void collect_fd(fd_stat *s UNUSED_PARAM)
 	scale(data[0] - data[1]);
 }
 
-static s_stat* init_fd(const char *param UNUSED_PARAM)
+static s_stat* init_fd(const char *param)
 {
-	fd_stat *s = xzalloc(sizeof(*s));
+	fd_stat *s = xmalloc(sizeof(fd_stat));
 	s->collect = collect_fd;
 	return (s_stat*)s;
 }
@@ -743,10 +728,10 @@ static void collect_time(time_stat *s)
 static s_stat* init_time(const char *param)
 {
 	int prec;
-	time_stat *s = xzalloc(sizeof(*s));
+	time_stat *s = xmalloc(sizeof(time_stat));
 
 	s->collect = collect_time;
-	prec = param[0] - '0';
+	prec = param[0]-'0';
 	if (prec < 0) prec = 0;
 	else if (prec > 6) prec = 6;
 	s->prec = prec;
@@ -801,10 +786,8 @@ int nmeter_main(int argc, char **argv)
 	if (argc != 2)
 		bb_show_usage();
 
-	if (open_read_close("version", buf, sizeof(buf)-1) > 0) {
-		buf[sizeof(buf)-1] = '\0';
-		is26 = (strstr(buf, " 2.4.") == NULL);
-	}
+	if (open_read_close("version", buf, sizeof(buf)) > 0)
+		is26 = (strstr(buf, " 2.4.")==NULL);
 
 	// Can use argv[1] directly, but this will mess up
 	// parameters as seen by e.g. ps. Making a copy...
@@ -817,7 +800,7 @@ int nmeter_main(int argc, char **argv)
 		if (!cur)
 			break;
 		if (cur[1] == '%') {	// %%
-			overlapping_strcpy(cur, cur + 1);
+			strcpy(cur, cur+1);
 			cur++;
 			goto again;
 		}
@@ -848,7 +831,7 @@ int nmeter_main(int argc, char **argv)
 		s = init_functions[p-options](param);
 		if (s) {
 			s->label = prev;
-			/*s->next = NULL; - all initXXX funcs use xzalloc */
+			s->next = 0;
 			if (!first)
 				first = s;
 			else
@@ -863,7 +846,7 @@ int nmeter_main(int argc, char **argv)
 	if (prev[0]) {
 		s = init_literal();
 		s->label = prev;
-		/*s->next = NULL; - all initXXX funcs use xzalloc */
+		s->next = 0;
 		if (!first)
 			first = s;
 		else

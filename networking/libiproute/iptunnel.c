@@ -6,6 +6,7 @@
  *
  * Authors:	Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
  *
+ *
  * Changes:
  *
  * Rani Assaf <rani@magic.metawire.com> 980929:	resolve addresses
@@ -17,52 +18,10 @@
 #include <net/if.h>
 #include <net/if_arp.h>
 #include <asm/types.h>
-
 #ifndef __constant_htons
 #define __constant_htons htons
 #endif
-
-// FYI: #define SIOCDEVPRIVATE 0x89F0
-
-/* From linux/if_tunnel.h. #including it proved troublesome
- * (redefiniton errors due to name collisions in linux/ and net[inet]/) */
-#define SIOCGETTUNNEL   (SIOCDEVPRIVATE + 0)
-#define SIOCADDTUNNEL   (SIOCDEVPRIVATE + 1)
-#define SIOCDELTUNNEL   (SIOCDEVPRIVATE + 2)
-#define SIOCCHGTUNNEL   (SIOCDEVPRIVATE + 3)
-//#define SIOCGETPRL      (SIOCDEVPRIVATE + 4)
-//#define SIOCADDPRL      (SIOCDEVPRIVATE + 5)
-//#define SIOCDELPRL      (SIOCDEVPRIVATE + 6)
-//#define SIOCCHGPRL      (SIOCDEVPRIVATE + 7)
-#define GRE_CSUM        __constant_htons(0x8000)
-//#define GRE_ROUTING     __constant_htons(0x4000)
-#define GRE_KEY         __constant_htons(0x2000)
-#define GRE_SEQ         __constant_htons(0x1000)
-//#define GRE_STRICT      __constant_htons(0x0800)
-//#define GRE_REC         __constant_htons(0x0700)
-//#define GRE_FLAGS       __constant_htons(0x00F8)
-//#define GRE_VERSION     __constant_htons(0x0007)
-struct ip_tunnel_parm {
-	char            name[IFNAMSIZ];
-	int             link;
-	uint16_t        i_flags;
-	uint16_t        o_flags;
-	uint32_t        i_key;
-	uint32_t        o_key;
-	struct iphdr    iph;
-};
-/* SIT-mode i_flags */
-//#define SIT_ISATAP 0x0001
-//struct ip_tunnel_prl {
-//	uint32_t          addr;
-//	uint16_t          flags;
-//	uint16_t          __reserved;
-//	uint32_t          datalen;
-//	uint32_t          __reserved2;
-//	/* data follows */
-//};
-///* PRL flags */
-//#define PRL_DEFAULT 0x0001
+#include <linux/if_tunnel.h>
 
 #include "ip_common.h"  /* #include "libbb.h" is inside */
 #include "rt_names.h"
@@ -167,7 +126,7 @@ static int do_del_ioctl(const char *basedev, struct ip_tunnel_parm *p)
 }
 
 /* Dies on error */
-static void parse_args(char **argv, int cmd, struct ip_tunnel_parm *p)
+static void parse_args(int argc, char **argv, int cmd, struct ip_tunnel_parm *p)
 {
 	static const char keywords[] ALIGN1 =
 		"mode\0""ipip\0""ip/ip\0""gre\0""gre/ip\0""sit\0""ipv6/ip\0"
@@ -198,7 +157,7 @@ static void parse_args(char **argv, int cmd, struct ip_tunnel_parm *p)
 #endif
 	p->iph.frag_off = htons(IP_DF);
 
-	while (*argv) {
+	while (argc > 0) {
 		key = index_in_strings(keywords, *argv);
 		if (key == ARG_mode) {
 			NEXT_ARG();
@@ -206,23 +165,23 @@ static void parse_args(char **argv, int cmd, struct ip_tunnel_parm *p)
 			if (key == ARG_ipip ||
 			    key == ARG_ip_ip) {
 				if (p->iph.protocol && p->iph.protocol != IPPROTO_IPIP) {
-					bb_error_msg_and_die("%s tunnel mode", "you managed to ask for more than one");
+					bb_error_msg_and_die("you managed to ask for more than one tunnel mode");
 				}
 				p->iph.protocol = IPPROTO_IPIP;
 			} else if (key == ARG_gre ||
 				   key == ARG_gre_ip) {
 				if (p->iph.protocol && p->iph.protocol != IPPROTO_GRE) {
-					bb_error_msg_and_die("%s tunnel mode", "you managed to ask for more than one");
+					bb_error_msg_and_die("you managed to ask for more than one tunnel mode");
 				}
 				p->iph.protocol = IPPROTO_GRE;
 			} else if (key == ARG_sit ||
 				   key == ARG_ip6_ip) {
 				if (p->iph.protocol && p->iph.protocol != IPPROTO_IPV6) {
-					bb_error_msg_and_die("%s tunnel mode", "you managed to ask for more than one");
+					bb_error_msg_and_die("you managed to ask for more than one tunnel mode");
 				}
 				p->iph.protocol = IPPROTO_IPV6;
 			} else {
-				bb_error_msg_and_die("%s tunnel mode", "cannot guess");
+				bb_error_msg_and_die("cannot guess tunnel mode");
 			}
 		} else if (key == ARG_key) {
 			unsigned uval;
@@ -232,8 +191,8 @@ static void parse_args(char **argv, int cmd, struct ip_tunnel_parm *p)
 			if (strchr(*argv, '.'))
 				p->i_key = p->o_key = get_addr32(*argv);
 			else {
-				if (get_unsigned(&uval, *argv, 0) < 0) {
-					invarg(*argv, "key");
+				if (get_unsigned(&uval, *argv, 0)<0) {
+					bb_error_msg_and_die("invalid value of \"key\"");
 				}
 				p->i_key = p->o_key = htonl(uval);
 			}
@@ -244,8 +203,8 @@ static void parse_args(char **argv, int cmd, struct ip_tunnel_parm *p)
 			if (strchr(*argv, '.'))
 				p->o_key = get_addr32(*argv);
 			else {
-				if (get_unsigned(&uval, *argv, 0) < 0) {
-					invarg(*argv, "ikey");
+				if (get_unsigned(&uval, *argv, 0)<0) {
+					bb_error_msg_and_die("invalid value of \"ikey\"");
 				}
 				p->i_key = htonl(uval);
 			}
@@ -256,8 +215,8 @@ static void parse_args(char **argv, int cmd, struct ip_tunnel_parm *p)
 			if (strchr(*argv, '.'))
 				p->o_key = get_addr32(*argv);
 			else {
-				if (get_unsigned(&uval, *argv, 0) < 0) {
-					invarg(*argv, "okey");
+				if (get_unsigned(&uval, *argv, 0)<0) {
+					bb_error_msg_and_die("invalid value of \"okey\"");
 				}
 				p->o_key = htonl(uval);
 			}
@@ -325,11 +284,12 @@ static void parse_args(char **argv, int cmd, struct ip_tunnel_parm *p)
 				struct ip_tunnel_parm old_p;
 				memset(&old_p, 0, sizeof(old_p));
 				if (do_get_ioctl(*argv, &old_p))
-					exit(EXIT_FAILURE);
+					exit(1);
 				*p = old_p;
 			}
 		}
 		count++;
+		argc--;
 		argv++;
 	}
 
@@ -367,11 +327,11 @@ static void parse_args(char **argv, int cmd, struct ip_tunnel_parm *p)
 
 
 /* Return value becomes exitcode. It's okay to not return at all */
-static int do_add(int cmd, char **argv)
+static int do_add(int cmd, int argc, char **argv)
 {
 	struct ip_tunnel_parm p;
 
-	parse_args(argv, cmd, &p);
+	parse_args(argc, argv, cmd, &p);
 
 	if (p.iph.ttl && p.iph.frag_off == 0) {
 		bb_error_msg_and_die("ttl != 0 and noptmudisc are incompatible");
@@ -390,11 +350,11 @@ static int do_add(int cmd, char **argv)
 }
 
 /* Return value becomes exitcode. It's okay to not return at all */
-static int do_del(char **argv)
+static int do_del(int argc, char **argv)
 {
 	struct ip_tunnel_parm p;
 
-	parse_args(argv, SIOCDELTUNNEL, &p);
+	parse_args(argc, argv, SIOCDELTUNNEL, &p);
 
 	switch (p.iph.protocol) {
 	case IPPROTO_IPIP:
@@ -483,7 +443,7 @@ static void do_tunnels_list(struct ip_tunnel_parm *p)
 	if (fp == NULL) {
 		return;
 	}
-	/* skip headers */
+
 	fgets(buf, sizeof(buf), fp);
 	fgets(buf, sizeof(buf), fp);
 
@@ -527,12 +487,12 @@ static void do_tunnels_list(struct ip_tunnel_parm *p)
 }
 
 /* Return value becomes exitcode. It's okay to not return at all */
-static int do_show(char **argv)
+static int do_show(int argc, char **argv)
 {
 	int err;
 	struct ip_tunnel_parm p;
 
-	parse_args(argv, SIOCGETTUNNEL, &p);
+	parse_args(argc, argv, SIOCGETTUNNEL, &p);
 
 	switch (p.iph.protocol) {
 	case IPPROTO_IPIP:
@@ -557,24 +517,25 @@ static int do_show(char **argv)
 }
 
 /* Return value becomes exitcode. It's okay to not return at all */
-int do_iptunnel(char **argv)
+int do_iptunnel(int argc, char **argv)
 {
 	static const char keywords[] ALIGN1 =
 		"add\0""change\0""delete\0""show\0""list\0""lst\0";
 	enum { ARG_add = 0, ARG_change, ARG_del, ARG_show, ARG_list, ARG_lst };
 	int key;
 
-	if (*argv) {
+	if (argc) {
 		key = index_in_substrings(keywords, *argv);
 		if (key < 0)
 			bb_error_msg_and_die(bb_msg_invalid_arg, *argv, applet_name);
-		argv++;
+		--argc;
+		++argv;
 		if (key == ARG_add)
-			return do_add(SIOCADDTUNNEL, argv);
+			return do_add(SIOCADDTUNNEL, argc, argv);
 		if (key == ARG_change)
-			return do_add(SIOCCHGTUNNEL, argv);
+			return do_add(SIOCCHGTUNNEL, argc, argv);
 		if (key == ARG_del)
-			return do_del(argv);
+			return do_del(argc, argv);
 	}
-	return do_show(argv);
+	return do_show(argc, argv);
 }

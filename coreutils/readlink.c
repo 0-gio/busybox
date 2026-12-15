@@ -7,14 +7,15 @@
  * Licensed under GPL v2 or later, see file LICENSE in this tarball for details.
  */
 
+#include <getopt.h>
+
 #include "libbb.h"
 
 int readlink_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int readlink_main(int argc UNUSED_PARAM, char **argv)
+int readlink_main(int argc, char **argv)
 {
 	char *buf;
 	char *fname;
-	char pathbuf[PATH_MAX];
 
 	USE_FEATURE_READLINK_FOLLOW(
 		unsigned opt;
@@ -33,7 +34,7 @@ int readlink_main(int argc UNUSED_PARAM, char **argv)
 	logmode = LOGMODE_NONE;
 
 	if (opt) {
-		buf = realpath(fname, pathbuf);
+		buf = realpath(fname, bb_common_bufsiz1);
 	} else {
 		buf = xmalloc_readlink_or_warn(fname);
 	}

@@ -7,6 +7,8 @@
  * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
  */
 
+#include <getopt.h>
+
 #include "libbb.h"
 
 #define WHOLE_FILE		1
@@ -15,13 +17,13 @@
 #define SIZE			8
 
 int strings_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int strings_main(int argc UNUSED_PARAM, char **argv)
+int strings_main(int argc, char **argv)
 {
 	int n, c, status = EXIT_SUCCESS;
 	unsigned opt;
 	unsigned count;
 	off_t offset;
-	FILE *file;
+	FILE *file = stdin;
 	char *string;
 	const char *fmt = "%s: ";
 	const char *n_arg = "4";
@@ -38,14 +40,16 @@ int strings_main(int argc UNUSED_PARAM, char **argv)
 	if (!*argv) {
 		fmt = "{%s}: ";
 		*--argv = (char *)bb_msg_standard_input;
+		goto PIPE;
 	}
 
 	do {
-		file = fopen_or_warn_stdin(*argv);
+		file = fopen_or_warn(*argv, "r");
 		if (!file) {
 			status = EXIT_FAILURE;
 			continue;
 		}
+ PIPE:
 		offset = 0;
 		count = 0;
 		do {

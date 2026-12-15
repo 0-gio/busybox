@@ -19,7 +19,9 @@ int chroot_main(int argc, char **argv)
 	}
 
 	++argv;
-	xchroot(*argv);
+	if (chroot(*argv)) {
+		bb_perror_msg_and_die("cannot change root directory to %s", *argv);
+	}
 	xchdir("/");
 
 	++argv;

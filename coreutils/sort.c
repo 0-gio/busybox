@@ -32,7 +32,7 @@ enum {
 	FLAG_u  = 8,            /* Unique */
 	FLAG_c  = 0x10,         /* Check: no output, exit(!ordered) */
 	FLAG_s  = 0x20,         /* Stable sort, no ascii fallback at end */
-	FLAG_z  = 0x40,         /* Input and output is NUL terminated, not \n */
+	FLAG_z  = 0x40,         /* Input is null terminated, not \n */
 /* These can be applied to search keys, the previous four can't */
 	FLAG_b  = 0x80,         /* Ignore leading blanks */
 	FLAG_r  = 0x100,        /* Reverse */
@@ -59,8 +59,7 @@ static struct sort_key {
 
 static char *get_key(char *str, struct sort_key *key, int flags)
 {
-	int start = 0, end = 0, len, j;
-	unsigned i;
+	int start = 0, end = 0, len, i, j;
 
 	/* Special case whole string, so we don't have to make a copy */
 	if (key->range[0] == 1 && !key->range[1] && !key->range[2] && !key->range[3]
@@ -151,9 +150,9 @@ static struct sort_key *add_key(void)
 #define GET_LINE(fp) \
 	((option_mask32 & FLAG_z) \
 	? bb_get_chunk_from_file(fp, NULL) \
-	: xmalloc_fgetline(fp))
+	: xmalloc_getline(fp))
 #else
-#define GET_LINE(fp) xmalloc_fgetline(fp)
+#define GET_LINE(fp) xmalloc_getline(fp)
 #endif
 
 /* Iterate through keys list and perform comparisons */
@@ -276,7 +275,7 @@ static unsigned str2u(char **str)
 #endif
 
 int sort_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int sort_main(int argc UNUSED_PARAM, char **argv)
+int sort_main(int argc, char **argv)
 {
 	FILE *fp, *outfile = stdout;
 	char *line, **lines = NULL;
@@ -293,7 +292,7 @@ int sort_main(int argc UNUSED_PARAM, char **argv)
 			"k::"; /* -k takes list */
 	getopt32(argv, OPT_STR, &str_ignored, &str_ignored, &str_o, &lst_k, &str_t);
 #if ENABLE_FEATURE_SORT_BIG
-	if (option_mask32 & FLAG_o) outfile = xfopen_for_write(str_o);
+	if (option_mask32 & FLAG_o) outfile = xfopen(str_o, "w");
 	if (option_mask32 & FLAG_t) {
 		if (!str_t[0] || str_t[1])
 			bb_error_msg_and_die("bad -t parameter");
@@ -314,7 +313,7 @@ int sort_main(int argc UNUSED_PARAM, char **argv)
 			0
 		};
 		struct sort_key *key = add_key();
-		char *str_k = llist_pop(&lst_k);
+		char *str_k = lst_k->data;
 		const char *temp2;
 
 		i = 0; /* i==0 before comma, 1 after (-k3,6) */
@@ -344,28 +343,27 @@ int sort_main(int argc UNUSED_PARAM, char **argv)
 				str_k++;
 			}
 		}
+		/* leaking lst_k... */
+		lst_k = lst_k->link;
 	}
 #endif
 	/* global b strips leading and trailing spaces */
 	if (option_mask32 & FLAG_b) option_mask32 |= FLAG_bb;
 
 	/* Open input files and read data */
-	argv += optind;
-	if (!*argv)
-		*--argv = (char*)"-";
-	do {
-		/* coreutils 6.9 compat: abort on first open error,
-		 * do not continue to next file: */
-		fp = xfopen_stdin(*argv);
+	for (i = argv[optind] ? optind : optind-1; argv[i]; i++) {
+		fp = stdin;
+		if (i >= optind && NOT_LONE_DASH(argv[i]))
+			fp = xfopen(argv[i], "r");
 		for (;;) {
 			line = GET_LINE(fp);
 			if (!line) break;
-			lines = xrealloc_vector(lines, 6, linecount);
+			if (!(linecount & 63))
+				lines = xrealloc(lines, sizeof(char *) * (linecount + 64));
 			lines[linecount++] = line;
 		}
-		fclose_if_not_stdin(fp);
-	} while (*++argv);
-
+		fclose(fp);
+	}
 #if ENABLE_FEATURE_SORT_BIG
 	/* if no key, perform alphabetic sort */
 	if (!key_list)
@@ -376,9 +374,9 @@ int sort_main(int argc UNUSED_PARAM, char **argv)
 		for (i = 1; i < linecount; i++)
 			if (compare_keys(&lines[i-1], &lines[i]) > j) {
 				fprintf(stderr, "Check line %d\n", i);
-				return EXIT_FAILURE;
+				return 1;
 			}
-		return EXIT_SUCCESS;
+		return 0;
 	}
 #endif
 	/* Perform the actual sort */
@@ -398,9 +396,8 @@ int sort_main(int argc UNUSED_PARAM, char **argv)
 		if (linecount) linecount = flag+1;
 	}
 	/* Print it */
-	flag = (option_mask32 & FLAG_z) ? '\0' : '\n';
 	for (i = 0; i < linecount; i++)
-		fprintf(outfile, "%s%c", lines[i], flag);
+		fprintf(outfile, "%s\n", lines[i]);
 
 	fflush_stdout_and_exit(EXIT_SUCCESS);
 }

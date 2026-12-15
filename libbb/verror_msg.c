@@ -7,13 +7,13 @@
  * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
-#include "libbb.h"
 #include <syslog.h>
+#include "libbb.h"
 
 smallint logmode = LOGMODE_STDIO;
 const char *msg_eol = "\n";
 
-void FAST_FUNC bb_verror_msg(const char *s, va_list p, const char* strerr)
+void bb_verror_msg(const char *s, va_list p, const char* strerr)
 {
 	char *msg;
 	int applet_len, strerr_len, msgeol_len, used;
@@ -45,10 +45,8 @@ void FAST_FUNC bb_verror_msg(const char *s, va_list p, const char* strerr)
 	msg[applet_len - 2] = ':';
 	msg[applet_len - 1] = ' ';
 	if (strerr) {
-		if (s[0]) { /* not perror_nomsg? */
-			msg[used++] = ':';
-			msg[used++] = ' ';
-		}
+		msg[used++] = ':';
+		msg[used++] = ' ';
 		strcpy(&msg[used], strerr);
 		used += strerr_len;
 	}
@@ -56,7 +54,7 @@ void FAST_FUNC bb_verror_msg(const char *s, va_list p, const char* strerr)
 
 	if (logmode & LOGMODE_STDIO) {
 		fflush(stdout);
-		full_write(STDERR_FILENO, msg, used + msgeol_len);
+		full_write(2, msg, used + msgeol_len);
 	}
 	if (logmode & LOGMODE_SYSLOG) {
 		syslog(LOG_ERR, "%s", msg + applet_len);
@@ -70,7 +68,7 @@ void FAST_FUNC bb_verror_msg(const char *s, va_list p, const char* strerr)
 /* Code size is approximately the same, but currently it's the only user
  * of writev in entire bbox. __libc_writev in uclibc is ~50 bytes. */
 
-void FAST_FUNC bb_verror_msg(const char *s, va_list p, const char* strerr)
+void bb_verror_msg(const char *s, va_list p, const char* strerr)
 {
 	int strerr_len, msgeol_len;
 	struct iovec iov[3];

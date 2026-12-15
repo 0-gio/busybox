@@ -28,7 +28,9 @@ struct globals {
 	struct termios new_settings;
 };
 #define G (*(struct globals*)bb_common_bufsiz1)
+//#define G (*ptr_to_globals)
 #define INIT_G() ((void)0)
+//#define INIT_G() PTR_TO_GLOBALS = xzalloc(sizeof(G))
 #define initial_settings (G.initial_settings)
 #define new_settings     (G.new_settings    )
 #define cin_fileno       (G.cin_fileno      )
@@ -36,7 +38,7 @@ struct globals {
 #define setTermSettings(fd, argp) tcsetattr(fd, TCSANOW, argp)
 #define getTermSettings(fd, argp) tcgetattr(fd, argp)
 
-static void gotsig(int sig UNUSED_PARAM)
+static void gotsig(int sig)
 {
 	bb_putchar('\n');
 	setTermSettings(cin_fileno, &initial_settings);
@@ -51,7 +53,7 @@ static void gotsig(int sig UNUSED_PARAM)
 #define CONVERTED_TAB_SIZE 8
 
 int more_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int more_main(int argc UNUSED_PARAM, char **argv)
+int more_main(int argc, char **argv)
 {
 	int c = c; /* for gcc */
 	int lines;
@@ -62,8 +64,8 @@ int more_main(int argc UNUSED_PARAM, char **argv)
 	FILE *file;
 	FILE *cin;
 	int len;
-	unsigned terminal_width;
-	unsigned terminal_height;
+	int terminal_width;
+	int terminal_height;
 
 	INIT_G();
 
@@ -72,7 +74,7 @@ int more_main(int argc UNUSED_PARAM, char **argv)
 	 * is not a tty and turns into cat. This makes sense. */
 	if (!isatty(STDOUT_FILENO))
 		return bb_cat(argv);
-	cin = fopen_for_read(CURRENT_TTY);
+	cin = fopen(CURRENT_TTY, "r");
 	if (!cin)
 		return bb_cat(argv);
 
@@ -85,11 +87,9 @@ int more_main(int argc UNUSED_PARAM, char **argv)
 	new_settings.c_cc[VMIN] = 1;
 	new_settings.c_cc[VTIME] = 0;
 	setTermSettings(cin_fileno, &new_settings);
-	bb_signals(0
-		+ (1 << SIGINT)
-		+ (1 << SIGQUIT)
-		+ (1 << SIGTERM)
-		, gotsig);
+	signal(SIGINT, gotsig);
+	signal(SIGQUIT, gotsig);
+	signal(SIGTERM, gotsig);
 #endif
 
 	do {
@@ -165,7 +165,7 @@ int more_main(int argc UNUSED_PARAM, char **argv)
 			if (c == '\t') {
 				spaces = CONVERTED_TAB_SIZE - 1;
 				c = ' ';
-			}
+ 			}
 
 			/*
 			 * There are two input streams to worry about here:

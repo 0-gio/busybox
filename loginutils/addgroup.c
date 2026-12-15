@@ -72,7 +72,7 @@ static void new_group(char *group, gid_t gid)
 #if ENABLE_FEATURE_ADDUSER_TO_GROUP
 static void add_user_to_group(char **args,
 		const char *path,
-		FILE* FAST_FUNC (*fopen_func)(const char *fileName, const char *mode))
+		FILE *(*fopen_func)(const char *fileName, const char *mode))
 {
 	char *line;
 	int len = strlen(args[1]);
@@ -83,7 +83,7 @@ static void add_user_to_group(char **args,
 
 	if (!group_file) return;
 
-	while ((line = xmalloc_fgetline(group_file)) != NULL) {
+	while ((line = xmalloc_getline(group_file))) {
 		/* Find the group */
 		if (!strncmp(line, args[1], len)
 		 && line[len] == ':'
@@ -123,7 +123,7 @@ static void add_user_to_group(char **args,
  * will add an existing user to an existing group.
  */
 int addgroup_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int addgroup_main(int argc UNUSED_PARAM, char **argv)
+int addgroup_main(int argc, char **argv)
 {
 	char *group;
 	gid_t gid = 0;
@@ -144,10 +144,10 @@ int addgroup_main(int argc UNUSED_PARAM, char **argv)
 	}
 	/* move past the commandline options */
 	argv += optind;
-	//argc -= optind;
+	argc -= optind;
 
 #if ENABLE_FEATURE_ADDUSER_TO_GROUP
-	if (argv[1]) {
+	if (argc == 2) {
 		struct group *gr;
 
 		if (option_mask32) {
@@ -170,14 +170,11 @@ int addgroup_main(int argc UNUSED_PARAM, char **argv)
 		add_user_to_group(argv, bb_path_group_file, xfopen);
 #if ENABLE_FEATURE_SHADOWPASSWDS
 		add_user_to_group(argv, bb_path_gshadow_file, fopen_or_warn);
-#endif
+#endif /* ENABLE_FEATURE_SHADOWPASSWDS */
 	} else
 #endif /* ENABLE_FEATURE_ADDUSER_TO_GROUP */
-	{
-		die_if_bad_username(argv[0]);
 		new_group(argv[0], gid);
 
-	}
 	/* Reached only on success */
 	return EXIT_SUCCESS;
 }

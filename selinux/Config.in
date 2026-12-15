@@ -3,7 +3,7 @@
 # see scripts/kbuild/config-language.txt.
 #
 
-menu "SELinux Utilities"
+menu "Selinux Utilities"
 	depends on SELINUX
 
 config CHCON
@@ -111,13 +111,6 @@ config SETSEBOOL
 	help
 	  Enable support for change boolean.
 	  semanage and -P option is not supported yet.
-
-config SESTATUS
-	bool "sestatus"
-	default n
-	depends on SELINUX
-	help
-	  Displays the status of SELinux.
 
 endmenu
 

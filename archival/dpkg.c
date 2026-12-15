@@ -25,7 +25,6 @@
  */
 
 #include "libbb.h"
-#include <fnmatch.h>
 #include "unarchive.h"
 
 /* note: if you vary hash_prime sizes be aware,
@@ -76,21 +75,10 @@ typedef struct status_node_s {
 	unsigned status:16; /* was:14 */        /* has to fit STATUS_HASH_PRIME */
 } status_node_t;
 
-
-/* Globals */
-struct globals {
-	char          *name_hashtable[NAME_HASH_PRIME + 1];
-	common_node_t *package_hashtable[PACKAGE_HASH_PRIME + 1];
-	status_node_t *status_hashtable[STATUS_HASH_PRIME + 1];
-};
-#define G (*ptr_to_globals)
-#define name_hashtable    (G.name_hashtable   )
-#define package_hashtable (G.package_hashtable)
-#define status_hashtable  (G.status_hashtable )
-#define INIT_G() do { \
-	SET_PTR_TO_GLOBALS(xzalloc(sizeof(G))); \
-} while (0)
-
+/* Were statically declared here, but such a big bss is nommu-unfriendly */
+static char **name_hashtable;             /* [NAME_HASH_PRIME + 1] */
+static common_node_t **package_hashtable; /* [PACKAGE_HASH_PRIME + 1] */
+static status_node_t **status_hashtable;  /* [STATUS_HASH_PRIME + 1] */
 
 /* Even numbers are for 'extras', like ored dependencies or null */
 enum edge_type_e {
@@ -136,7 +124,7 @@ static void make_hash(const char *key, unsigned *start, unsigned *decrement, con
 		 * shift amount is mod 24 because long int is 32 bit and data
 		 * to be shifted is 8, don't want to shift data to where it has
 		 * no effect*/
-		hash_num += (key[i] + key[i-1]) << ((key[i] * i) % 24);
+		hash_num += ((key[i] + key[i-1]) << ((key[i] * i) % 24));
 	}
 	*start = (unsigned) hash_num % hash_prime;
 	*decrement = (unsigned) 1 + (hash_num % (hash_prime - 1));
@@ -145,8 +133,8 @@ static void make_hash(const char *key, unsigned *start, unsigned *decrement, con
 /* this adds the key to the hash table */
 static int search_name_hashtable(const char *key)
 {
-	unsigned probe_address;
-	unsigned probe_decrement;
+	unsigned probe_address = 0;
+	unsigned probe_decrement = 0;
 
 	make_hash(key, &probe_address, &probe_decrement, NAME_HASH_PRIME);
 	while (name_hashtable[probe_address] != NULL) {
@@ -167,8 +155,8 @@ static int search_name_hashtable(const char *key)
  */
 static unsigned search_status_hashtable(const char *key)
 {
-	unsigned probe_address;
-	unsigned probe_decrement;
+	unsigned probe_address = 0;
+	unsigned probe_decrement = 0;
 
 	make_hash(key, &probe_address, &probe_decrement, STATUS_HASH_PRIME);
 	while (status_hashtable[probe_address] != NULL) {
@@ -324,10 +312,11 @@ static int test_version(const unsigned version1, const unsigned version2, const 
 	return FALSE;
 }
 
+
 static int search_package_hashtable(const unsigned name, const unsigned version, const unsigned operator)
 {
-	unsigned probe_address;
-	unsigned probe_decrement;
+	unsigned probe_address = 0;
+	unsigned probe_decrement = 0;
 
 	make_hash(name_hashtable[name], &probe_address, &probe_decrement, PACKAGE_HASH_PRIME);
 	while (package_hashtable[probe_address] != NULL) {
@@ -383,8 +372,9 @@ static int search_for_provides(int needle, int start_at)
  */
 static void add_edge_to_node(common_node_t *node, edge_t *edge)
 {
-	node->edge = xrealloc_vector(node->edge, 2, node->num_of_edges);
-	node->edge[node->num_of_edges++] = edge;
+	node->num_of_edges++;
+	node->edge = xrealloc(node->edge, sizeof(edge_t) * (node->num_of_edges + 1));
+	node->edge[node->num_of_edges - 1] = edge;
 }
 
 /*
@@ -420,10 +410,10 @@ static void add_split_dependencies(common_node_t *parent_node, const char *whole
 		if ((edge_type == EDGE_DEPENDS || edge_type == EDGE_PRE_DEPENDS)
 		 && (strcmp(field, field2) != 0)
 		) {
-			or_edge = xzalloc(sizeof(edge_t));
+			or_edge = xmalloc(sizeof(edge_t));
 			or_edge->type = edge_type + 1;
 			or_edge->name = search_name_hashtable(field);
-			//or_edge->version = 0; // tracks the number of alternatives
+			or_edge->version = 0; // tracks the number of alternatives
 			add_edge_to_node(parent_node, or_edge);
 		}
 
@@ -449,13 +439,17 @@ static void add_split_dependencies(common_node_t *parent_node, const char *whole
 				if (offset_ch > 0) {
 					if (strncmp(version, "=", offset_ch) == 0) {
 						edge->operator = VER_EQUAL;
-					} else if (strncmp(version, "<<", offset_ch) == 0) {
+					}
+					else if (strncmp(version, "<<", offset_ch) == 0) {
 						edge->operator = VER_LESS;
-					} else if (strncmp(version, "<=", offset_ch) == 0) {
+					}
+					else if (strncmp(version, "<=", offset_ch) == 0) {
 						edge->operator = VER_LESS_EQUAL;
-					} else if (strncmp(version, ">>", offset_ch) == 0) {
+					}
+					else if (strncmp(version, ">>", offset_ch) == 0) {
 						edge->operator = VER_MORE;
-					} else if (strncmp(version, ">=", offset_ch) == 0) {
+					}
+					else if (strncmp(version, ">=", offset_ch) == 0) {
 						edge->operator = VER_MORE_EQUAL;
 					} else {
 						bb_error_msg_and_die("illegal operator");
@@ -608,7 +602,7 @@ static unsigned fill_package_struct(char *control_buffer)
 				&field_name, &field_value);
 
 		if (field_name == NULL) {
-			goto fill_package_struct_cleanup;
+			goto fill_package_struct_cleanup; /* Oh no, the dreaded goto statement! */
 		}
 
 		field_num = index_in_strings(field_names, field_name);
@@ -741,6 +735,7 @@ static const char *describe_status(int status_num)
 	return "is not installed or flagged to be installed";
 }
 
+
 static void index_status_file(const char *filename)
 {
 	FILE *status_file;
@@ -749,8 +744,8 @@ static void index_status_file(const char *filename)
 	status_node_t *status_node = NULL;
 	unsigned status_num;
 
-	status_file = xfopen_for_read(filename);
-	while ((control_buffer = xmalloc_fgetline_str(status_file, "\n\n")) != NULL) {
+	status_file = xfopen(filename, "r");
+	while ((control_buffer = xmalloc_fgets_str(status_file, "\n\n")) != NULL) {
 		const unsigned package_num = fill_package_struct(control_buffer);
 		if (package_num != -1) {
 			status_node = xmalloc(sizeof(status_node_t));
@@ -791,8 +786,8 @@ static void write_buffer_no_status(FILE *new_status_file, const char *control_bu
 /* This could do with a cleanup */
 static void write_status_file(deb_file_t **deb_file)
 {
-	FILE *old_status_file = xfopen_for_read("/var/lib/dpkg/status");
-	FILE *new_status_file = xfopen_for_write("/var/lib/dpkg/status.udeb");
+	FILE *old_status_file = xfopen("/var/lib/dpkg/status", "r");
+	FILE *new_status_file = xfopen("/var/lib/dpkg/status.udeb", "w");
 	char *package_name;
 	char *status_from_file;
 	char *control_buffer = NULL;
@@ -803,7 +798,7 @@ static void write_status_file(deb_file_t **deb_file)
 	int i = 0;
 
 	/* Update previously known packages */
-	while ((control_buffer = xmalloc_fgetline_str(old_status_file, "\n\n")) != NULL) {
+	while ((control_buffer = xmalloc_fgets_str(old_status_file, "\n\n")) != NULL) {
 		tmp_string = strstr(control_buffer, "Package:");
 		if (tmp_string == NULL) {
 			continue;
@@ -918,16 +913,20 @@ static void write_status_file(deb_file_t **deb_file)
 	fclose(old_status_file);
 	fclose(new_status_file);
 
+
 	/* Create a separate backfile to dpkg */
 	if (rename("/var/lib/dpkg/status", "/var/lib/dpkg/status.udeb.bak") == -1) {
-		if (errno != ENOENT)
-			bb_error_msg_and_die("cannot create backup status file");
+		struct stat stat_buf;
+		xstat("/var/lib/dpkg/status", &stat_buf);
 		/* Its ok if renaming the status file fails because status
 		 * file doesnt exist, maybe we are starting from scratch */
 		bb_error_msg("no status file found, creating new one");
 	}
 
-	xrename("/var/lib/dpkg/status.udeb", "/var/lib/dpkg/status");
+	if (rename("/var/lib/dpkg/status.udeb", "/var/lib/dpkg/status") == -1) {
+		bb_error_msg_and_die("DANGER: cannot create status file, "
+			"you need to manually repair your status file");
+	}
 }
 
 /* This function returns TRUE if the given package can satisfy a
@@ -954,7 +953,7 @@ static int package_satisfies_dependency(int package, int depend_type)
 	return 0;
 }
 
-static int check_deps(deb_file_t **deb_file, int deb_start /*, int dep_max_count - ?? */)
+static int check_deps(deb_file_t **deb_file, int deb_start, int dep_max_count)
 {
 	int *conflicts = NULL;
 	int conflicts_num = 0;
@@ -972,7 +971,7 @@ static int check_deps(deb_file_t **deb_file, int deb_start /*, int dep_max_count
 	 * installed package for conflicts*/
 	while (deb_file[i] != NULL) {
 		const unsigned package_num = deb_file[i]->package;
-		conflicts = xrealloc_vector(conflicts, 2, conflicts_num);
+		conflicts = xrealloc(conflicts, sizeof(int) * (conflicts_num + 1));
 		conflicts[conflicts_num] = package_num;
 		conflicts_num++;
 		/* add provides to conflicts list */
@@ -989,7 +988,7 @@ static int check_deps(deb_file_t **deb_file, int deb_start /*, int dep_max_count
 					new_node->version = package_hashtable[package_num]->edge[j]->version;
 					package_hashtable[conflicts_package_num] = new_node;
 				}
-				conflicts = xrealloc_vector(conflicts, 2, conflicts_num);
+				conflicts = xrealloc(conflicts, sizeof(int) * (conflicts_num + 1));
 				conflicts[conflicts_num] = conflicts_package_num;
 				conflicts_num++;
 			}
@@ -1157,25 +1156,27 @@ static int check_deps(deb_file_t **deb_file, int deb_start /*, int dep_max_count
 static char **create_list(const char *filename)
 {
 	FILE *list_stream;
-	char **file_list;
-	char *line;
-	int count;
+	char **file_list = NULL;
+	char *line = NULL;
+	int count = 0;
 
 	/* don't use [xw]fopen here, handle error ourself */
-	list_stream = fopen_for_read(filename);
+	list_stream = fopen(filename, "r");
 	if (list_stream == NULL) {
 		return NULL;
 	}
 
-	file_list = NULL;
-	count = 0;
-	while ((line = xmalloc_fgetline(list_stream)) != NULL) {
-		file_list = xrealloc_vector(file_list, 2, count);
-		file_list[count++] = line;
-		/*file_list[count] = NULL; - xrealloc_vector did it */
+	while ((line = xmalloc_getline(list_stream)) != NULL) {
+		file_list = xrealloc(file_list, sizeof(char *) * (count + 2));
+		file_list[count] = line;
+		count++;
 	}
 	fclose(list_stream);
 
+	if (count == 0) {
+		return NULL;
+	}
+	file_list[count] = NULL;
 	return file_list;
 }
 
@@ -1212,54 +1213,24 @@ static int remove_file_array(char **remove_names, char **exclude_names)
 	return (remove_flag == 0);
 }
 
-static void run_package_script_or_die(const char *package_name, const char *script_type)
+static int run_package_script(const char *package_name, const char *script_type)
 {
+	struct stat path_stat;
 	char *script_path;
 	int result;
 
 	script_path = xasprintf("/var/lib/dpkg/info/%s.%s", package_name, script_type);
 
-	/* If the file doesnt exist is isnt fatal */
-	result = access(script_path, F_OK) ? EXIT_SUCCESS : system(script_path);
+	/* If the file doesnt exist is isnt a fatal */
+	result = lstat(script_path, &path_stat) < 0 ? EXIT_SUCCESS : system(script_path);
 	free(script_path);
-	if (result)
-		bb_error_msg_and_die("%s failed, exit code %d", script_type, result);
+	return result;
 }
 
-/*
-The policy manual defines what scripts get called when and with
-what arguments. I realize that busybox does not support all of
-these scenarios, but it does support some of them; it does not,
-however, run them with any parameters in run_package_script_or_die().
-Here are the scripts:
-
-preinst install
-preinst install <old_version>
-preinst upgrade <old_version>
-preinst abort_upgrade <new_version>
-postinst configure <most_recent_version>
-postinst abort-upgade <new_version>
-postinst abort-remove
-postinst abort-remove in-favour <package> <version>
-postinst abort-deconfigure in-favor <failed_install_package> removing <conflicting_package> <version>
-prerm remove
-prerm upgrade <new_version>
-prerm failed-upgrade <old_version>
-prerm remove in-favor <package> <new_version>
-prerm deconfigure in-favour <package> <version> removing <package> <version>
-postrm remove
-postrm purge
-postrm upgrade <new_version>
-postrm failed-upgrade <old_version>
-postrm abort-install
-postrm abort-install <old_version>
-postrm abort-upgrade <old_version>
-postrm disappear <overwriter> <version>
-*/
 static const char *const all_control_files[] = {
 	"preinst", "postinst", "prerm", "postrm",
 	"list", "md5sums", "shlibs", "conffiles",
-	"config", "templates"
+	"config", "templates", NULL
 };
 
 static char **all_control_list(const char *package_name)
@@ -1268,10 +1239,9 @@ static char **all_control_list(const char *package_name)
 	char **remove_files;
 
 	/* Create a list of all /var/lib/dpkg/info/<package> files */
-	remove_files = xzalloc(sizeof(all_control_files) + sizeof(char*));
-	while (i < ARRAY_SIZE(all_control_files)) {
-		remove_files[i] = xasprintf("/var/lib/dpkg/info/%s.%s",
-				package_name, all_control_files[i]);
+	remove_files = xzalloc(sizeof(all_control_files));
+	while (all_control_files[i]) {
+		remove_files[i] = xasprintf("/var/lib/dpkg/info/%s.%s", package_name, all_control_files[i]);
 		i++;
 	}
 
@@ -1294,7 +1264,7 @@ static void free_array(char **array)
  * the status_hashtable to retrieve the info. This results in smaller code than
  * scanning the status file. The resulting list, however, is unsorted.
  */
-static void list_packages(const char *pattern)
+static void list_packages(void)
 {
 	int i;
 
@@ -1314,9 +1284,6 @@ static void list_packages(const char *pattern)
 			stat_str = name_hashtable[status_hashtable[i]->status];
 			name_str = name_hashtable[package_hashtable[status_hashtable[i]->package]->name];
 			vers_str = name_hashtable[package_hashtable[status_hashtable[i]->package]->version];
-
-			if (pattern && fnmatch(pattern, name_str, 0))
-				continue;
 
 			/* get abbreviation for status field 1 */
 			s1 = stat_str[0] == 'i' ? 'i' : 'r';
@@ -1347,26 +1314,27 @@ static void remove_package(const unsigned package_num, int noisy)
 	if (noisy)
 		printf("Removing %s (%s)...\n", package_name, package_version);
 
-	/* Run prerm script */
-	run_package_script_or_die(package_name, "prerm");
+	/* run prerm script */
+	if (run_package_script(package_name, "prerm") != 0) {
+		bb_error_msg_and_die("script failed, prerm failure");
+	}
 
 	/* Create a list of files to remove, and a separate list of those to keep */
-	sprintf(list_name, "/var/lib/dpkg/info/%s.%s", package_name, "list");
+	sprintf(list_name, "/var/lib/dpkg/info/%s.list", package_name);
 	remove_files = create_list(list_name);
 
-	sprintf(conffile_name, "/var/lib/dpkg/info/%s.%s", package_name, "conffiles");
+	sprintf(conffile_name, "/var/lib/dpkg/info/%s.conffiles", package_name);
 	exclude_files = create_list(conffile_name);
 
 	/* Some directories can't be removed straight away, so do multiple passes */
-	while (remove_file_array(remove_files, exclude_files))
-		continue;
+	while (remove_file_array(remove_files, exclude_files)) /*repeat */;
 	free_array(exclude_files);
 	free_array(remove_files);
 
 	/* Create a list of files in /var/lib/dpkg/info/<package>.* to keep  */
 	exclude_files = xzalloc(sizeof(char*) * 3);
 	exclude_files[0] = xstrdup(conffile_name);
-	exclude_files[1] = xasprintf("/var/lib/dpkg/info/%s.%s", package_name, "postrm");
+	exclude_files[1] = xasprintf("/var/lib/dpkg/info/%s.postrm", package_name);
 
 	/* Create a list of all /var/lib/dpkg/info/<package> files */
 	remove_files = all_control_list(package_name);
@@ -1375,9 +1343,7 @@ static void remove_package(const unsigned package_num, int noisy)
 	free_array(remove_files);
 	free_array(exclude_files);
 
-	/* rename <package>.conffiles to <package>.list
-	 * The conffiles control file isn't required in Debian packages, so don't
-	 * error out if it's missing.  */
+	/* rename <package>.conffile to <package>.list */
 	rename(conffile_name, list_name);
 
 	/* Change package status */
@@ -1395,11 +1361,13 @@ static void purge_package(const unsigned package_num)
 
 	printf("Purging %s (%s)...\n", package_name, package_version);
 
-	/* Run prerm script */
-	run_package_script_or_die(package_name, "prerm");
+	/* run prerm script */
+	if (run_package_script(package_name, "prerm") != 0) {
+		bb_error_msg_and_die("script failed, prerm failure");
+	}
 
 	/* Create a list of files to remove */
-	sprintf(list_name, "/var/lib/dpkg/info/%s.%s", package_name, "list");
+	sprintf(list_name, "/var/lib/dpkg/info/%s.list", package_name);
 	remove_files = create_list(list_name);
 
 	exclude_files = xzalloc(sizeof(char*));
@@ -1414,8 +1382,10 @@ static void purge_package(const unsigned package_num)
 	free_array(remove_files);
 	free(exclude_files);
 
-	/* Run postrm script */
-	run_package_script_or_die(package_name, "postrm");
+	/* run postrm script */
+	if (run_package_script(package_name, "postrm") != 0) {
+		bb_error_msg_and_die("postrm failure.. set status to what?");
+	}
 
 	/* Change package status */
 	set_status(status_num, "not-installed", 3);
@@ -1442,10 +1412,10 @@ static void init_archive_deb_control(archive_handle_t *ar_handle)
 	tar_handle->src_fd = ar_handle->src_fd;
 
 	/* We don't care about data.tar.* or debian-binary, just control.tar.* */
-#if ENABLE_FEATURE_SEAMLESS_GZ
+#if ENABLE_FEATURE_DEB_TAR_GZ
 	llist_add_to(&(ar_handle->accept), (char*)"control.tar.gz");
 #endif
-#if ENABLE_FEATURE_SEAMLESS_BZ2
+#if ENABLE_FEATURE_DEB_TAR_BZ2
 	llist_add_to(&(ar_handle->accept), (char*)"control.tar.bz2");
 #endif
 
@@ -1462,10 +1432,10 @@ static void init_archive_deb_data(archive_handle_t *ar_handle)
 	tar_handle->src_fd = ar_handle->src_fd;
 
 	/* We don't care about control.tar.* or debian-binary, just data.tar.* */
-#if ENABLE_FEATURE_SEAMLESS_GZ
+#if ENABLE_FEATURE_DEB_TAR_GZ
 	llist_add_to(&(ar_handle->accept), (char*)"data.tar.gz");
 #endif
-#if ENABLE_FEATURE_SEAMLESS_BZ2
+#if ENABLE_FEATURE_DEB_TAR_BZ2
 	llist_add_to(&(ar_handle->accept), (char*)"data.tar.bz2");
 #endif
 
@@ -1485,7 +1455,7 @@ static char *deb_extract_control_file_to_buffer(archive_handle_t *ar_handle, lli
 	return ar_handle->sub_archive->buffer;
 }
 
-static void FAST_FUNC data_extract_all_prefix(archive_handle_t *archive_handle)
+static void data_extract_all_prefix(archive_handle_t *archive_handle)
 {
 	char *name_ptr = archive_handle->file_header->name;
 
@@ -1505,8 +1475,8 @@ static void unpack_package(deb_file_t *deb_file)
 	char *list_filename;
 	archive_handle_t *archive_handle;
 	FILE *out_stream;
-	llist_t *accept_list;
-	int i;
+	llist_t *accept_list = NULL;
+	int i = 0;
 
 	/* If existing version, remove it first */
 	if (strcmp(name_hashtable[get_status(status_num, 3)], "installed") == 0) {
@@ -1520,13 +1490,11 @@ static void unpack_package(deb_file_t *deb_file)
 	}
 
 	/* Extract control.tar.gz to /var/lib/dpkg/info/<package>.filename */
-	info_prefix = xasprintf("/var/lib/dpkg/info/%s.%s", package_name, "");
+	info_prefix = xasprintf("/var/lib/dpkg/info/%s.", package_name);
 	archive_handle = init_archive_deb_ar(deb_file->filename);
 	init_archive_deb_control(archive_handle);
 
-	accept_list = NULL;
-	i = 0;
-	while (i < ARRAY_SIZE(all_control_files)) {
+	while (all_control_files[i]) {
 		char *c = xasprintf("./%s", all_control_files[i]);
 		llist_add_to(&accept_list, c);
 		i++;
@@ -1535,23 +1503,26 @@ static void unpack_package(deb_file_t *deb_file)
 	archive_handle->sub_archive->filter = filter_accept_list;
 	archive_handle->sub_archive->action_data = data_extract_all_prefix;
 	archive_handle->sub_archive->buffer = info_prefix;
-	archive_handle->sub_archive->ah_flags |= ARCHIVE_EXTRACT_UNCONDITIONAL;
+	archive_handle->sub_archive->flags |= ARCHIVE_EXTRACT_UNCONDITIONAL;
 	unpack_ar_archive(archive_handle);
 
 	/* Run the preinst prior to extracting */
-	run_package_script_or_die(package_name, "preinst");
+	if (run_package_script(package_name, "preinst") != 0) {
+		/* when preinst returns exit code != 0 then quit installation process */
+		bb_error_msg_and_die("subprocess pre-installation script returned error");
+	}
 
 	/* Extract data.tar.gz to the root directory */
 	archive_handle = init_archive_deb_ar(deb_file->filename);
 	init_archive_deb_data(archive_handle);
 	archive_handle->sub_archive->action_data = data_extract_all_prefix;
 	archive_handle->sub_archive->buffer = (char*)"/"; /* huh? */
-	archive_handle->sub_archive->ah_flags |= ARCHIVE_EXTRACT_UNCONDITIONAL;
+	archive_handle->sub_archive->flags |= ARCHIVE_EXTRACT_UNCONDITIONAL;
 	unpack_ar_archive(archive_handle);
 
 	/* Create the list file */
-	list_filename = xasprintf("/var/lib/dpkg/info/%s.%s", package_name, "list");
-	out_stream = xfopen_for_write(list_filename);
+	list_filename = xasprintf("/var/lib/dpkg/info/%s.list", package_name);
+	out_stream = xfopen(list_filename, "w");
 	while (archive_handle->sub_archive->passed) {
 		/* the leading . has been stripped by data_extract_all_prefix already */
 		fputs(archive_handle->sub_archive->passed->data, out_stream);
@@ -1577,16 +1548,17 @@ static void configure_package(deb_file_t *deb_file)
 	printf("Setting up %s (%s)...\n", package_name, package_version);
 
 	/* Run the postinst script */
-	/* TODO: handle failure gracefully */
-	run_package_script_or_die(package_name, "postinst");
-
+	if (run_package_script(package_name, "postinst") != 0) {
+		/* TODO: handle failure gracefully */
+		bb_error_msg_and_die("postinst failure.. set status to what?");
+	}
 	/* Change status to reflect success */
 	set_status(status_num, "install", 1);
 	set_status(status_num, "installed", 3);
 }
 
 int dpkg_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int dpkg_main(int argc UNUSED_PARAM, char **argv)
+int dpkg_main(int argc, char **argv)
 {
 	deb_file_t **deb_file = NULL;
 	status_node_t *status_node;
@@ -1607,8 +1579,6 @@ int dpkg_main(int argc UNUSED_PARAM, char **argv)
 		OPT_unpack = 0x40,
 	};
 
-	INIT_G();
-
 	opt = getopt32(argv, "CF:ilPru", &str_f);
 	//if (opt & OPT_configure) ... // -C
 	if (opt & OPT_force_ignore_depends) { // -F (--force in official dpkg)
@@ -1620,24 +1590,29 @@ int dpkg_main(int argc UNUSED_PARAM, char **argv)
 	//if (opt & OPT_purge) ... // -P
 	//if (opt & OPT_remove) ... // -r
 	//if (opt & OPT_unpack) ... // -u (--unpack in official dpkg)
+	argc -= optind;
 	argv += optind;
 	/* check for non-option argument if expected  */
-	if (!opt || (!argv[0] && !(opt && OPT_list_installed)))
+	if (!opt || (!argc && !(opt && OPT_list_installed)))
 		bb_show_usage();
+
+	name_hashtable = xzalloc(sizeof(name_hashtable[0]) * (NAME_HASH_PRIME + 1));
+	package_hashtable = xzalloc(sizeof(package_hashtable[0]) * (PACKAGE_HASH_PRIME + 1));
+	status_hashtable = xzalloc(sizeof(status_hashtable[0]) * (STATUS_HASH_PRIME + 1));
 
 /*	puts("(Reading database ... xxxxx files and directories installed.)"); */
 	index_status_file("/var/lib/dpkg/status");
 
 	/* if the list action was given print the installed packages and exit */
 	if (opt & OPT_list_installed) {
-		list_packages(argv[0]);
+		list_packages();
 		return EXIT_SUCCESS;
 	}
 
 	/* Read arguments and store relevant info in structs */
 	while (*argv) {
 		/* deb_count = nb_elem - 1 and we need nb_elem + 1 to allocate terminal node [NULL pointer] */
-		deb_file = xrealloc_vector(deb_file, 2, deb_count);
+		deb_file = xrealloc(deb_file, sizeof(deb_file[0]) * (deb_count + 2));
 		deb_file[deb_count] = xzalloc(sizeof(deb_file[0][0]));
 		if (opt & (OPT_install | OPT_unpack)) {
 			/* -i/-u: require filename */
@@ -1718,7 +1693,7 @@ int dpkg_main(int argc UNUSED_PARAM, char **argv)
 
 	/* Check that the deb file arguments are installable */
 	if (!(opt & OPT_force_ignore_depends)) {
-		if (!check_deps(deb_file, 0 /*, deb_count*/)) {
+		if (!check_deps(deb_file, 0, deb_count)) {
 			bb_error_msg_and_die("dependency check failed");
 		}
 	}

@@ -24,7 +24,7 @@
 /* Initialize structure containing state of computation.
  * (RFC 1321, 3.3: Step 3)
  */
-void FAST_FUNC md5_begin(md5_ctx_t *ctx)
+void md5_begin(md5_ctx_t *ctx)
 {
 	ctx->A = 0x67452301;
 	ctx->B = 0xefcdab89;
@@ -206,13 +206,15 @@ static void md5_hash_block(const void *buffer, md5_ctx_t *ctx)
 		   before the computation.  To reduce the work for the next steps
 		   we store the swapped words in the array CORRECT_WORDS.  */
 
-#  define OP(a, b, c, d, s, T) \
-	do { \
-		a += FF (b, c, d) + (*cwp++ = SWAP_LE32(*words)) + T; \
-		++words; \
-		CYCLIC (a, s); \
-		a += b; \
-	} while (0)
+#  define OP(a, b, c, d, s, T)	\
+      do	\
+	{	\
+	  a += FF (b, c, d) + (*cwp++ = SWAP_LE32(*words)) + T; \
+	  ++words;	\
+	  CYCLIC (a, s);	\
+	  a += b;	\
+	}	\
+      while (0)
 
 		/* It is unfortunate that C does not provide an operator for
 		   cyclic rotation.  Hope the C compiler is smart enough.  */
@@ -263,12 +265,14 @@ static void md5_hash_block(const void *buffer, md5_ctx_t *ctx)
 		   in CORRECT_WORDS.  Redefine the macro to take an additional first
 		   argument specifying the function to use.  */
 #  undef OP
-#  define OP(f, a, b, c, d, k, s, T) \
-	do { \
-		a += f (b, c, d) + correct_words[k] + T; \
-		CYCLIC (a, s); \
-		a += b; \
-	} while (0)
+#  define OP(f, a, b, c, d, k, s, T)	\
+      do	\
+	{	\
+	  a += f (b, c, d) + correct_words[k] + T;	\
+	  CYCLIC (a, s);	\
+	  a += b;	\
+	}	\
+      while (0)
 
 		/* Round 2.  */
 #  if MD5_SIZE_VS_SPEED == 1
@@ -371,7 +375,7 @@ static void md5_hash_block(const void *buffer, md5_ctx_t *ctx)
  * This function's internal buffer remembers previous data until it has 64
  * bytes worth to pass on.  Call md5_end() to flush this buffer. */
 
-void FAST_FUNC md5_hash(const void *buffer, size_t len, md5_ctx_t *ctx)
+void md5_hash(const void *buffer, size_t len, md5_ctx_t *ctx)
 {
 	char *buf=(char *)buffer;
 
@@ -383,7 +387,7 @@ void FAST_FUNC md5_hash(const void *buffer, size_t len, md5_ctx_t *ctx)
 	// Process all input.
 
 	while (len) {
-		unsigned i = 64 - ctx->buflen;
+		int i = 64 - ctx->buflen;
 
 		// Copy data into aligned buffer.
 
@@ -410,7 +414,7 @@ void FAST_FUNC md5_hash(const void *buffer, size_t len, md5_ctx_t *ctx)
  * IMPORTANT: On some systems it is required that RESBUF is correctly
  * aligned for a 32 bits value.
  */
-void* FAST_FUNC md5_end(void *resbuf, md5_ctx_t *ctx)
+void *md5_end(void *resbuf, md5_ctx_t *ctx)
 {
 	char *buf = ctx->buffer;
 	int i;

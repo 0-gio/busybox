@@ -93,7 +93,7 @@ static const char *obscure_msg(const char *old_p, const char *new_p, const struc
 	/* Add 2 for each type of characters to the minlen of password */
 	int size = CONFIG_PASSWORD_MINLEN + 8;
 	const char *p;
-	char *hostname;
+	char hostname[255];
 
 	/* size */
 	if (!new_p || (length = strlen(new_p)) < CONFIG_PASSWORD_MINLEN)
@@ -108,11 +108,12 @@ static const char *obscure_msg(const char *old_p, const char *new_p, const struc
 		return "similar to gecos";
 	}
 	/* hostname as-is, as sub-string, reversed, capitalized, doubled */
-	hostname = safe_gethostname();
-	i = string_checker(new_p, hostname);
-	free(hostname);
-	if (i)
-		return "similar to hostname";
+	if (gethostname(hostname, 255) == 0) {
+		hostname[254] = '\0';
+		if (string_checker(new_p, hostname)) {
+			return "similar to hostname";
+		}
+	}
 
 	/* Should / Must contain a mix of: */
 	for (i = 0; i < length; i++) {
@@ -129,8 +130,7 @@ static const char *obscure_msg(const char *old_p, const char *new_p, const struc
 		c = 0;
 		p = new_p;
 		while (1) {
-			p = strchr(p, new_p[i]);
-			if (p == NULL) {
+			if ((p = strchr(p, new_p[i])) == NULL) {
 				break;
 			}
 			c++;
@@ -157,7 +157,7 @@ static const char *obscure_msg(const char *old_p, const char *new_p, const struc
 	return NULL;
 }
 
-int FAST_FUNC obscure(const char *old, const char *newval, const struct passwd *pw)
+int obscure(const char *old, const char *newval, const struct passwd *pw)
 {
 	const char *msg;
 

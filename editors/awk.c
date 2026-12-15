@@ -10,6 +10,7 @@
 #include "libbb.h"
 #include "xregex.h"
 #include <math.h>
+extern char **environ;
 
 /* This is a NOEXEC applet. Be very careful! */
 
@@ -392,14 +393,9 @@ static const uint16_t PRIMES[] ALIGN2 = { 251, 1021, 4093, 16381, 65521 };
 
 
 /* Globals. Split in two parts so that first one is addressed
- * with (mostly short) negative offsets.
- * NB: it's unsafe to put members of type "double"
- * into globals2 (gcc may fail to align them).
- */
+ * with (mostly short) negative offsets */
 struct globals {
-	double t_double;
-	chain beginseq, mainseq, endseq;
-	chain *seq;
+	chain beginseq, mainseq, endseq, *seq;
 	node *break_ptr, *continue_ptr;
 	rstream *iF;
 	xhash *vhash, *ahash, *fdhash, *fnhash;
@@ -446,16 +442,16 @@ struct globals2 {
 	tsplitter exec_builtin__tspl;
 
 	/* biggest and least used members go last */
+	double t_double;
 	tsplitter fsplitter, rsplitter;
 };
 #define G1 (ptr_to_globals[-1])
-#define G (*(struct globals2 *)ptr_to_globals)
+#define G (*(struct globals2 *const)ptr_to_globals)
 /* For debug. nm --size-sort awk.o | grep -vi ' [tr] ' */
-/*char G1size[sizeof(G1)]; - 0x74 */
-/*char Gsize[sizeof(G)]; - 0x1c4 */
+/* char G1size[sizeof(G1)]; - 0x6c */
+/* char Gsize[sizeof(G)]; - 0x1cc */
 /* Trying to keep most of members accessible with short offsets: */
-/*char Gofs_seed[offsetof(struct globals2, evaluate__seed)]; - 0x90 */
-#define t_double     (G1.t_double    )
+/* char Gofs_seed[offsetof(struct globals2, evaluate__seed)]; - 0x90 */
 #define beginseq     (G1.beginseq    )
 #define mainseq      (G1.mainseq     )
 #define endseq       (G1.endseq      )
@@ -483,13 +479,14 @@ struct globals2 {
 #define t_info       (G.t_info      )
 #define t_tclass     (G.t_tclass    )
 #define t_string     (G.t_string    )
+#define t_double     (G.t_double    )
 #define t_lineno     (G.t_lineno    )
 #define t_rollback   (G.t_rollback  )
 #define intvar       (G.intvar      )
 #define fsplitter    (G.fsplitter   )
 #define rsplitter    (G.rsplitter   )
 #define INIT_G() do { \
-	SET_PTR_TO_GLOBALS(xzalloc(sizeof(G1) + sizeof(G)) + sizeof(G1)); \
+	PTR_TO_GLOBALS = xzalloc(sizeof(G1) + sizeof(G)) + sizeof(G1); \
 	G.next_token__ltclass = TC_OPTERM; \
 	G.evaluate__seed = 1; \
 } while (0)
@@ -502,7 +499,7 @@ static void chain_group(void);
 static var *evaluate(node *, var *);
 static rstream *next_input_file(void);
 static int fmt_num(char *, int, const char *, double, int);
-static int awk_exit(int) NORETURN;
+static int awk_exit(int) ATTRIBUTE_NORETURN;
 
 /* ---- error handling ---- */
 
@@ -515,7 +512,7 @@ static const char EMSG_TOO_FEW_ARGS[] ALIGN1 = "Too few arguments for builtin";
 static const char EMSG_NOT_ARRAY[] ALIGN1 = "Not an array";
 static const char EMSG_POSSIBLE_ERROR[] ALIGN1 = "Possible syntax error";
 static const char EMSG_UNDEF_FUNC[] ALIGN1 = "Call to undefined function";
-#if !ENABLE_FEATURE_AWK_LIBM
+#if !ENABLE_FEATURE_AWK_MATH
 static const char EMSG_NO_MATH[] ALIGN1 = "Math support is not compiled in";
 #endif
 
@@ -524,7 +521,7 @@ static void zero_out_var(var * vp)
 	memset(vp, 0, sizeof(*vp));
 }
 
-static void syntax_error(const char *const message) NORETURN;
+static void syntax_error(const char *const message) ATTRIBUTE_NORETURN;
 static void syntax_error(const char *const message)
 {
 	bb_error_msg_and_die("%s:%i: %s", g_progname, g_lineno, message);
@@ -679,21 +676,14 @@ static char nextchar(char **s)
 	return c;
 }
 
-static ALWAYS_INLINE int isalnum_(int c)
+static int ALWAYS_INLINE isalnum_(int c)
 {
 	return (isalnum(c) || c == '_');
 }
 
-static double my_strtod(char **pp)
+static FILE *afopen(const char *path, const char *mode)
 {
-#if ENABLE_DESKTOP
-	if ((*pp)[0] == '0'
-	 && ((((*pp)[1] | 0x20) == 'x') || isdigit((*pp)[1]))
-	) {
-		return strtoull(*pp, pp, 0);
-	}
-#endif
-	return strtod(*pp, pp);
+	return (*path == '-' && *(path+1) == '\0') ? stdin : xfopen(path, mode);
 }
 
 /* -------- working with variables (set/get/copy/etc) -------- */
@@ -805,7 +795,7 @@ static double getvar_i(var *v)
 		v->number = 0;
 		s = v->string;
 		if (s && *s) {
-			v->number = my_strtod(&s);
+			v->number = strtod(s, &s);
 			if (v->type & VF_USER) {
 				skip_spaces(&s);
 				if (*s != '\0')
@@ -817,19 +807,6 @@ static double getvar_i(var *v)
 		v->type |= VF_CACHED;
 	}
 	return v->number;
-}
-
-/* Used for operands of bitwise ops */
-static unsigned long getvar_i_int(var *v)
-{
-	double d = getvar_i(v);
-
-	/* Casting doubles to longs is undefined for values outside
-	 * of target type range. Try to widen it as much as possible */
-	if (d >= 0)
-		return (unsigned long)d;
-	/* Why? Think about d == -4294967295.0 (assuming 32bit longs) */
-	return - (long) (unsigned long) (-d);
 }
 
 static var *copyvar(var *dest, const var *src)
@@ -880,11 +857,11 @@ static var *nvalloc(int n)
 
 	if (!g_cb) {
 		size = (n <= MINNVBLOCK) ? MINNVBLOCK : n;
-		g_cb = xzalloc(sizeof(nvblock) + size * sizeof(var));
+		g_cb = xmalloc(sizeof(nvblock) + size * sizeof(var));
 		g_cb->size = size;
 		g_cb->pos = g_cb->nv;
 		g_cb->prev = pb;
-		/*g_cb->next = NULL; - xzalloc did it */
+		g_cb->next = NULL;
 		if (pb) pb->next = g_cb;
 	}
 
@@ -1001,7 +978,7 @@ static uint32_t next_token(uint32_t expected)
 
 		} else if (*p == '.' || isdigit(*p)) {
 			/* it's a number */
-			t_double = my_strtod(&p);
+			t_double = strtod(p, &p);
 			if (*p == '.')
 				syntax_error(EMSG_UNEXP_TOKEN);
 			tc = TC_NUMBER;
@@ -1501,10 +1478,8 @@ static regex_t *as_regex(node *op, regex_t *preg)
 /* gradually increasing buffer */
 static void qrealloc(char **b, int n, int *size)
 {
-	if (!*b || n >= *size) {
-		*size = n + (n>>1) + 80;
-		*b = xrealloc(*b, *size);
-	}
+	if (!*b || n >= *size)
+		*b = xrealloc(*b, *size = n + (n>>1) + 80);
 }
 
 /* resize field storage space */
@@ -1707,7 +1682,7 @@ static void hashwalk_init(var *v, xhash *array)
 {
 	char **w;
 	hash_item *hi;
-	unsigned i;
+	int i;
 
 	if (v->type & VF_WALK)
 		free(v->x.walker);
@@ -2021,14 +1996,14 @@ static var *exec_builtin(node *op, var *res)
 	}
 
 	nargs = i;
-	if ((uint32_t)nargs < (info >> 30))
+	if (nargs < (info >> 30))
 		syntax_error(EMSG_TOO_FEW_ARGS);
 
 	switch (info & OPNMASK) {
 
 	case B_a2:
-#if ENABLE_FEATURE_AWK_LIBM
-		setvar_i(res, atan2(getvar_i(av[0]), getvar_i(av[1])));
+#if ENABLE_FEATURE_AWK_MATH
+		setvar_i(res, atan2(getvar_i(av[i]), getvar_i(av[1])));
 #else
 		syntax_error(EMSG_NO_MATH);
 #endif
@@ -2045,7 +2020,7 @@ static var *exec_builtin(node *op, var *res)
 		n = awk_split(as[0], spl, &s);
 		s1 = s;
 		clear_array(iamarray(av[1]));
-		for (i = 1; i <= n; i++)
+		for (i=1; i<=n; i++)
 			setari_u(av[1], i, nextword(&s1));
 		free(s);
 		setvar_i(res, n);
@@ -2058,34 +2033,34 @@ static var *exec_builtin(node *op, var *res)
 		if (i < 0) i = 0;
 		n = (nargs > 2) ? getvar_i(av[2]) : l-i;
 		if (n < 0) n = 0;
-		s = xstrndup(as[0]+i, n);
+		s = xmalloc(n+1);
+		strncpy(s, as[0]+i, n);
+		s[n] = '\0';
 		setvar_p(res, s);
 		break;
 
-	/* Bitwise ops must assume that operands are unsigned. GNU Awk 3.1.5:
-	 * awk '{ print or(-1,1) }' gives "4.29497e+09", not "-2.xxxe+09" */
 	case B_an:
-		setvar_i(res, getvar_i_int(av[0]) & getvar_i_int(av[1]));
+		setvar_i(res, (long)getvar_i(av[0]) & (long)getvar_i(av[1]));
 		break;
 
 	case B_co:
-		setvar_i(res, ~getvar_i_int(av[0]));
+		setvar_i(res, ~(long)getvar_i(av[0]));
 		break;
 
 	case B_ls:
-		setvar_i(res, getvar_i_int(av[0]) << getvar_i_int(av[1]));
+		setvar_i(res, (long)getvar_i(av[0]) << (long)getvar_i(av[1]));
 		break;
 
 	case B_or:
-		setvar_i(res, getvar_i_int(av[0]) | getvar_i_int(av[1]));
+		setvar_i(res, (long)getvar_i(av[0]) | (long)getvar_i(av[1]));
 		break;
 
 	case B_rs:
-		setvar_i(res, getvar_i_int(av[0]) >> getvar_i_int(av[1]));
+		setvar_i(res, (long)((unsigned long)getvar_i(av[0]) >> (unsigned long)getvar_i(av[1])));
 		break;
 
 	case B_xo:
-		setvar_i(res, getvar_i_int(av[0]) ^ getvar_i_int(av[1]));
+		setvar_i(res, (long)getvar_i(av[0]) ^ (long)getvar_i(av[1]));
 		break;
 
 	case B_lo:
@@ -2430,7 +2405,7 @@ static var *evaluate(node *op, var *res)
 						X.rsm->F = popen(L.s, "r");
 						X.rsm->is_pipe = TRUE;
 					} else {
-						X.rsm->F = fopen_for_read(L.s);		/* not xfopen! */
+						X.rsm->F = fopen(L.s, "r");		/* not xfopen! */
 					}
 				}
 			} else {
@@ -2468,7 +2443,7 @@ static var *evaluate(node *op, var *res)
 			case F_rn:
 				R.d = (double)rand() / (double)RAND_MAX;
 				break;
-#if ENABLE_FEATURE_AWK_LIBM
+#if ENABLE_FEATURE_AWK_MATH
 			case F_co:
 				R.d = cos(L.d);
 				break;
@@ -2636,7 +2611,7 @@ static var *evaluate(node *op, var *res)
 				L.d /= R.d;
 				break;
 			case '&':
-#if ENABLE_FEATURE_AWK_LIBM
+#if ENABLE_FEATURE_AWK_MATH
 				L.d = pow(L.d, R.d);
 #else
 				syntax_error(EMSG_NO_MATH);
@@ -2765,7 +2740,7 @@ static rstream *next_input_file(void)
 			ind = getvar_s(incvar(intvar[ARGIND]));
 			fname = getvar_s(findvar(iamarray(intvar[ARGV]), ind));
 			if (fname && *fname && !is_assignment(fname))
-				F = xfopen_stdin(fname);
+				F = afopen(fname, "r");
 		}
 	} while (!F);
 
@@ -2782,9 +2757,8 @@ int awk_main(int argc, char **argv)
 {
 	unsigned opt;
 	char *opt_F, *opt_W;
-	llist_t *list_v = NULL;
-	llist_t *list_f = NULL;
-	int i, j;
+	llist_t *opt_v = NULL;
+	int i, j, flen;
 	var *v;
 	var tv;
 	char **envp;
@@ -2842,33 +2816,35 @@ int awk_main(int argc, char **argv)
 			*s1 = '=';
 		}
 	}
-	opt_complementary = "v::f::"; /* -v and -f can occur multiple times */
-	opt = getopt32(argv, "F:v:f:W:", &opt_F, &list_v, &list_f, &opt_W);
+	opt_complementary = "v::";
+	opt = getopt32(argv, "F:v:f:W:", &opt_F, &opt_v, &g_progname, &opt_W);
 	argv += optind;
 	argc -= optind;
 	if (opt & 0x1)
 		setvar_s(intvar[FS], opt_F); // -F
-	while (list_v) { /* -v */
-		if (!is_assignment(llist_pop(&list_v)))
+	while (opt_v) { /* -v */
+		if (!is_assignment(llist_pop(&opt_v)))
 			bb_show_usage();
 	}
-	if (list_f) { /* -f */
-		do {
-			char *s = NULL;
-			FILE *from_file;
-
-			g_progname = llist_pop(&list_f);
-			from_file = xfopen_stdin(g_progname);
-			/* one byte is reserved for some trick in next_token */
+	if (opt & 0x4) { // -f
+		char *s = s; /* die, gcc, die */
+		FILE *from_file = afopen(g_progname, "r");
+		/* one byte is reserved for some trick in next_token */
+		if (fseek(from_file, 0, SEEK_END) == 0) {
+			flen = ftell(from_file);
+			s = xmalloc(flen + 4);
+			fseek(from_file, 0, SEEK_SET);
+			i = 1 + fread(s + 1, 1, flen, from_file);
+		} else {
 			for (i = j = 1; j > 0; i += j) {
 				s = xrealloc(s, i + 4096);
 				j = fread(s + i, 1, 4094, from_file);
 			}
-			s[i] = '\0';
-			fclose(from_file);
-			parse_program(s + 1);
-			free(s);
-		} while (list_f);
+		}
+		s[i] = '\0';
+		fclose(from_file);
+		parse_program(s + 1);
+		free(s);
 	} else { // no -f: take program from 1st parameter
 		if (!argc)
 			bb_show_usage();

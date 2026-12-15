@@ -1,4 +1,5 @@
 /* vi: set sw=4 ts=4: */
+
 /*
  * vlock implementation for busybox
  *
@@ -15,71 +16,81 @@
 /* Fixed by Erik Andersen to do passwords the tinylogin way...
  * It now works with md5, sha1, etc passwords. */
 
-#include <sys/vt.h>
 #include "libbb.h"
+#include <sys/vt.h>
 
-static void release_vt(int signo UNUSED_PARAM)
+enum { vfd = 3 };
+
+/* static unsigned long o_lock_all; */
+
+static void release_vt(int signo)
 {
-	/* If -a, param is 0, which means:
-	 * "no, kernel, we don't allow console switch away from us!" */
-	ioctl(STDIN_FILENO, VT_RELDISP, (unsigned long) !option_mask32);
+	ioctl(vfd, VT_RELDISP, (unsigned long) !option_mask32 /*!o_lock_all*/);
 }
 
-static void acquire_vt(int signo UNUSED_PARAM)
+static void acquire_vt(int signo)
 {
-	/* ACK to kernel that switch to console is successful */
-	ioctl(STDIN_FILENO, VT_RELDISP, VT_ACKACQ);
+	ioctl(vfd, VT_RELDISP, VT_ACKACQ);
 }
 
 int vlock_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int vlock_main(int argc UNUSED_PARAM, char **argv)
+int vlock_main(int argc, char **argv)
 {
+	sigset_t sig;
+	struct sigaction sa;
 	struct vt_mode vtm;
 	struct termios term;
 	struct termios oterm;
 	struct vt_mode ovtm;
 	uid_t uid;
 	struct passwd *pw;
-/* XXX: xgetpwuid */
+
 	uid = getuid();
 	pw = getpwuid(uid);
 	if (pw == NULL)
-		bb_error_msg_and_die("unknown uid %d", (int)uid);
+		bb_error_msg_and_die("unknown uid %d", uid);
 
-	opt_complementary = "=0"; /* no params! */
-	getopt32(argv, "a");
+	if (argc > 2) {
+		bb_show_usage();
+	}
 
-	/* Ignore some signals so that we don't get killed by them */
-	bb_signals(0
-		+ (1 << SIGTSTP)
-		+ (1 << SIGTTIN)
-		+ (1 << SIGTTOU)
-		+ (1 << SIGHUP )
-		+ (1 << SIGCHLD) /* paranoia :) */
-		+ (1 << SIGQUIT)
-		+ (1 << SIGINT )
-		, SIG_IGN);
+	/*o_lock_all = */getopt32(argv, "a");
 
-	/* We will use SIGUSRx for console switch control: */
-	/* 1: set handlers */
-	signal_SA_RESTART_empty_mask(SIGUSR1, release_vt);
-	signal_SA_RESTART_empty_mask(SIGUSR2, acquire_vt);
-	/* 2: unmask them */
-	sig_unblock(SIGUSR1);
-	sig_unblock(SIGUSR2);
+	/* Avoid using statics - use constant fd */
+	xmove_fd(xopen(CURRENT_TTY, O_RDWR), vfd);
+	xioctl(vfd, VT_GETMODE, &vtm);
 
-	/* Revert stdin/out to our controlling tty
-	 * (or die if we have none) */
-	xmove_fd(xopen(CURRENT_TTY, O_RDWR), STDIN_FILENO);
-	xdup2(STDIN_FILENO, STDOUT_FILENO);
+	/* mask a bunch of signals */
+	sigprocmask(SIG_SETMASK, NULL, &sig);
+	sigdelset(&sig, SIGUSR1);
+	sigdelset(&sig, SIGUSR2);
+	sigaddset(&sig, SIGTSTP);
+	sigaddset(&sig, SIGTTIN);
+	sigaddset(&sig, SIGTTOU);
+	sigaddset(&sig, SIGHUP);
+	sigaddset(&sig, SIGCHLD);
+	sigaddset(&sig, SIGQUIT);
+	sigaddset(&sig, SIGINT);
 
-	xioctl(STDIN_FILENO, VT_GETMODE, &vtm);
+	sigemptyset(&(sa.sa_mask));
+	sa.sa_flags = SA_RESTART;
+	sa.sa_handler = release_vt;
+	sigaction(SIGUSR1, &sa, NULL);
+	sa.sa_handler = acquire_vt;
+	sigaction(SIGUSR2, &sa, NULL);
+
+	/* need to handle some signals so that we don't get killed by them */
+	sa.sa_handler = SIG_IGN;
+	sigaction(SIGHUP, &sa, NULL);
+	sigaction(SIGQUIT, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTSTP, &sa, NULL);
+
 	ovtm = vtm;
-	/* "console switches are controlled by us, not kernel!" */
 	vtm.mode = VT_PROCESS;
 	vtm.relsig = SIGUSR1;
 	vtm.acqsig = SIGUSR2;
-	ioctl(STDIN_FILENO, VT_SETMODE, &vtm);
+	ioctl(vfd, VT_SETMODE, &vtm);
 
 	tcgetattr(STDIN_FILENO, &oterm);
 	term = oterm;
@@ -87,7 +98,7 @@ int vlock_main(int argc UNUSED_PARAM, char **argv)
 	term.c_iflag |= IGNBRK;
 	term.c_lflag &= ~ISIG;
 	term.c_lflag &= ~(ECHO | ECHOCTL);
-	tcsetattr_stdin_TCSANOW(&term);
+	tcsetattr(STDIN_FILENO, TCSANOW, &term);
 
 	do {
 		printf("Virtual console%s locked by %s.\n",
@@ -100,7 +111,7 @@ int vlock_main(int argc UNUSED_PARAM, char **argv)
 		puts("Password incorrect");
 	} while (1);
 
-	ioctl(STDIN_FILENO, VT_SETMODE, &ovtm);
-	tcsetattr_stdin_TCSANOW(&oterm);
-	fflush_stdout_and_exit(EXIT_SUCCESS);
+	ioctl(vfd, VT_SETMODE, &ovtm);
+	tcsetattr(STDIN_FILENO, TCSANOW, &oterm);
+	fflush_stdout_and_exit(0);
 }

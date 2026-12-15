@@ -5,20 +5,39 @@
  * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
-#include "libbb.h"
 #include <syslog.h>
 
-//static void catchalarm(int UNUSED_PARAM junk)
+#include "libbb.h"
+
+static const char forbid[] ALIGN1 =
+	"ENV" "\0"
+	"BASH_ENV" "\0"
+	"HOME" "\0"
+	"IFS" "\0"
+	"PATH" "\0"
+	"SHELL" "\0"
+	"LD_LIBRARY_PATH" "\0"
+	"LD_PRELOAD" "\0"
+	"LD_TRACE_LOADED_OBJECTS" "\0"
+	"LD_BIND_NOW" "\0"
+	"LD_AOUT_LIBRARY_PATH" "\0"
+	"LD_AOUT_PRELOAD" "\0"
+	"LD_NOWARN" "\0"
+	"LD_KEEPDIR" "\0";
+
+//static void catchalarm(int ATTRIBUTE_UNUSED junk)
 //{
 //	exit(EXIT_FAILURE);
 //}
 
 
 int sulogin_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int sulogin_main(int argc UNUSED_PARAM, char **argv)
+int sulogin_main(int argc, char **argv)
 {
 	char *cp;
 	int timeout = 0;
+	char *timeout_arg;
+	const char *p;
 	struct passwd *pwd;
 	const char *shell;
 #if ENABLE_FEATURE_SHADOWPASSWDS
@@ -30,26 +49,29 @@ int sulogin_main(int argc UNUSED_PARAM, char **argv)
 	logmode = LOGMODE_BOTH;
 	openlog(applet_name, 0, LOG_AUTH);
 
-	opt_complementary = "t+"; /* -t N */
-	getopt32(argv, "t:", &timeout);
-	argv += optind;
+	if (getopt32(argv, "t:", &timeout_arg)) {
+		timeout = xatoi_u(timeout_arg);
+	}
 
-	if (argv[0]) {
+	if (argv[optind]) {
 		close(0);
 		close(1);
-		dup(xopen(argv[0], O_RDWR));
+		dup(xopen(argv[optind], O_RDWR));
 		close(2);
 		dup(0);
 	}
 
-	/* Malicious use like "sulogin /dev/sda"? */
 	if (!isatty(0) || !isatty(1) || !isatty(2)) {
 		logmode = LOGMODE_SYSLOG;
 		bb_error_msg_and_die("not a tty");
 	}
 
-	/* Clear dangerous stuff, set PATH */
-	sanitize_env_if_suid();
+	/* Clear out anything dangerous from the environment */
+	p = forbid;
+	do {
+		unsetenv(p);
+		p += strlen(p) + 1;
+	} while (*p);
 
 // bb_askpass() already handles this
 //	signal(SIGALRM, catchalarm);
@@ -73,9 +95,6 @@ int sulogin_main(int argc UNUSED_PARAM, char **argv)
 #endif
 
 	while (1) {
-		char *encrypted;
-		int r;
-
 		/* cp points to a static buffer that is zeroed every time */
 		cp = bb_askpass(timeout,
 				"Give root password for system maintenance\n"
@@ -85,10 +104,7 @@ int sulogin_main(int argc UNUSED_PARAM, char **argv)
 			bb_info_msg("Normal startup");
 			return 0;
 		}
-		encrypted = pw_encrypt(cp, pwd->pw_passwd, 1);
-		r = strcmp(encrypted, pwd->pw_passwd);
-		free(encrypted);
-		if (r == 0) {
+		if (strcmp(pw_encrypt(cp, pwd->pw_passwd), pwd->pw_passwd) == 0) {
 			break;
 		}
 		bb_do_delay(FAIL_DELAY);

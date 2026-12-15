@@ -1,18 +1,16 @@
-/* vi: set sw=4 ts=4: */
-/*
- * Licensed under GPLv2
+/* This code is adapted from busybox project
  *
- * Copyright (c) 2007 Denys Vlasenko <vda.linux@googlemail.com>
+ * Licensed under GPLv2
  */
 #include "libbb.h"
 
 /* From <linux/vt.h> */
 struct vt_stat {
-	unsigned short v_active;        /* active vt */
-	unsigned short v_signal;        /* signal to send */
-	unsigned short v_state;         /* vt bitmask */
+	unsigned short v_active;	/* active vt */
+	unsigned short v_signal;	/* signal to send */
+	unsigned short v_state;	/* vt bitmask */
 };
-enum { VT_GETSTATE = 0x5603 }; /* get global vt state info */
+enum { VT_GETSTATE = 0x5603 };	/* get global vt state info */
 
 /* From <linux/serial.h> */
 struct serial_struct {
@@ -28,8 +26,8 @@ struct serial_struct {
 	char	io_type;
 	char	reserved_char[1];
 	int	hub6;
-	unsigned short	closing_wait;   /* time to wait before closing */
-	unsigned short	closing_wait2;  /* no longer used... */
+	unsigned short	closing_wait; /* time to wait before closing */
+	unsigned short	closing_wait2; /* no longer used... */
 	unsigned char	*iomem_base;
 	unsigned short	iomem_reg_shift;
 	unsigned int	port_high;
@@ -37,8 +35,8 @@ struct serial_struct {
 	int	reserved[1];
 };
 
-int cttyhack_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int cttyhack_main(int argc UNUSED_PARAM, char **argv)
+int cttyhack_main(int argc, char **argv) ATTRIBUTE_NORETURN;
+int cttyhack_main(int argc, char **argv)
 {
 	int fd;
 	char console[sizeof(int)*3 + 16];
@@ -68,10 +66,8 @@ int cttyhack_main(int argc UNUSED_PARAM, char **argv)
 		dup2(fd, 1);
 		dup2(fd, 2);
 		while (fd > 2) close(fd--);
-		/* Some other session may have it as ctty. Steal it from them */
-		ioctl(0, TIOCSCTTY, 1);
 	}
 
-	BB_EXECVP(argv[0], argv);
+	execvp(argv[0], argv);
 	bb_perror_msg_and_die("cannot exec '%s'", argv[0]);
 }

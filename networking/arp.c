@@ -200,7 +200,7 @@ static void arp_getdevhw(char *ifname, struct sockaddr *sa,
 		}
 		bb_error_msg("device '%s' has HW address %s '%s'",
 					 ifname, xhw->name,
-					 xhw->print((unsigned char *) &ifr.ifr_hwaddr.sa_data));
+					 xhw->print((char *) &ifr.ifr_hwaddr.sa_data));
 	}
 }
 
@@ -313,26 +313,6 @@ static void
 arp_disp(const char *name, char *ip, int type, int arp_flags,
 		 char *hwa, char *mask, char *dev)
 {
-	static const int arp_masks[] = {
-		ATF_PERM, ATF_PUBL,
-#ifdef HAVE_ATF_MAGIC
-		ATF_MAGIC,
-#endif
-#ifdef HAVE_ATF_DONTPUB
-		ATF_DONTPUB,
-#endif
-		ATF_USETRAILERS,
-	};
-	static const char arp_labels[] ALIGN1 = "PERM\0""PUP\0"
-#ifdef HAVE_ATF_MAGIC
-		"AUTO\0"
-#endif
-#ifdef HAVE_ATF_DONTPUB
-		"DONTPUB\0"
-#endif
-		"TRAIL\0"
-	;
-
 	const struct hwtype *xhw;
 
 	xhw = get_hwntype(type);
@@ -353,8 +333,22 @@ arp_disp(const char *name, char *ip, int type, int arp_flags,
 	if (arp_flags & ATF_NETMASK)
 		printf("netmask %s ", mask);
 
-	print_flags_separated(arp_masks, arp_labels, arp_flags, " ");
-	printf(" on %s\n", dev);
+	if (arp_flags & ATF_PERM)
+		printf("PERM ");
+	if (arp_flags & ATF_PUBL)
+		printf("PUP ");
+#ifdef HAVE_ATF_MAGIC
+	if (arp_flags & ATF_MAGIC)
+		printf("AUTO ");
+#endif
+#ifdef HAVE_ATF_DONTPUB
+	if (arp_flags & ATF_DONTPUB)
+		printf("DONTPUB ");
+#endif
+	if (arp_flags & ATF_USETRAILERS)
+		printf("TRAIL ");
+
+	printf("on %s\n", dev);
 }
 
 /* Display the contents of the ARP cache in the kernel. */
@@ -382,7 +376,7 @@ static int arp_show(char *name)
 		}
 		host = xstrdup(ap->sprint(&sa, 1));
 	}
-	fp = xfopen_for_read("/proc/net/arp");
+	fp = xfopen("/proc/net/arp", "r");
 	/* Bypass header -- read one line */
 	fgets(line, sizeof(line), fp);
 
@@ -441,10 +435,10 @@ static int arp_show(char *name)
 }
 
 int arp_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int arp_main(int argc UNUSED_PARAM, char **argv)
+int arp_main(int argc, char **argv)
 {
-	const char *hw_type = "ether";
-	const char *protocol;
+	char *hw_type;
+	char *protocol;
 
 	/* Initialize variables... */
 	ap = get_aftype(DFLT_AF);

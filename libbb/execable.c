@@ -13,26 +13,21 @@
  * return 1 if found;
  * return 0 otherwise;
  */
-int FAST_FUNC execable_file(const char *name)
+int execable_file(const char *name)
 {
 	struct stat s;
 	return (!access(name, X_OK) && !stat(name, &s) && S_ISREG(s.st_mode));
 }
 
-/* search (*PATHp) for an executable file;
+/* search $PATH for an executable file;
  * return allocated string containing full path if found;
- *  PATHp points to the component after the one where it was found
- *  (or NULL),
- *  you may call find_execable again with this PATHp to continue
- *  (if it's not NULL).
- * return NULL otherwise; (PATHp is undefined)
- * in all cases (*PATHp) contents will be trashed (s/:/NUL/).
+ * return NULL otherwise;
  */
-char* FAST_FUNC find_execable(const char *filename, char **PATHp)
+char *find_execable(const char *filename)
 {
-	char *p, *n;
+	char *path, *p, *n;
 
-	p = *PATHp;
+	p = path = xstrdup(getenv("PATH"));
 	while (p) {
 		n = strchr(p, ':');
 		if (n)
@@ -40,26 +35,24 @@ char* FAST_FUNC find_execable(const char *filename, char **PATHp)
 		if (*p != '\0') { /* it's not a PATH="foo::bar" situation */
 			p = concat_path_file(p, filename);
 			if (execable_file(p)) {
-				*PATHp = n;
+				free(path);
 				return p;
 			}
 			free(p);
 		}
 		p = n;
-	} /* on loop exit p == NULL */
-	return p;
+	}
+	free(path);
+	return NULL;
 }
 
 /* search $PATH for an executable file;
  * return 1 if found;
  * return 0 otherwise;
  */
-int FAST_FUNC exists_execable(const char *filename)
+int exists_execable(const char *filename)
 {
-	char *path = xstrdup(getenv("PATH"));
-	char *tmp = path;
-	char *ret = find_execable(filename, &tmp);
-	free(path);
+	char *ret = find_execable(filename);
 	if (ret) {
 		free(ret);
 		return 1;
@@ -70,9 +63,9 @@ int FAST_FUNC exists_execable(const char *filename)
 #if ENABLE_FEATURE_PREFER_APPLETS
 /* just like the real execvp, but try to launch an applet named 'file' first
  */
-int FAST_FUNC bb_execvp(const char *file, char *const argv[])
+int bb_execvp(const char *file, char *const argv[])
 {
-	return execvp(find_applet_by_name(file) >= 0 ? bb_busybox_exec_path : file,
+	return execvp(find_applet_by_name(file) ? bb_busybox_exec_path : file,
 					argv);
 }
 #endif

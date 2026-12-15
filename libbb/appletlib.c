@@ -12,21 +12,6 @@
  * Licensed under GPLv2 or later, see file License in this tarball for details.
  */
 
-/* We are trying to not use printf, this benefits the case when selected
- * applets are really simple. Example:
- *
- * $ ./busybox
- * ...
- * Currently defined functions:
- *         basename, false, true
- *
- * $ size busybox
- *    text    data     bss     dec     hex filename
- *    4473      52      72    4597    11f5 busybox
- *
- * FEATURE_INSTALLER or FEATURE_SUID will still link printf routines in. :(
- */
-
 #include <assert.h>
 #include "busybox.h"
 
@@ -48,15 +33,12 @@ static const char usage_messages[] ALIGN1 = ""
 #define usage_messages 0
 #endif /* SHOW_USAGE */
 
+/* Define struct bb_applet applets[] */
+#include "applets.h"
 
-/* Include generated applet names, pointers to <applet>_main, etc */
-#include "applet_tables.h"
-/* ...and if applet_tables generator says we have only one applet... */
-#ifdef SINGLE_APPLET_MAIN
-#undef ENABLE_FEATURE_INDIVIDUAL
-#define ENABLE_FEATURE_INDIVIDUAL 1
-#undef USE_FEATURE_INDIVIDUAL
-#define USE_FEATURE_INDIVIDUAL(...) __VA_ARGS__
+#if ENABLE_FEATURE_SH_STANDALONE
+/* -1 because last entry is NULL */
+const unsigned short NUM_APPLETS = ARRAY_SIZE(applets) - 1;
 #endif
 
 
@@ -73,8 +55,7 @@ static const char *unpack_usage_messages(void)
 
 	i = start_bunzip(&bd,
 			/* src_fd: */ -1,
-//FIXME: can avoid storing these 2 bytes!
-			/* inbuf:  */ (void *)packed_usage + 2,
+			/* inbuf:  */ packed_usage,
 			/* len:    */ sizeof(packed_usage));
 	/* read_bunzip can longjmp to start_bunzip, and ultimately
 	 * end up here with i != 0 on read data errors! Not trivial */
@@ -97,96 +78,59 @@ static const char *unpack_usage_messages(void)
 #endif /* FEATURE_COMPRESS_USAGE */
 
 
-static void full_write2_str(const char *str)
-{
-	full_write(STDERR_FILENO, str, strlen(str));
-}
-
-void FAST_FUNC bb_show_usage(void)
+void bb_show_usage(void)
 {
 	if (ENABLE_SHOW_USAGE) {
-#ifdef SINGLE_APPLET_STR
-		/* Imagine that this applet is "true". Dont suck in printf! */
+		const char *format_string;
 		const char *p;
 		const char *usage_string = p = unpack_usage_messages();
+		const struct bb_applet *ap = find_applet_by_name(applet_name);
+		int i;
 
-		if (*p == '\b') {
-			full_write2_str("\nNo help available.\n\n");
-		} else {
-			full_write2_str("\nUsage: "SINGLE_APPLET_STR" ");
-			full_write2_str(p);
-			full_write2_str("\n\n");
-		}
-		dealloc_usage_messages((char*)usage_string);
-#else
-		const char *p;
-		const char *usage_string = p = unpack_usage_messages();
-		int ap = find_applet_by_name(applet_name);
-
-		if (ap < 0) /* never happens, paranoia */
+		if (!ap) /* never happens, paranoia */
 			xfunc_die();
-		while (ap) {
+
+		i = ap - applets;
+		while (i) {
 			while (*p++) continue;
-			ap--;
+			i--;
 		}
-		full_write2_str(bb_banner);
-		full_write2_str(" multi-call binary\n");
+
+		fprintf(stderr, "%s multi-call binary\n", bb_banner);
+		format_string = "\nUsage: %s %s\n\n";
 		if (*p == '\b')
-			full_write2_str("\nNo help available.\n\n");
-		else {
-			full_write2_str("\nUsage: ");
-			full_write2_str(applet_name);
-			full_write2_str(" ");
-			full_write2_str(p);
-			full_write2_str("\n\n");
-		}
+			format_string = "\nNo help available.\n\n";
+		fprintf(stderr, format_string, applet_name, p);
 		dealloc_usage_messages((char*)usage_string);
-#endif
 	}
 	xfunc_die();
 }
 
-#if NUM_APPLETS > 8
-/* NB: any char pointer will work as well, not necessarily applet_names */
-static int applet_name_compare(const void *name, const void *v)
+
+static int applet_name_compare(const void *name, const void *vapplet)
 {
-	int i = (const char *)v - applet_names;
-	return strcmp(name, APPLET_NAME(i));
+	const struct bb_applet *applet = vapplet;
+
+	return strcmp(name, applet->name);
 }
-#endif
-int FAST_FUNC find_applet_by_name(const char *name)
+
+const struct bb_applet *find_applet_by_name(const char *name)
 {
-#if NUM_APPLETS > 8
 	/* Do a binary search to find the applet entry given the name. */
-	const char *p;
-	p = bsearch(name, applet_names, ARRAY_SIZE(applet_main), 1, applet_name_compare);
-	if (!p)
-		return -1;
-	return p - applet_names;
-#else
-	/* A version which does not pull in bsearch */
-	int i = 0;
-	const char *p = applet_names;
-	while (i < NUM_APPLETS) {
-		if (strcmp(name, p) == 0)
-			return i;
-		p += strlen(p) + 1;
-		i++;
-	}
-	return -1;
-#endif
+	return bsearch(name, applets, ARRAY_SIZE(applets)-1, sizeof(applets[0]),
+				applet_name_compare);
 }
 
 
-void lbb_prepare(const char *applet
-		USE_FEATURE_INDIVIDUAL(, char **argv))
-				MAIN_EXTERNALLY_VISIBLE;
-void lbb_prepare(const char *applet
-		USE_FEATURE_INDIVIDUAL(, char **argv))
+#ifdef __GLIBC__
+/* Make it reside in R/W memory: */
+int *const bb_errno __attribute__ ((section (".data")));
+#endif
+
+void lbb_prepare(const char *applet, char **argv)
 {
 #ifdef __GLIBC__
 	(*(int **)&bb_errno) = __errno_location();
-	barrier();
 #endif
 	applet_name = applet;
 
@@ -197,12 +141,8 @@ void lbb_prepare(const char *applet
 #if ENABLE_FEATURE_INDIVIDUAL
 	/* Redundant for busybox (run_applet_and_exit covers that case)
 	 * but needed for "individual applet" mode */
-	if (argv[1] && !argv[2] && strcmp(argv[1], "--help") == 0) {
-		/* Special case. POSIX says "test --help"
-		 * should be no different from e.g. "test --foo".  */
-		if (!ENABLE_TEST || strcmp(applet_name, "test") != 0)
-			bb_show_usage();
-	}
+	if (argv[1] && strcmp(argv[1], "--help") == 0)
+		bb_show_usage();
 #endif
 }
 
@@ -220,17 +160,13 @@ const char *applet_name;
 bool re_execed;
 #endif
 
-
-/* If not built as a single-applet executable... */
-#if !defined(SINGLE_APPLET_MAIN)
-
 USE_FEATURE_SUID(static uid_t ruid;)  /* real uid */
 
 #if ENABLE_FEATURE_SUID_CONFIG
 
 /* applets[] is const, so we have to define this "override" structure */
 static struct BB_suid_config {
-	int m_applet;
+	const struct bb_applet *m_applet;
 	uid_t m_uid;
 	gid_t m_gid;
 	mode_t m_mode;
@@ -296,7 +232,7 @@ static void parse_config_file(void)
 {
 	struct BB_suid_config *sct_head;
 	struct BB_suid_config *sct;
-	int applet_no;
+	const struct bb_applet *applet;
 	FILE *f;
 	const char *errmsg;
 	char *s;
@@ -317,7 +253,7 @@ static void parse_config_file(void)
 	 || !S_ISREG(st.st_mode)                /* Not a regular file? */
 	 || (st.st_uid != 0)                    /* Not owned by root? */
 	 || (st.st_mode & (S_IWGRP | S_IWOTH))  /* Writable by non-root? */
-	 || !(f = fopen_for_read(config_file))      /* Cannot open? */
+	 || !(f = fopen(config_file, "r"))      /* Cannot open? */
 	) {
 		return;
 	}
@@ -330,7 +266,6 @@ static void parse_config_file(void)
 		s = buffer;
 
 		if (!fgets(s, sizeof(buffer), f)) { /* Are we done? */
-// why?
 			if (ferror(f)) {   /* Make sure it wasn't a read error. */
 				parse_error("reading");
 			}
@@ -408,14 +343,14 @@ static void parse_config_file(void)
 			 * applet is currently built in and ignore it otherwise.
 			 * Note: this can hide config file bugs which only pop
 			 * up when the busybox configuration is changed. */
-			applet_no = find_applet_by_name(s);
-			if (applet_no >= 0) {
+			applet = find_applet_by_name(s);
+			if (applet) {
 				/* Note: We currently don't check for duplicates!
 				 * The last config line for each applet will be the
 				 * one used since we insert at the head of the list.
 				 * I suppose this could be considered a feature. */
 				sct = xmalloc(sizeof(struct BB_suid_config));
-				sct->m_applet = applet_no;
+				sct->m_applet = applet;
 				sct->m_mode = 0;
 				sct->m_next = sct_head;
 				sct_head = sct;
@@ -506,7 +441,7 @@ static inline void parse_config_file(void)
 
 
 #if ENABLE_FEATURE_SUID
-static void check_suid(int applet_no)
+static void check_suid(const struct bb_applet *applet)
 {
 	gid_t rgid;  /* real gid */
 
@@ -521,7 +456,7 @@ static void check_suid(int applet_no)
 		mode_t m;
 
 		for (sct = suid_config; sct; sct = sct->m_next) {
-			if (sct->m_applet == applet_no)
+			if (sct->m_applet == applet)
 				goto found;
 		}
 		goto check_need_suid;
@@ -569,12 +504,12 @@ static void check_suid(int applet_no)
 #endif
  check_need_suid:
 #endif
-	if (APPLET_SUID(applet_no) == _BB_SUID_ALWAYS) {
+	if (applet->need_suid == _BB_SUID_ALWAYS) {
 		/* Real uid is not 0. If euid isn't 0 too, suid bit
 		 * is most probably not set on our executable */
 		if (geteuid())
 			bb_error_msg_and_die("must be suid to work properly");
-	} else if (APPLET_SUID(applet_no) == _BB_SUID_NEVER) {
+	} else if (applet->need_suid == _BB_SUID_NEVER) {
 		xsetgid(rgid);  /* drop all privileges */
 		xsetuid(ruid);
 	}
@@ -601,21 +536,18 @@ static void install_links(const char *busybox, int use_symbolic_links)
 		usr_sbin
 	};
 
-	int (*lf)(const char *, const char *);
+	int (*lf)(const char *, const char *) = link;
 	char *fpc;
-	unsigned i;
+	int i;
 	int rc;
 
-	lf = link;
 	if (use_symbolic_links)
 		lf = symlink;
 
-	for (i = 0; i < ARRAY_SIZE(applet_main); i++) {
+	for (i = 0; applets[i].name != NULL; i++) {
 		fpc = concat_path_file(
-				install_dir[APPLET_INSTALL_LOC(i)],
-				APPLET_NAME(i));
-		// debug: bb_error_msg("%slinking %s to busybox",
-		//		use_symbolic_links ? "sym" : "", fpc);
+				install_dir[applets[i].install_loc],
+				applets[i].name);
 		rc = lf(busybox, fpc);
 		if (rc != 0 && errno != EEXIST) {
 			bb_simple_perror_msg(fpc);
@@ -632,8 +564,8 @@ static int busybox_main(char **argv)
 {
 	if (!argv[1]) {
 		/* Called without arguments */
-		const char *a;
-		unsigned col, output_width;
+		const struct bb_applet *a;
+		int col, output_width;
  help:
 		output_width = 80;
 		if (ENABLE_FEATURE_AUTOWIDTH) {
@@ -641,39 +573,31 @@ static int busybox_main(char **argv)
 			get_terminal_width_height(0, &output_width, NULL);
 		}
 		/* leading tab and room to wrap */
-		output_width -= MAX_APPLET_NAME_LEN + 8;
+		output_width -= sizeof("start-stop-daemon, ") + 8;
 
-		dup2(1, 2);
-		full_write2_str(bb_banner); /* reuse const string... */
-		full_write2_str(" multi-call binary\n"
-		       "Copyright (C) 1998-2008 Erik Andersen, Rob Landley, Denys Vlasenko\n"
-		       "and others. Licensed under GPLv2.\n"
-		       "See source distribution for full notice.\n"
+		printf("%s multi-call binary\n", bb_banner); /* reuse const string... */
+		printf("Copyright (C) 1998-2006 Erik Andersen, Rob Landley, and others.\n"
+		       "Licensed under GPLv2. See source distribution for full notice.\n"
 		       "\n"
 		       "Usage: busybox [function] [arguments]...\n"
-		       "   or: function [arguments]...\n"
+		       "   or: [function] [arguments]...\n"
 		       "\n"
 		       "\tBusyBox is a multi-call binary that combines many common Unix\n"
 		       "\tutilities into a single executable.  Most people will create a\n"
 		       "\tlink to busybox for each function they wish to use and BusyBox\n"
 		       "\twill act like whatever it was invoked as!\n"
-		       "\n"
-		       "Currently defined functions:\n");
+		       "\nCurrently defined functions:\n");
 		col = 0;
-		a = applet_names;
-		while (*a) {
-			int len;
+		a = applets;
+		while (a->name) {
 			if (col > output_width) {
-				full_write2_str(",\n");
+				puts(",");
 				col = 0;
 			}
-			full_write2_str(col ? ", " : "\t");
-			full_write2_str(a);
-			len = strlen(a);
-			col += len + 2;
-			a += len + 1;
+			col += printf("%s%s", (col ? ", " : "\t"), a->name);
+			a++;
 		}
-		full_write2_str("\n\n");
+		puts("\n");
 		return 0;
 	}
 
@@ -702,14 +626,10 @@ static int busybox_main(char **argv)
 	 * "#!/bin/busybox"-style wrappers */
 	applet_name = bb_get_last_path_component_nostrip(argv[0]);
 	run_applet_and_exit(applet_name, argv);
-
-	/*bb_error_msg_and_die("applet not found"); - sucks in printf */
-	full_write2_str(applet_name);
-	full_write2_str(": applet not found\n");
-	xfunc_die();
+	bb_error_msg_and_die("applet not found");
 }
 
-void FAST_FUNC run_applet_no_and_exit(int applet_no, char **argv)
+void run_appletstruct_and_exit(const struct bb_applet *applet, char **argv)
 {
 	int argc = 1;
 
@@ -717,47 +637,34 @@ void FAST_FUNC run_applet_no_and_exit(int applet_no, char **argv)
 		argc++;
 
 	/* Reinit some shared global data */
+	optind = 1;
 	xfunc_error_retval = EXIT_FAILURE;
 
-	applet_name = APPLET_NAME(applet_no);
-	if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-		/* Special case. POSIX says "test --help"
-		 * should be no different from e.g. "test --foo".  */
-//TODO: just compare applet_no with APPLET_NO_test
-		if (!ENABLE_TEST || strcmp(applet_name, "test") != 0)
-			bb_show_usage();
-	}
+	applet_name = applet->name;
+	if (argc == 2 && !strcmp(argv[1], "--help"))
+		bb_show_usage();
 	if (ENABLE_FEATURE_SUID)
-		check_suid(applet_no);
-	exit(applet_main[applet_no](argc, argv));
+		check_suid(applet);
+	exit(applet->main(argc, argv));
 }
 
-void FAST_FUNC run_applet_and_exit(const char *name, char **argv)
+void run_applet_and_exit(const char *name, char **argv)
 {
-	int applet = find_applet_by_name(name);
-	if (applet >= 0)
-		run_applet_no_and_exit(applet, argv);
+	const struct bb_applet *applet = find_applet_by_name(name);
+	if (applet)
+		run_appletstruct_and_exit(applet, argv);
 	if (!strncmp(name, "busybox", 7))
 		exit(busybox_main(argv));
 }
 
-#endif /* !defined(SINGLE_APPLET_MAIN) */
-
-
 
 #if ENABLE_BUILD_LIBBUSYBOX
-int lbb_main(char **argv)
+int lbb_main(int argc, char **argv)
 #else
-int main(int argc UNUSED_PARAM, char **argv)
+int main(int argc, char **argv)
 #endif
 {
-#if defined(SINGLE_APPLET_MAIN)
-	/* Only one applet is selected by the user! */
-	/* applet_names in this case is just "applet\0\0" */
-	lbb_prepare(applet_names USE_FEATURE_INDIVIDUAL(, argv));
-	return SINGLE_APPLET_MAIN(argc, argv);
-#else
-	lbb_prepare("busybox" USE_FEATURE_INDIVIDUAL(, argv));
+	lbb_prepare("busybox", argv);
 
 #if !BB_MMU
 	/* NOMMU re-exec trick sets high-order bit in first byte of name */
@@ -774,10 +681,5 @@ int main(int argc UNUSED_PARAM, char **argv)
 	parse_config_file(); /* ...maybe, if FEATURE_SUID_CONFIG */
 
 	run_applet_and_exit(applet_name, argv);
-
-	/*bb_error_msg_and_die("applet not found"); - sucks in printf */
-	full_write2_str(applet_name);
-	full_write2_str(": applet not found\n");
-	xfunc_die();
-#endif
+	bb_error_msg_and_die("applet not found");
 }

@@ -40,7 +40,6 @@ aa:      85.1% -- replaced with aa.gz
 */
 
 #include "libbb.h"
-#include "unarchive.h"
 
 
 /* ===========================================================================
@@ -2015,7 +2014,7 @@ char* make_new_name_gzip(char *filename)
 }
 
 static
-USE_DESKTOP(long long) int pack_gzip(unpack_info_t *info UNUSED_PARAM)
+USE_DESKTOP(long long) int pack_gzip(void)
 {
 	struct stat s;
 
@@ -2026,33 +2025,15 @@ USE_DESKTOP(long long) int pack_gzip(unpack_info_t *info UNUSED_PARAM)
 	return 0;
 }
 
-/*
- * Linux kernel build uses gzip -d -n. We accept and ignore it.
- * Man page says:
- * -n --no-name
- * gzip: do not save the original file name and time stamp.
- * (The original name is always saved if the name had to be truncated.)
- * gunzip: do not restore the original file name/time even if present
- * (remove only the gzip suffix from the compressed file name).
- * This option is the default when decompressing.
- * -N --name
- * gzip: always save the original file name and time stamp (this is the default)
- * gunzip: restore the original file name and time stamp if present.
- */
-
 int gzip_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-#if ENABLE_GUNZIP
 int gzip_main(int argc, char **argv)
-#else
-int gzip_main(int argc UNUSED_PARAM, char **argv)
-#endif
 {
 	unsigned opt;
 
 	/* Must match bbunzip's constants OPT_STDOUT, OPT_FORCE! */
-	opt = getopt32(argv, "cfv" USE_GUNZIP("dt") "q123456789n");
+	opt = getopt32(argv, "cfv" USE_GUNZIP("d") "q123456789" );
 #if ENABLE_GUNZIP /* gunzip_main may not be visible... */
-	if (opt & 0x18) // -d and/or -t
+	if (opt & 0x8) // -d
 		return gunzip_main(argc, argv);
 #endif
 	option_mask32 &= 0x7; /* ignore -q, -0..9 */
@@ -2061,9 +2042,8 @@ int gzip_main(int argc UNUSED_PARAM, char **argv)
 	//if (opt & 0x4) // -v
 	argv += optind;
 
-	SET_PTR_TO_GLOBALS(xzalloc(sizeof(struct globals) + sizeof(struct globals2))
-			+ sizeof(struct globals));
-	barrier();
+	PTR_TO_GLOBALS = xzalloc(sizeof(struct globals) + sizeof(struct globals2))
+			+ sizeof(struct globals);
 	G2.l_desc.dyn_tree    = G2.dyn_ltree;
 	G2.l_desc.static_tree = G2.static_ltree;
 	G2.l_desc.extra_bits  = extra_lbits;

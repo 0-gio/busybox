@@ -6,59 +6,54 @@
  * 2. Do not use \t in messages, use real tab character.
  * 3. Start each source line with message as follows:
  *    |<7 spaces>"text with tabs"....
- * or
- *    |<5 spaces>"\ntext with tabs"....
  */
 
 #ifndef __BB_USAGE_H__
 #define __BB_USAGE_H__
 
-
-#define NOUSAGE_STR "\b"
-
-
 #define addgroup_trivial_usage \
-       "[-g GID] " USE_FEATURE_ADDUSER_TO_GROUP("[user_name] ") "group_name"
-#define addgroup_full_usage "\n\n" \
-       "Add a group " USE_FEATURE_ADDUSER_TO_GROUP("or add an user to a group") "\n" \
-     "\nOptions:" \
-     "\n	-g GID	Group id" \
+       "[-g GID]"USE_FEATURE_ADDUSER_TO_GROUP(" [user_name]")" group_name"
+#define addgroup_full_usage \
+       "Add a group to the system"USE_FEATURE_ADDUSER_TO_GROUP(" or add an user to a group") \
+       "\n\nOptions:\n" \
+       "	-g GID	Group id"
 
 #define adduser_trivial_usage \
        "[OPTIONS] user_name"
-#define adduser_full_usage "\n\n" \
-       "Add an user\n" \
-     "\nOptions:" \
-     "\n	-h DIR		Home directory" \
-     "\n	-g GECOS	GECOS field" \
-     "\n	-s SHELL	Login shell" \
-     "\n	-G GROUP	Add user to existing group" \
-     "\n	-S		Create a system user" \
-     "\n	-D		Do not assign a password" \
-     "\n	-H		Do not create home directory" \
+#define adduser_full_usage \
+       "Add a user to the system" \
+       "\n\nOptions:\n" \
+       "	-h DIR		Home directory\n" \
+       "	-g GECOS	GECOS field\n" \
+       "	-s SHELL	Login shell\n" \
+       "	-G GROUP	Add user to existing group\n" \
+       "	-S		Create a system user\n" \
+       "	-D		Do not assign a password\n" \
+       "	-H		Do not create home directory"
 
 #define adjtimex_trivial_usage \
        "[-q] [-o offset] [-f frequency] [-p timeconstant] [-t tick]"
-#define adjtimex_full_usage "\n\n" \
-       "Read and optionally set system timebase parameters. See adjtimex(2).\n" \
-     "\nOptions:" \
-     "\n	-q		Quiet" \
-     "\n	-o offset	Time offset, microseconds" \
-     "\n	-f frequency	Frequency adjust, integer kernel units (65536 is 1ppm)" \
-     "\n			(positive values make clock run faster)" \
-     "\n	-t tick		Microseconds per tick, usually 10000" \
-     "\n	-p timeconstant" \
+#define adjtimex_full_usage \
+       "Read and optionally set system timebase parameters.\n" \
+       "See adjtimex(2)." \
+       "\n\nOptions:\n" \
+       "	-q		Quiet\n" \
+       "	-o offset	Time offset, microseconds\n" \
+       "	-f frequency	Frequency adjust, integer kernel units (65536 is 1ppm)\n" \
+       "			(positive values make clock run faster)\n" \
+       "	-t tick		Microseconds per tick, usually 10000\n" \
+       "	-p timeconstant"
 
 #define ar_trivial_usage \
        "[-o] [-v] [-p] [-t] [-x] ARCHIVE FILES"
-#define ar_full_usage "\n\n" \
-       "Extract or list FILES from an ar archive\n" \
-     "\nOptions:" \
-     "\n	-o	Preserve original dates" \
-     "\n	-p	Extract to stdout" \
-     "\n	-t	List" \
-     "\n	-x	Extract" \
-     "\n	-v	Verbose" \
+#define ar_full_usage \
+       "Extract or list FILES from an ar archive" \
+       "\n\nOptions:\n" \
+       "	-o	Preserve original dates\n" \
+       "	-p	Extract to stdout\n" \
+       "	-t	List\n" \
+       "	-x	Extract\n" \
+       "	-v	Verbose"
 
 #define arp_trivial_usage \
        "\n" \
@@ -67,56 +62,53 @@
        "[-v]	[-H type] [-i if] -s hostname hw_addr [temp]\n" \
        "[-v]	[-H type] [-i if] -s hostname hw_addr [netmask nm] pub\n" \
        "[-v]	[-H type] [-i if] -Ds hostname ifa [netmask nm] pub\n"
-#define arp_full_usage "\n\n" \
-       "Manipulate ARP cache\n" \
-     "\nOptions:" \
+#define arp_full_usage \
+       "Manipulate the system ARP cache" \
+       "\n\nOptions:" \
        "\n	-a		Display (all) hosts" \
-       "\n	-s		Set new ARP entry" \
+       "\n	-s		Set a new ARP entry" \
        "\n	-d		Delete a specified entry" \
        "\n	-v		Verbose" \
        "\n	-n		Don't resolve names" \
-       "\n	-i IF		Network interface" \
+       "\n	-i if		Network interface (e.g. eth0)" \
        "\n	-D		Read <hwaddr> from given device" \
-       "\n	-A, -p AF	Protocol family" \
-       "\n	-H HWTYPE	Hardware address type" \
+       "\n	-A, -p		Protocol family" \
+       "\n	-H hwtype	Hardware address type"
 
 #define arping_trivial_usage \
-       "[-fqbDUA] [-c count] [-w timeout] [-I dev] [-s sender] target"
-#define arping_full_usage "\n\n" \
-       "Send ARP requests/replies\n" \
-     "\nOptions:" \
-     "\n	-f		Quit on first ARP reply" \
-     "\n	-q		Quiet" \
-     "\n	-b		Keep broadcasting, don't go unicast" \
-     "\n	-D		Duplicated address detection mode" \
-     "\n	-U		Unsolicited ARP mode, update your neighbors" \
-     "\n	-A		ARP answer mode, update your neighbors" \
-     "\n	-c N		Stop after sending N ARP requests" \
-     "\n	-w timeout	Time to wait for ARP reply, in seconds" \
-     "\n	-I dev		Interface to use (default eth0)" \
-     "\n	-s sender	Sender IP address" \
-     "\n	target		Target IP address" \
+       "[-fqbDUA] [-c count] [-w timeout] [-i device] [-s sender] target"
+#define arping_full_usage \
+       "Ping hosts by ARP requests/replies" \
+       "\n\nOptions:\n" \
+       "	-f		Quit on first ARP reply\n" \
+       "	-q		Quiet\n" \
+       "	-b		Keep broadcasting, don't go unicast\n" \
+       "	-D		Duplicated address detection mode\n" \
+       "	-U		Unsolicited ARP mode, update your neighbours\n" \
+       "	-A		ARP answer mode, update your neighbours\n" \
+       "	-c count	Stop after sending count ARP request packets\n" \
+       "	-w timeout	Time to wait for ARP reply, in seconds\n" \
+       "	-I device	Outgoing interface name, default is eth0\n" \
+       "	-s sender	Set specific sender IP address\n" \
+       "	target		Target IP address of ARP request"
 
-#define sh_trivial_usage NOUSAGE_STR
-#define sh_full_usage ""
-#define ash_trivial_usage NOUSAGE_STR
-#define ash_full_usage ""
-#define hush_trivial_usage NOUSAGE_STR
-#define hush_full_usage ""
-#define msh_trivial_usage NOUSAGE_STR
-#define msh_full_usage ""
+#define ash_trivial_usage \
+       "[FILE]...\n" \
+       "or: ash -c command [args]..."
+#define ash_full_usage \
+       "The ash shell (command interpreter)"
 
 #define awk_trivial_usage \
-       "[OPTION]... [program-text] [FILE...]"
-#define awk_full_usage "\n\n" \
-       "Options:" \
-     "\n	-v var=val	Set variable" \
-     "\n	-F sep		Use sep as field separator" \
-     "\n	-f file		Read program from file" \
+       "[OPTION]... [program-text] [FILE ...]"
+#define awk_full_usage \
+       "Options:\n" \
+       "	-v var=val	Set variable\n" \
+       "	-F sep		Use sep as field separator\n" \
+       "	-f file		Read program from file"
 
 #define basename_trivial_usage \
        "FILE [SUFFIX]"
-#define basename_full_usage "\n\n" \
+#define basename_full_usage \
        "Strip directory path and suffixes from FILE.\n" \
        "If specified, also remove any trailing SUFFIX."
 #define basename_example_usage \
@@ -127,141 +119,95 @@
        "$ basename /foo/bar.txt .txt\n" \
        "bar"
 
-#define fbsplash_trivial_usage \
-       "-s IMGFILE [-c] [-d DEV] [-i INIFILE] [-f CMD]"
-#define fbsplash_full_usage "\n\n" \
-       "Options:\n" \
-     "\n	-s	Image" \
-     "\n	-c	Hide cursor" \
-     "\n	-d	Framebuffer device (default /dev/fb0)" \
-     "\n	-i	Config file (var=value):" \
-     "\n			BAR_LEFT,BAR_TOP,BAR_WIDTH,BAR_HEIGHT" \
-     "\n			BAR_R,BAR_G,BAR_B" \
-     "\n	-f	Control pipe (else exit after drawing image)" \
-     "\n			commands: 'NN' (% for progress bar) or 'exit'" \
-
-#define brctl_trivial_usage \
-       "COMMAND [BRIDGE [INTERFACE]]"
-#define brctl_full_usage "\n\n" \
-       "Manage ethernet bridges.\n" \
-     "\nCommands:" \
-	USE_FEATURE_BRCTL_SHOW( \
-     "\n	show			Show a list of bridges" \
-	) \
-     "\n	addbr BRIDGE		Create BRIDGE" \
-     "\n	delbr BRIDGE		Delete BRIDGE" \
-     "\n	addif BRIDGE IFACE	Add IFACE to BRIDGE" \
-     "\n	delif BRIDGE IFACE	Delete IFACE from BRIDGE" \
-	USE_FEATURE_BRCTL_FANCY( \
-     "\n	setageing BRIDGE TIME		Set ageing time" \
-     "\n	setfd BRIDGE TIME		Set bridge forward delay" \
-     "\n	sethello BRIDGE TIME		Set hello time" \
-     "\n	setmaxage BRIDGE TIME		Set max message age" \
-     "\n	setpathcost BRIDGE COST		Set path cost" \
-     "\n	setportprio BRIDGE PRIO		Set port priority" \
-     "\n	setbridgeprio BRIDGE PRIO	Set bridge priority" \
-     "\n	stp BRIDGE [1|0]		STP on/off" \
-	) \
-
 #define bunzip2_trivial_usage \
        "[OPTION]... [FILE]"
-#define bunzip2_full_usage "\n\n" \
-       "Uncompress FILE (or standard input if FILE is '-' or omitted)\n" \
-     "\nOptions:" \
-     "\n	-c	Write to standard output" \
-     "\n	-f	Force" \
+#define bunzip2_full_usage \
+       "Uncompress FILE (or standard input if FILE is '-' or omitted)" \
+       "\n\nOptions:\n" \
+       "	-c	Write output to standard output\n" \
+       "	-f	Force"
 
 #define bzip2_trivial_usage \
        "[OPTION]... [FILE]..."
-#define bzip2_full_usage "\n\n" \
+#define bzip2_full_usage \
        "Compress FILE(s) with bzip2 algorithm.\n" \
-       "When FILE is '-' or unspecified, reads standard input. Implies -c.\n" \
-     "\nOptions:" \
-     "\n	-c	Write to standard output" \
-     "\n	-d	Decompress" \
-     "\n	-f	Force" \
-     "\n	-1..-9	Compression level" \
+       "When FILE is '-' or unspecified, reads standard input. Implies -c." \
+       "\n\nOptions:" \
+       "\n	-c	Write output to standard output instead of FILE.bz2" \
+       "\n	-d	Decompress" \
+       "\n	-f	Force" \
+       "\n	-1..-9	Compression level"
 
 #define busybox_notes_usage \
        "Hello world!\n"
 
 #define bzcat_trivial_usage \
        "FILE"
-#define bzcat_full_usage "\n\n" \
+#define bzcat_full_usage \
        "Uncompress to stdout"
 
 #define unlzma_trivial_usage \
        "[OPTION]... [FILE]"
-#define unlzma_full_usage "\n\n" \
-       "Uncompress FILE (or standard input if FILE is '-' or omitted)\n" \
-     "\nOptions:" \
-     "\n	-c	Write to standard output" \
-     "\n	-f	Force" \
+#define unlzma_full_usage \
+       "Uncompress FILE (or standard input if FILE is '-' or omitted)" \
+       "\n\nOptions:\n" \
+       "	-c	Write output to standard output\n" \
+       "	-f	Force"
 
 #define lzmacat_trivial_usage \
        "FILE"
-#define lzmacat_full_usage "\n\n" \
+#define lzmacat_full_usage \
        "Uncompress to stdout"
 
 #define cal_trivial_usage \
        "[-jy] [[month] year]"
-#define cal_full_usage "\n\n" \
-       "Display a calendar\n" \
-     "\nOptions:" \
-     "\n	-j	Use julian dates" \
-     "\n	-y	Display the entire year" \
+#define cal_full_usage \
+       "Display a calendar" \
+       "\n\nOptions:" \
+       "\n	-j	Use julian dates" \
+       "\n	-y	Display the entire year"
 
 #define cat_trivial_usage \
        "[-u] [FILE]..."
-#define cat_full_usage "\n\n" \
-       "Concatenate FILE(s) and print them to stdout\n" \
-     "\nOptions:" \
-     "\n	-u	Use unbuffered i/o (ignored)" \
-
+#define cat_full_usage \
+       "Concatenate FILE(s) and print them to stdout" \
+       "\n\nOptions:" \
+       "\n	-u	Use unbuffered i/o (ignored)"
 #define cat_example_usage \
        "$ cat /proc/uptime\n" \
        "110716.72 17.67"
 
 #define catv_trivial_usage \
        "[-etv] [FILE]..."
-#define catv_full_usage "\n\n" \
-       "Display nonprinting characters as ^x or M-x\n" \
-     "\nOptions:" \
-     "\n	-e	End each line with $" \
-     "\n	-t	Show tabs as ^I" \
-     "\n	-v	Don't use ^x or M-x escapes" \
-
-#define chat_trivial_usage \
-       "EXPECT [SEND [EXPECT [SEND...]]]"
-#define chat_full_usage "\n\n" \
-       "Useful for interacting with a modem connected to stdin/stdout.\n" \
-       "A script consists of one or more \"expect-send\" pairs of strings,\n" \
-       "each pair is a pair of arguments. Example:\n" \
-       "chat '' ATZ OK ATD123456 CONNECT '' ogin: pppuser word: ppppass '~'" \
-
+#define catv_full_usage \
+       "Display nonprinting characters as ^x or M-x" \
+       "\n\nOptions:\n" \
+       "	-e	End each line with $\n" \
+       "	-t	Show tabs as ^I\n" \
+       "	-v	Don't use ^x or M-x escapes"
 #define chattr_trivial_usage \
        "[-R] [-+=AacDdijsStTu] [-v version] files..."
-#define chattr_full_usage "\n\n" \
-       "Change file attributes on an ext2 fs\n" \
-     "\nModifiers:" \
-     "\n	-	Remove attributes" \
-     "\n	+	Add attributes" \
-     "\n	=	Set attributes" \
-     "\nAttributes:" \
-     "\n	A	Don't track atime" \
-     "\n	a	Append mode only" \
-     "\n	c	Enable compress" \
-     "\n	D	Write dir contents synchronously" \
-     "\n	d	Do not backup with dump" \
-     "\n	i	Cannot be modified (immutable)" \
-     "\n	j	Write all data to journal first" \
-     "\n	s	Zero disk storage when deleted" \
-     "\n	S	Write file contents synchronously" \
-     "\n	t	Disable tail-merging of partial blocks with other files" \
-     "\n	u	Allow file to be undeleted" \
-     "\nOptions:" \
-     "\n	-R	Recursively list subdirectories" \
-     "\n	-v	Set the file's version/generation number" \
+#define chattr_full_usage \
+       "Change file attributes on an ext2 fs\n\n" \
+       "Modifiers:\n" \
+       "	-	Remove attributes\n" \
+       "	+	Add attributes\n" \
+       "	=	Set attributes\n" \
+       "Attributes:\n" \
+       "	A	Don't track atime\n" \
+       "	a	Append mode only\n" \
+       "	c	Enable compress\n" \
+       "	D	Write dir contents synchronously\n" \
+       "	d	Do not backup with dump\n" \
+       "	i	Cannot be modified (immutable)\n" \
+       "	j	Write all data to journal first\n" \
+       "	s	Zero disk storage when deleted\n" \
+       "	S	Write file contents synchronously\n" \
+       "	t	Disable tail-merging of partial blocks with other files\n" \
+       "	u	Allow file to be undeleted\n" \
+       "Options:\n" \
+       "	-R	Recursively list subdirectories\n" \
+       "	-v	Set the file's version/generation number"
 
 #define chcon_trivial_usage \
        "[OPTIONS] CONTEXT FILE..." \
@@ -269,43 +215,44 @@
 	USE_FEATURE_CHCON_LONG_OPTIONS( \
        "\n	chcon [OPTIONS] --reference=RFILE FILE..." \
 	)
-#define chcon_full_usage "\n\n" \
+#define chcon_full_usage \
        "Change the security context of each FILE to CONTEXT\n" \
 	USE_FEATURE_CHCON_LONG_OPTIONS( \
-     "\n	-v,--verbose		Verbose" \
-     "\n	-c,--changes		Report changes made" \
-     "\n	-h,--no-dereference	Affect symlinks instead of their targets" \
-     "\n	-f,--silent,--quiet	Suppress most error messages" \
-     "\n	--reference=RFILE	Use RFILE's group instead of using a CONTEXT value" \
-     "\n	-u,--user=USER		Set user/role/type/range in the target" \
-     "\n	-r,--role=ROLE		security context" \
-     "\n	-t,--type=TYPE" \
-     "\n	-l,--range=RANGE" \
-     "\n	-R,--recursive		Recurse subdirectories" \
+       "\n	-v,--verbose		Verbose" \
+       "\n	-c,--changes		Report changes made" \
+       "\n	-h,--no-dereference	Affect symlinks instead of their targets" \
+       "\n	-f,--silent,--quiet	Suppress most error messages" \
+       "\n	--reference=RFILE	Use RFILE's group instead of using a CONTEXT value" \
+       "\n	-u,--user=USER		Set user USER in the target security context" \
+       "\n	-r,--role=ROLE		Set role ROLE in the target security context" \
+       "\n	-t,--type=TYPE		Set type TYPE in the target security context" \
+       "\n	-l,--range=RANGE	Set range RANGE in the target security context" \
+       "\n	-R,--recursive		Recurse subdirectories" \
 	) \
 	SKIP_FEATURE_CHCON_LONG_OPTIONS( \
-     "\n	-v	Verbose" \
-     "\n	-c	Report changes made" \
-     "\n	-h	Affect symlinks instead of their targets" \
-     "\n	-f	Suppress most error messages" \
-     "\n	-u USER	Set user/role/type/range in the target security context" \
-     "\n	-r ROLE" \
-     "\n	-t TYPE" \
-     "\n	-l RNG" \
-     "\n	-R	Recurse subdirectories" \
+       "\n	-v	Verbose" \
+       "\n	-c	Report changes made" \
+       "\n	-h	Affect symlinks instead of their targets" \
+       "\n	-f	Suppress most error messages" \
+       "\n	-u USER	Set user USER in the target security context" \
+       "\n	-r ROLE	Set role ROLE in the target security context" \
+       "\n	-t TYPE	Set type TYPE in the target security context" \
+       "\n	-l RNG	Set range RNE in the target security context" \
+       "\n	-R	Recurse subdirectories" \
 	)
+
 
 #define chmod_trivial_usage \
        "[-R"USE_DESKTOP("cvf")"] MODE[,MODE]... FILE..."
-#define chmod_full_usage "\n\n" \
+#define chmod_full_usage \
        "Each MODE is one or more of the letters ugoa, one of the\n" \
-       "symbols +-= and one or more of the letters rwxst\n" \
-     "\nOptions:" \
-     "\n	-R	Recurse directories" \
+       "symbols +-= and one or more of the letters rwxst" \
+       "\n\nOptions:" \
+       "\n	-R	Recurse directories" \
 	USE_DESKTOP( \
-     "\n	-c	List changed files" \
-     "\n	-v	List all files" \
-     "\n	-f	Hide errors" \
+       "\n	-c	List changed files" \
+       "\n	-v	List all files" \
+       "\n	-f	Hide errors" \
 	)
 #define chmod_example_usage \
        "$ ls -l /tmp/foo\n" \
@@ -319,18 +266,18 @@
 
 #define chgrp_trivial_usage \
        "[-RhLHP"USE_DESKTOP("cvf")"]... GROUP FILE..."
-#define chgrp_full_usage "\n\n" \
-       "Change the group membership of each FILE to GROUP\n" \
-     "\nOptions:" \
-     "\n	-R	Recurse directories" \
-     "\n	-h	Affect symlinks instead of symlink targets" \
-     "\n	-L	Traverse all symlinks to directories" \
-     "\n	-H	Traverse symlinks on command line only" \
-     "\n	-P	Do not traverse symlinks (default)" \
+#define chgrp_full_usage \
+       "Change the group membership of each FILE to GROUP" \
+       "\n\nOptions:" \
+       "\n	-R	Recurse directories" \
+       "\n	-h	Affect symlinks instead of symlink targets" \
+       "\n	-L	Traverse all symlinks to directories" \
+       "\n	-H	Traverse symlinks on command line only" \
+       "\n	-P	Do not traverse symlinks (default)" \
 	USE_DESKTOP( \
-     "\n	-c	List changed files" \
-     "\n	-v	Verbose" \
-     "\n	-f	Hide errors" \
+       "\n	-c	List changed files" \
+       "\n	-v	Verbose" \
+       "\n	-f	Hide errors" \
 	)
 #define chgrp_example_usage \
        "$ ls -l /tmp/foo\n" \
@@ -341,18 +288,18 @@
 
 #define chown_trivial_usage \
        "[-RhLHP"USE_DESKTOP("cvf")"]... OWNER[<.|:>[GROUP]] FILE..."
-#define chown_full_usage "\n\n" \
-       "Change the owner and/or group of each FILE to OWNER and/or GROUP\n" \
-     "\nOptions:" \
-     "\n	-R	Recurse directories" \
-     "\n	-h	Affect symlinks instead of symlink targets" \
-     "\n	-L	Traverse all symlinks to directories" \
-     "\n	-H	Traverse symlinks on command line only" \
-     "\n	-P	Do not traverse symlinks (default)" \
+#define chown_full_usage \
+       "Change the owner and/or group of each FILE to OWNER and/or GROUP" \
+       "\n\nOptions:" \
+       "\n	-R	Recurse directories" \
+       "\n	-h	Affect symlinks instead of symlink targets" \
+       "\n	-L	Traverse all symlinks to directories" \
+       "\n	-H	Traverse symlinks on command line only" \
+       "\n	-P	Do not traverse symlinks (default)" \
 	USE_DESKTOP( \
-     "\n	-c	List changed files" \
-     "\n	-v	List all files" \
-     "\n	-f	Hide errors" \
+       "\n	-c	List changed files" \
+       "\n	-v	List all files" \
+       "\n	-f	Hide errors" \
 	)
 #define chown_example_usage \
        "$ ls -l /tmp/foo\n" \
@@ -365,69 +312,73 @@
        "-r--r--r--    1 root     root            0 Apr 12 18:25 /tmp/foo\n"
 
 #define chpst_trivial_usage \
-       "[-vP012] [-u USER[:GRP]] [-U USER[:GRP]] [-e DIR]\n" \
-       "	[-/ DIR] [-n NICE] [-m BYTES] [-d BYTES] [-o N]\n" \
-       "	[-p N] [-f BYTES] [-c BYTES] PROG ARGS"
-#define chpst_full_usage "\n\n" \
-       "Change the process state and run PROG\n" \
-     "\nOptions:" \
-     "\n	-u USER[:GRP]	Set uid and gid" \
-     "\n	-U USER[:GRP]	Set $UID and $GID in environment" \
-     "\n	-e DIR		Set environment variables as specified by files" \
-     "\n			in DIR: file=1st_line_of_file" \
-     "\n	-/ DIR		Chroot to DIR" \
-     "\n	-n NICE		Add NICE to nice value" \
-     "\n	-m BYTES	Same as -d BYTES -s BYTES -l BYTES" \
-     "\n	-d BYTES	Limit data segment" \
-     "\n	-o N		Limit number of open files per process" \
-     "\n	-p N		Limit number of processes per uid" \
-     "\n	-f BYTES	Limit output file sizes" \
-     "\n	-c BYTES	Limit core file size" \
-     "\n	-v		Verbose" \
-     "\n	-P		Create new process group" \
-     "\n	-0		Close standard input" \
-     "\n	-1		Close standard output" \
-     "\n	-2		Close standard error" \
-
+       "[-vP012] [-u user[:group]] [-U user[:group]] [-e dir] " \
+       "[-/ dir] [-n nice] [-m bytes] [-d bytes] [-o files] " \
+       "[-p processes] [-f bytes] [-c bytes] prog args"
+#define chpst_full_usage \
+       "Change the process state and run specified program" \
+       "\n\nOptions:\n" \
+       "	-u user[:grp]	Set uid and gid\n" \
+       "	-U user[:grp]	Set environment variables UID and GID\n" \
+       "	-e dir		Set environment variables as specified by files\n" \
+       "			in the directory: file=1st_line_of_file\n" \
+       "	-/ dir		Chroot to dir\n" \
+       "	-n inc		Add inc to nice value\n" \
+       "	-m bytes	Limit data segment, stack segment, locked physical pages,\n" \
+       "			and total of all segment per process to bytes bytes each\n" \
+       "	-d bytes	Limit data segment\n" \
+       "	-o n		Limit the number of open file descriptors per process to n\n" \
+       "	-p n		Limit number of processes per uid to n\n" \
+       "	-f bytes	Limit output file size to bytes bytes\n" \
+       "	-c bytes	Limit core file size to bytes bytes\n" \
+       "	-v		Verbose\n" \
+       "	-P		Run prog in a new process group\n" \
+       "	-0		Close standard input\n" \
+       "	-1		Close standard output\n" \
+       "	-2		Close standard error"
 #define setuidgid_trivial_usage \
        "account prog args"
-#define setuidgid_full_usage "\n\n" \
+#define setuidgid_full_usage \
        "Set uid and gid to account's uid and gid, removing all supplementary\n" \
-       "groups and run PROG"
+       "groups, then run prog"
 #define envuidgid_trivial_usage \
        "account prog args"
-#define envuidgid_full_usage "\n\n" \
-       "Set $UID to account's uid and $GID to account's gid and run PROG"
+#define envuidgid_full_usage \
+       "Set $UID to account's uid and $GID to account's gid, then run prog"
 #define envdir_trivial_usage \
        "dir prog args"
-#define envdir_full_usage "\n\n" \
+#define envdir_full_usage \
        "Set various environment variables as specified by files\n" \
-       "in the directory dir and run PROG"
+       "in the directory dir, then run prog"
 #define softlimit_trivial_usage \
-       "[-a BYTES] [-m BYTES] [-d BYTES] [-s BYTES] [-l BYTES]\n" \
-       "	[-f BYTES] [-c BYTES] [-r BYTES] [-o N] [-p N] [-t N]\n" \
-       "	PROG ARGS"
-#define softlimit_full_usage "\n\n" \
-       "Set soft resource limits, then run PROG\n" \
-     "\nOptions:" \
-     "\n	-a BYTES	Limit total size of all segments" \
-     "\n	-m BYTES	Same as -d BYTES -s BYTES -l BYTES -a BYTES" \
-     "\n	-d BYTES	Limit data segment" \
-     "\n	-s BYTES	Limit stack segment" \
-     "\n	-l BYTES	Limit locked memory size" \
-     "\n	-o N		Limit number of open files per process" \
-     "\n	-p N		Limit number of processes per uid" \
-     "\nOptions controlling file sizes:" \
-     "\n	-f BYTES	Limit output file sizes" \
-     "\n	-c BYTES	Limit core file size" \
-     "\nEfficiency opts:" \
-     "\n	-r BYTES	Limit resident set size" \
-     "\n	-t N		Limit CPU time, process receives" \
-     "\n			a SIGXCPU after N seconds" \
+       "[-a allbytes] [-c corebytes] [-d databytes] [-f filebytes] " \
+       "[-l lockbytes] [-m membytes] [-o openfiles] [-p processes] " \
+       "[-r residentbytes] [-s stackbytes] [-t cpusecs] prog args"
+#define softlimit_full_usage \
+       "Set soft resource limits, then run prog" \
+       "\n\nOptions:\n" \
+       "	-m n	Same as -d n -s n -l n -a n\n" \
+       "	-d n	Limit the data segment per process to n bytes\n" \
+       "	-s n	Limit the stack segment per process to n bytes\n" \
+       "	-l n	Limit the locked physical pages per process to n bytes\n" \
+       "	-a n	Limit the total of all segments per process to n bytes\n" \
+       "	-o n	Limit the number of open file descriptors per process to n\n" \
+       "	-p n	Limit the number of processes per uid to n\n" \
+       "Options controlling file sizes:\n" \
+       "	-f n	Limit output file sizes to n bytes\n" \
+       "	-c n	Limit core file sizes to n bytes\n" \
+       "Efficiency opts:\n" \
+       "	-r n	Limit the resident set size to n bytes. This limit is not\n" \
+       "		enforced unless physical memory is full\n" \
+       "	-t n	Limit the CPU time to n seconds. This limit is not enforced\n" \
+       "		except that the process receives a SIGXCPU signal after n seconds\n" \
+       "\n" \
+       "Some options may have no effect on some operating systems\n" \
+       "n may be =, indicating that soft limit should be set equal to hard limit"
 
 #define chroot_trivial_usage \
        "NEWROOT [COMMAND...]"
-#define chroot_full_usage "\n\n" \
+#define chroot_full_usage \
        "Run COMMAND with root directory set to NEWROOT"
 #define chroot_example_usage \
        "$ ls -l /bin/ls\n" \
@@ -439,58 +390,58 @@
 
 #define chvt_trivial_usage \
        "N"
-#define chvt_full_usage "\n\n" \
+#define chvt_full_usage \
        "Change the foreground virtual terminal to /dev/ttyN"
 
 #define cksum_trivial_usage \
        "FILES..."
-#define cksum_full_usage "\n\n" \
+#define cksum_full_usage \
        "Calculate the CRC32 checksums of FILES"
 
 #define clear_trivial_usage \
        ""
-#define clear_full_usage "\n\n" \
+#define clear_full_usage \
        "Clear screen"
 
 #define cmp_trivial_usage \
        "[-l] [-s] FILE1 [FILE2" USE_DESKTOP(" [SKIP1 [SKIP2]") "]]"
-#define cmp_full_usage "\n\n" \
-       "Compares FILE1 vs stdin if FILE2 is not specified\n" \
-     "\nOptions:" \
-     "\n	-l	Write the byte numbers (decimal) and values (octal)" \
-     "\n		for all differing bytes" \
-     "\n	-s	Quiet" \
+#define cmp_full_usage \
+       "Compares FILE1 vs stdin if FILE2 is not specified" \
+       "\n\nOptions:\n" \
+       "	-l	Write the byte numbers (decimal) and values (octal)\n" \
+       "		for all differing bytes\n" \
+       "	-s	Quiet"
 
 #define comm_trivial_usage \
        "[-123] FILE1 FILE2"
-#define comm_full_usage "\n\n" \
-       "Compare FILE1 to FILE2, or to stdin if - is specified\n" \
-     "\nOptions:" \
-     "\n	-1	Suppress lines unique to FILE1" \
-     "\n	-2	Suppress lines unique to FILE2" \
-     "\n	-3	Suppress lines common to both files" \
+#define comm_full_usage \
+       "Compare FILE1 to FILE2, or to stdin if - is specified" \
+       "\n\nOptions:\n" \
+       "	-1	Suppress lines unique to FILE1\n" \
+       "	-2	Suppress lines unique to FILE2\n" \
+       "	-3	Suppress lines common to both files"
 
 #define bbconfig_trivial_usage \
        ""
-#define bbconfig_full_usage "\n\n" \
+#define bbconfig_full_usage \
        "Print the config file which built busybox"
 
 #define bbsh_trivial_usage \
        "[FILE]...\n" \
        "or: bbsh -c command [args]..."
-#define bbsh_full_usage "\n\n" \
+#define bbsh_full_usage \
        "The bbsh shell (command interpreter)"
 
 #define chrt_trivial_usage \
        "[OPTION]... [prio] [pid | command [arg]...]"
-#define chrt_full_usage "\n\n" \
-       "Manipulate real-time attributes of a process\n" \
-     "\nOptions:" \
-     "\n	-p	Operate on pid" \
-     "\n	-r	Set scheduling policy to SCHED_RR" \
-     "\n	-f	Set scheduling policy to SCHED_FIFO" \
-     "\n	-o	Set scheduling policy to SCHED_OTHER" \
-     "\n	-m	Show min and max priorities" \
+#define chrt_full_usage \
+       "manipulate real-time attributes of a process" \
+       "\n\nOptions:\n" \
+       "	-p	operate on pid\n" \
+       "	-r	set scheduling policy to SCHED_RR\n" \
+       "	-f	set scheduling policy to SCHED_FIFO\n" \
+       "	-o	set scheduling policy to SCHED_OTHER\n" \
+       "	-m	show min and max priorities"
 
 #define chrt_example_usage \
        "$ chrt -r 4 sleep 900; x=$!\n" \
@@ -499,87 +450,76 @@
 
 #define cp_trivial_usage \
        "[OPTION]... SOURCE DEST"
-#define cp_full_usage "\n\n" \
-       "Copy SOURCE to DEST, or multiple SOURCE(s) to DIRECTORY\n" \
-     "\nOptions:" \
-     "\n	-a	Same as -dpR" \
+#define cp_full_usage \
+       "Copy SOURCE to DEST, or multiple SOURCE(s) to DIRECTORY" \
+       "\n\nOptions:" \
+       "\n	-a	Same as -dpR" \
 	USE_SELINUX( \
-     "\n	-c	Preserve security context" \
+       "\n	-c	Preserves security context" \
 	) \
-     "\n	-d,-P	Preserve links" \
-     "\n	-H,-L	Dereference all symlinks (default)" \
-     "\n	-p	Preserve file attributes if possible" \
-     "\n	-f	Force overwrite" \
-     "\n	-i	Prompt before overwrite" \
-     "\n	-R,-r	Recurse directories" \
-     "\n	-l,-s	Create (sym)links" \
+       "\n	-d,-P	Preserve links" \
+       "\n	-H,-L	Dereference all symlinks (default)" \
+       "\n	-p	Preserve file attributes if possible" \
+       "\n	-f	Force overwrite" \
+       "\n	-i	Prompt before overwrite" \
+       "\n	-R,-r	Recurse directories" \
+       "\n	-l,-s	Create (sym)links"
 
 #define cpio_trivial_usage \
-       "-[dim" USE_FEATURE_CPIO_O("o") "tuv][F cpiofile]" \
-       USE_FEATURE_CPIO_O( "[H newc]" )
-#define cpio_full_usage "\n\n" \
-       "Extract or list files from a cpio archive" \
-	USE_FEATURE_CPIO_O( ", or create a cpio archive" ) \
-     "\n" \
-       "Main operation mode:" \
-     "\n	d	Make leading directories" \
-     "\n	i	Extract" \
-     "\n	m	Preserve mtime" \
-	USE_FEATURE_CPIO_O( \
-     "\n	o	Create" \
-     "\n	H newc	Define format" \
-	) \
-     "\n	t	List" \
-     "\n	v	Verbose" \
-     "\n	u	Unconditional overwrite" \
-     "\n	F	Input from file" \
+       "-[dimtuv][F cpiofile]"
+#define cpio_full_usage \
+       "Extract or list files from a cpio archive\n" \
+       "Main operation mode:\n" \
+       "	d	Make leading directories\n" \
+       "	i	Extract\n" \
+       "	m	Preserve mtime\n" \
+       "	t	List\n" \
+       "	v	Verbose\n" \
+       "	u	Unconditional overwrite\n" \
+       "	F	Input from file"
 
 #define crond_trivial_usage \
-       "-fbS -l N " USE_FEATURE_CROND_D("-d N ") "-L LOGFILE -c DIR"
-#define crond_full_usage "\n\n" \
-       "	-f	Foreground" \
-     "\n	-b	Background (default)" \
-     "\n	-S	Log to syslog (default)" \
-     "\n	-l	Set log level. 0 is the most verbose, default 8" \
-	USE_FEATURE_CROND_D( \
-     "\n	-d	Set log level, log to stderr" \
-	) \
-     "\n	-L	Log to file" \
-     "\n	-c	Working dir" \
+       "-d[#] -c crondir -f -b"
+#define crond_full_usage \
+       "	-d [#] -l [#] -S -L logfile -f -b -c dir\n" \
+       "	-d num	Debug level\n" \
+       "	-l num	Log level (8 - default)\n" \
+       "	-S	Log to syslog (default)\n" \
+       "	-L file	Log to file\n" \
+       "	-f	Run in foreground\n" \
+       "	-b	Run in background (default)\n" \
+       "	-c dir	Working dir"
 
 #define crontab_trivial_usage \
-       "[-c DIR] [-u USER] [-ler]|[FILE]"
-#define crontab_full_usage "\n\n" \
-       "	-c	Crontab directory" \
-     "\n	-u	User" \
-     "\n	-l	List crontab" \
-     "\n	-e	Edit crontab" \
-     "\n	-r	Delete crontab" \
-     "\n	FILE	Replace crontab by FILE ('-': stdin)" \
+       "[-c dir] {file|-}|[-u|-l|-e|-d user]"
+#define crontab_full_usage \
+       "	file [opts]	Replace crontab from file\n" \
+       "	- [opts]	Replace crontab from stdin\n" \
+       "	-u user		User\n" \
+       "	-l [user]	List crontab for user\n" \
+       "	-e [user]	Edit crontab for user\n" \
+       "	-d [user]	Delete crontab for user\n" \
+       "	-c dir		Crontab directory"
 
 #define cryptpw_trivial_usage \
        "[-a des|md5] [string]"
-#define cryptpw_full_usage "\n\n" \
-       "Output crypted string.\n" \
-       "If string isn't supplied on cmdline, read it from stdin.\n" \
-     "\nOptions:" \
-     "\n	-a	Algorithm to use (default: md5)" \
-
-#define cttyhack_trivial_usage NOUSAGE_STR
-#define cttyhack_full_usage ""
+#define cryptpw_full_usage \
+       "Outputs crypted string.\n" \
+       "If string isn't supplied on cmdline, reads it from stdin.\n" \
+       "\nOptions:" \
+       "\n	-a	Algorithm to use (default: md5)"
 
 #define cut_trivial_usage \
        "[OPTION]... [FILE]..."
-#define cut_full_usage "\n\n" \
-       "Print selected fields from each input FILE to standard output\n" \
-     "\nOptions:" \
-     "\n	-b LIST	Output only bytes from LIST" \
-     "\n	-c LIST	Output only characters from LIST" \
-     "\n	-d CHAR	Use CHAR instead of tab as the field delimiter" \
-     "\n	-s	Output only the lines containing delimiter" \
-     "\n	-f N	Print only these fields" \
-     "\n	-n	Ignored" \
-
+#define cut_full_usage \
+       "Print selected fields from each input FILE to standard output" \
+       "\n\nOptions:\n" \
+       "	-b LIST	Output only bytes from LIST\n" \
+       "	-c LIST	Output only characters from LIST\n" \
+       "	-d CHAR	Use CHAR instead of tab as the field delimiter\n" \
+       "	-s	Output only the lines containing delimiter\n" \
+       "	-f N	Print only these fields\n" \
+       "	-n	Ignored"
 #define cut_example_usage \
        "$ echo \"Hello world\" | cut -f 1 -d ' '\n" \
        "Hello\n" \
@@ -587,45 +527,38 @@
        "world\n"
 
 #define date_trivial_usage \
-       "[OPTION]... [+FMT] [TIME]"
-#define date_full_usage "\n\n" \
-       "Display time (using +FMT), or set time\n" \
-     "\nOptions:" \
-     "\n	-u		Work in UTC (don't convert to local time)" \
-     "\n	-R		Output RFC-822 compliant date string" \
+       "[OPTION]... [MMDDhhmm[[CC]YY][.ss]] [+FORMAT]"
+#define date_full_usage \
+       "Display current time in the given FORMAT, or set system date" \
+       "\n\nOptions:\n" \
+       "	-R		Outputs RFC-822 compliant date string\n" \
+       "	-d STRING	Displays time described by STRING, not 'now'\n" \
 	USE_FEATURE_DATE_ISOFMT( \
-     "\n	-I[SPEC]	Output ISO-8601 compliant date string" \
-     "\n			SPEC='date' (default) for date only," \
-     "\n			'hours', 'minutes', or 'seconds' for date and" \
-     "\n			time to the indicated precision" \
+       "	-I[TIMESPEC]	Outputs an ISO-8601 compliant date/time string\n" \
+       "			TIMESPEC='date' (or missing) for date only,\n" \
+       "			'hours', 'minutes', or 'seconds' for date and\n" \
+       "			time to the indicated precision\n" \
+       "	-D hint		Use 'hint' as date format, via strptime()\n" \
 	) \
-     "\n	-d TIME		Display TIME, not 'now'" \
-     "\n	-r FILE		Display last modification time of FILE" \
-     "\n	[-s] TIME	Set time to TIME" \
-	USE_FEATURE_DATE_ISOFMT( \
-     "\n	-D FMT		Use FMT for str->date conversion" \
-	) \
-     "\n" \
-     "\nRecognized formats for TIME:" \
-     "\n	hh:mm[:ss]" \
-     "\n	[YYYY.]MM.DD-hh:mm[:ss]" \
-     "\n	YYYY-MM-DD hh:mm[:ss]" \
-     "\n	MMDDhhmm[[YY]YY][.ss]" \
-
+       "	-s STRING	Sets time described by STRING\n" \
+       "	-r FILE		Displays the last modification time of FILE\n" \
+       "	-u		Prints or sets Coordinated Universal Time"
 #define date_example_usage \
        "$ date\n" \
        "Wed Apr 12 18:52:41 MDT 2000\n"
 
 #define dc_trivial_usage \
-       "expression..."
-#define dc_full_usage "\n\n" \
-       "Tiny RPN calculator. Operations:\n" \
-       "+, add, -, sub, *, mul, /, div, %, mod, **, exp, and, or, not, eor,\n" \
-       "p - print top of the stack (without altering the stack),\n" \
-       "f - print entire stack, o - pop the value and set output radix\n" \
-       "(value must be 10 or 16).\n" \
-       "Examples: 'dc 2 2 add' -> 4, 'dc 8 8 * 2 2 + /' -> 16.\n" \
-
+       "expression ..."
+#define dc_full_usage \
+       "This is a Tiny RPN calculator that understands the\n" \
+       "following operations: +, add, -, sub, *, mul, /, div, %, mod, " \
+       "**, exp, and, or, not, eor.\n" \
+       "For example: 'dc 2 2 add' -> 4, and 'dc 8 8 \\* 2 2 + /' -> 16." \
+       "\n\nOptions:\n" \
+       "p - Prints the value on the top of the stack, without altering the stack\n" \
+       "f - Prints the entire contents of the stack without altering anything\n" \
+       "o - Pops the value off the top of the stack and uses it to set the output radix\n" \
+       "    Only 10 and 16 are supported"
 #define dc_example_usage \
        "$ dc 2 2 + p\n" \
        "4\n" \
@@ -640,32 +573,27 @@
 
 #define dd_trivial_usage \
        "[if=FILE] [of=FILE] " USE_FEATURE_DD_IBS_OBS("[ibs=N] [obs=N] ") "[bs=N] [count=N] [skip=N]\n" \
-       "	[seek=N]" USE_FEATURE_DD_IBS_OBS(" [conv=notrunc|noerror|sync|fsync]")
-#define dd_full_usage "\n\n" \
-       "Copy a file with converting and formatting\n" \
-     "\nOptions:" \
-     "\n	if=FILE		Read from FILE instead of stdin" \
-     "\n	of=FILE		Write to FILE instead of stdout" \
-     "\n	bs=N		Read and write N bytes at a time" \
+       "	[seek=N]" USE_FEATURE_DD_IBS_OBS(" [conv=notrunc|noerror|sync]")
+#define dd_full_usage \
+       "Copy a file with converting and formatting" \
+       "\n\nOptions:\n" \
+       "	if=FILE		Read from FILE instead of stdin\n" \
+       "	of=FILE		Write to FILE instead of stdout\n" \
+       "	bs=N		Read and write N bytes at a time\n" \
 	USE_FEATURE_DD_IBS_OBS( \
-     "\n	ibs=N		Read N bytes at a time" \
-	) \
+       "	ibs=N		Read N bytes at a time\n") \
 	USE_FEATURE_DD_IBS_OBS( \
-     "\n	obs=N		Write N bytes at a time" \
-	) \
-     "\n	count=N		Copy only N input blocks" \
-     "\n	skip=N		Skip N input blocks" \
-     "\n	seek=N		Skip N output blocks" \
+       "	obs=N		Write N bytes at a time\n") \
+       "	count=N		Copy only N input blocks\n" \
+       "	skip=N		Skip N input blocks\n" \
+       "	seek=N		Skip N output blocks\n" \
 	USE_FEATURE_DD_IBS_OBS( \
-     "\n	conv=notrunc	Don't truncate output file" \
-     "\n	conv=noerror	Continue after read errors" \
-     "\n	conv=sync	Pad blocks with zeros" \
-     "\n	conv=fsync	Physically write data out before finishing" \
-	) \
-     "\n" \
-     "\nNumbers may be suffixed by c (x1), w (x2), b (x512), kD (x1000), k (x1024)," \
-     "\nMD (x1000000), M (x1048576), GD (x1000000000) or G (x1073741824)" \
-
+       "	conv=notrunc	Don't truncate output file\n" \
+       "	conv=noerror	Continue after read errors\n" \
+       "	conv=sync	Pad blocks with zeros\n") \
+       "\n" \
+       "Numbers may be suffixed by c (x1), w (x2), b (x512), kD (x1000), k (x1024),\n" \
+       "MD (x1000000), M (x1048576), GD (x1000000000) or G (x1073741824)"
 #define dd_example_usage \
        "$ dd if=/dev/zero of=/dev/ram1 bs=1M count=4\n" \
        "4+0 records in\n" \
@@ -673,112 +601,90 @@
 
 #define deallocvt_trivial_usage \
        "[N]"
-#define deallocvt_full_usage "\n\n" \
+#define deallocvt_full_usage \
        "Deallocate unused virtual terminal /dev/ttyN"
 
 #define delgroup_trivial_usage \
 	USE_FEATURE_DEL_USER_FROM_GROUP("[USER] ")"GROUP"
-#define delgroup_full_usage "\n\n" \
+#define delgroup_full_usage \
        "Delete group GROUP from the system" \
 	USE_FEATURE_DEL_USER_FROM_GROUP(" or user USER from group GROUP")
 
 #define deluser_trivial_usage \
        "USER"
-#define deluser_full_usage "\n\n" \
-       "Delete USER from the system"
-
-#define depmod_trivial_usage NOUSAGE_STR
-#define depmod_full_usage ""
-
-#define devmem_trivial_usage \
-	"ADDRESS [WIDTH [VALUE]]"
-
-#define devmem_full_usage "\n\n" \
-       "Read/write from physical address\n" \
-     "\n	ADDRESS	Address to act upon" \
-     "\n	WIDTH	Width (8/16/...)" \
-     "\n	VALUE	Data to be written" \
+#define deluser_full_usage \
+       "Delete user USER from the system"
 
 #define devfsd_trivial_usage \
-       "mntpnt [-v]" USE_DEVFSD_FG_NP("[-fg][-np]")
-#define devfsd_full_usage "\n\n" \
-       "Manage devfs permissions and old device name symlinks\n" \
-     "\nOptions:" \
-     "\n	mntpnt	The mount point where devfs is mounted" \
-     "\n	-v	Print the protocol version numbers for devfsd" \
-     "\n		and the kernel-side protocol version and exit" \
+       "mntpnt [-v]" \
+	USE_DEVFSD_FG_NP("[-fg][-np]" )
+#define devfsd_full_usage \
+       "Manage devfs permissions and old device name symlinks" \
+       "\n\nOptions:" \
+       "\n	mntpnt	The mount point where devfs is mounted" \
+       "\n	-v	Print the protocol version numbers for devfsd" \
+       "\n		and the kernel-side protocol version and exit" \
 	USE_DEVFSD_FG_NP( \
-     "\n	-fg	Run in foreground" \
-     "\n	-np	Exit after parsing the configuration file" \
-     "\n		and processing synthetic REGISTER events," \
-     "\n		do not poll for events" \
-	)
+       "\n	-fg	Run in foreground" \
+       "\n	-np	Exit after parsing the configuration file" \
+       "\n		and processing synthetic REGISTER events," \
+       "\n		do not poll for events")
 
 #define df_trivial_usage \
-	"[-Pk" \
-	USE_FEATURE_HUMAN_READABLE("mh") \
-	USE_FEATURE_DF_FANCY("ai] [-B SIZE") \
-	"] [FILESYSTEM...]"
-#define df_full_usage "\n\n" \
-       "Print filesystem usage statistics\n" \
-     "\nOptions:" \
-     "\n	-P	POSIX output format" \
-     "\n	-k	1024-byte blocks (default)" \
+       "[-" USE_FEATURE_HUMAN_READABLE("hm") "k] [FILESYSTEM ...]"
+#define df_full_usage \
+       "Print the filesystem space used and space available" \
 	USE_FEATURE_HUMAN_READABLE( \
-     "\n	-m	1M-byte blocks" \
-     "\n	-h	Human readable (e.g. 1K 243M 2G)" \
-	) \
-	USE_FEATURE_DF_FANCY( \
-     "\n	-a	Show all filesystems" \
-     "\n	-i	Inodes" \
-     "\n	-B SIZE	Blocksize" \
-	) \
-
+       "\n\nOptions control size display:" \
+       "\n	-h	Human readable (e.g. 1K 243M 2G)" \
+       "\n	-m	1024*1024 blocks" \
+       "\n	-k	1024 blocks") \
+	SKIP_FEATURE_HUMAN_READABLE( \
+       "\n\nOptions:" \
+       "\n	-k	Ignored")
 #define df_example_usage \
        "$ df\n" \
-       "Filesystem           1K-blocks      Used Available Use% Mounted on\n" \
+       "Filesystem           1k-blocks      Used Available Use% Mounted on\n" \
        "/dev/sda3              8690864   8553540    137324  98% /\n" \
        "/dev/sda1                64216     36364     27852  57% /boot\n" \
        "$ df /dev/sda3\n" \
-       "Filesystem           1K-blocks      Used Available Use% Mounted on\n" \
-       "/dev/sda3              8690864   8553540    137324  98% /\n" \
-       "$ POSIXLY_CORRECT=sure df /dev/sda3\n" \
-       "Filesystem         512B-blocks      Used Available Use% Mounted on\n" \
-       "/dev/sda3             17381728  17107080    274648  98% /\n" \
-       "$ POSIXLY_CORRECT=yep df -P /dev/sda3\n" \
-       "Filesystem          512-blocks      Used Available Capacity Mounted on\n" \
-       "/dev/sda3             17381728  17107080    274648      98% /\n"
+       "Filesystem           1k-blocks      Used Available Use% Mounted on\n" \
+       "/dev/sda3              8690864   8553540    137324  98% /\n"
 
 #define dhcprelay_trivial_usage \
-       "[client1,client2,...] [server_device]"
-#define dhcprelay_full_usage "\n\n" \
-       "Relay dhcp requests from client devices to server device.\n" \
-       "Pass clients as CSV"
+       "[client_device_list] [server_device]"
+#define dhcprelay_full_usage \
+       "Relay dhcp requests from client devices to server device"
+
+#define dhcprelay_trivial_usage \
+       "[client_device_list] [server_device]"
+#define dhcprelay_full_usage \
+       "Relay dhcp requests from client devices to server device"
 
 #define diff_trivial_usage \
        "[-abdiNqrTstw] [-L LABEL] [-S FILE] [-U LINES] FILE1 FILE2"
-#define diff_full_usage "\n\n" \
+#define diff_full_usage \
        "Compare files line by line and output the differences between them.\n" \
-       "This implementation supports unified diffs only.\n" \
-     "\nOptions:" \
-     "\n	-a	Treat all files as text" \
-     "\n	-b	Ignore changes in the amount of whitespace" \
-     "\n	-d	Try hard to find a smaller set of changes" \
-     "\n	-i	Ignore case differences" \
-     "\n	-L	Use LABEL instead of the filename in the unified header" \
-     "\n	-N	Treat absent files as empty" \
-     "\n	-q	Output only whether files differ" \
-     "\n	-r	Recursively compare subdirectories" \
-     "\n	-S	Start with FILE when comparing directories" \
-     "\n	-T	Make tabs line up by prefixing a tab when necessary" \
-     "\n	-s	Report when two files are the same" \
-     "\n	-t	Expand tabs to spaces in output" \
-     "\n	-U	Output LINES lines of context" \
-     "\n	-w	Ignore all whitespace" \
+       "This diff implementation only supports unified diffs." \
+       "\n\nOptions:\n" \
+       "	-a	Treat all files as text\n" \
+       "	-b	Ignore changes in the amount of whitespace\n" \
+       "	-d	Try hard to find a smaller set of changes\n" \
+       "	-i	Ignore case differences\n" \
+       "	-L	Use LABEL instead of the filename in the unified header\n" \
+       "	-N	Treat absent files as empty\n" \
+       "	-q	Output only whether files differ\n" \
+       "	-r	Recursively compare subdirectories\n" \
+       "	-S	Start with FILE when comparing directories\n" \
+       "	-T	Make tabs line up by prefixing a tab when necessary\n" \
+       "	-s	Report when two files are the same\n" \
+       "	-t	Expand tabs to spaces in output\n" \
+       "	-U	Output LINES lines of context\n" \
+       "	-w	Ignore all whitespace"
 
 #define dirname_trivial_usage \
        "FILENAME"
-#define dirname_full_usage "\n\n" \
+#define dirname_full_usage \
        "Strip non-directory suffix from FILENAME"
 #define dirname_example_usage \
        "$ dirname /tmp/foo\n" \
@@ -788,84 +694,83 @@
 
 #define dmesg_trivial_usage \
        "[-c] [-n LEVEL] [-s SIZE]"
-#define dmesg_full_usage "\n\n" \
-       "Print or control the kernel ring buffer\n" \
-     "\nOptions:" \
-     "\n	-c		Clear ring buffer after printing" \
-     "\n	-n LEVEL	Set console logging level" \
-     "\n	-s SIZE		Buffer size" \
+#define dmesg_full_usage \
+       "Print or control the kernel ring buffer" \
+       "\n\nOptions:\n" \
+       "	-c		Clear ring buffer after printing\n" \
+       "	-n LEVEL	Set console logging level\n" \
+       "	-s SIZE		Buffer size"
 
 #define dnsd_trivial_usage \
        "[-c config] [-t seconds] [-p port] [-i iface-ip] [-d]"
-#define dnsd_full_usage "\n\n" \
-       "Small static DNS server daemon\n" \
-     "\nOptions:" \
-     "\n	-c	Config filename" \
-     "\n	-t	TTL in seconds" \
-     "\n	-p	Listening port" \
-     "\n	-i	Listening ip (default all)" \
-     "\n	-d	Daemonize" \
+#define dnsd_full_usage \
+       "Small and static DNS server daemon" \
+       "\n\nOptions:\n" \
+       "	-c	Config filename\n" \
+       "	-t	TTL in seconds\n" \
+       "	-p	Listening port\n" \
+       "	-i	Listening ip (default all)\n" \
+       "	-d	Daemonize"
 
 #define dos2unix_trivial_usage \
        "[option] [FILE]"
-#define dos2unix_full_usage "\n\n" \
-       "Convert FILE from dos to unix format.\n" \
-       "When no file is given, use stdin/stdout.\n" \
-     "\nOptions:" \
-     "\n	-u	dos2unix" \
-     "\n	-d	unix2dos" \
+#define dos2unix_full_usage \
+       "Convert FILE from dos format to unix format. When no option\n" \
+       "is given, the input is converted to the opposite output format.\n" \
+       "When no file is given, use stdin for input and stdout for output." \
+       "\n\nOptions:\n" \
+       "	-u	Output will be in UNIX format\n" \
+       "	-d	Output will be in DOS format"
 
 #define dpkg_trivial_usage \
        "[-ilCPru] [-F option] package_name"
-#define dpkg_full_usage "\n\n" \
-       "Install, remove and manage Debian packages\n" \
-     "\nOptions:" \
-     "\n	-i		Install the package" \
-     "\n	-l		List of installed packages" \
-     "\n	-C		Configure an unpackaged package" \
-     "\n	-F depends	Ignore dependency problems" \
-     "\n	-P		Purge all files of a package" \
-     "\n	-r		Remove all but the configuration files for a package" \
-     "\n	-u		Unpack a package, but don't configure it" \
+#define dpkg_full_usage \
+       "Install, remove and manage Debian packages" \
+       "\n\nOptions:\n" \
+       "	-i		Install the package\n" \
+       "	-l		List of installed packages\n" \
+       "	-C		Configure an unpackaged package\n" \
+       "	-F depends	Ignore dependency problems\n" \
+       "	-P		Purge all files of a package\n" \
+       "	-r		Remove all but the configuration files for a package\n" \
+       "	-u		Unpack a package, but don't configure it"
 
 #define dpkg_deb_trivial_usage \
        "[-cefxX] FILE [argument]"
-#define dpkg_deb_full_usage "\n\n" \
-       "Perform actions on Debian packages (.debs)\n" \
-     "\nOptions:" \
-     "\n	-c	List contents of filesystem tree" \
-     "\n	-e	Extract control files to [argument] directory" \
-     "\n	-f	Display control field name starting with [argument]" \
-     "\n	-x	Extract packages filesystem tree to directory" \
-     "\n	-X	Verbose extract" \
-
+#define dpkg_deb_full_usage \
+       "Perform actions on Debian packages (.debs)" \
+       "\n\nOptions:\n" \
+       "	-c	List contents of filesystem tree\n" \
+       "	-e	Extract control files to [argument] directory\n" \
+       "	-f	Display control field name starting with [argument]\n" \
+       "	-x	Extract packages filesystem tree to directory\n" \
+       "	-X	Verbose extract"
 #define dpkg_deb_example_usage \
        "$ dpkg-deb -X ./busybox_0.48-1_i386.deb /tmp\n"
 
 #define du_trivial_usage \
        "[-aHLdclsx" USE_FEATURE_HUMAN_READABLE("hm") "k] [FILE]..."
-#define du_full_usage "\n\n" \
+#define du_full_usage \
        "Summarize disk space used for each FILE and/or directory.\n" \
        "Disk space is printed in units of " \
 	USE_FEATURE_DU_DEFAULT_BLOCKSIZE_1K("1024") \
 	SKIP_FEATURE_DU_DEFAULT_BLOCKSIZE_1K("512") \
-       " bytes.\n" \
-     "\nOptions:" \
-     "\n	-a	Show file sizes too" \
-     "\n	-H	Follow symlinks on command line" \
-     "\n	-L	Follow all symlinks" \
-     "\n	-d N	Limit output to directories (and files with -a) of depth < N" \
-     "\n	-c	Show grand total" \
-     "\n	-l	Count sizes many times if hard linked" \
-     "\n	-s	Display only a total for each argument" \
-     "\n	-x	Skip directories on different filesystems" \
+       " bytes." \
+       "\n\nOptions:\n" \
+       "	-a	Show sizes of files in addition to directories\n" \
+       "	-H	Follow symlinks that are FILE command line args\n" \
+       "	-L	Follow all symlinks encountered\n" \
+       "	-d N	Limit output to directories (and files with -a) of depth < N\n" \
+       "	-c	Output a grand total\n" \
+       "	-l	Count sizes many times if hard linked\n" \
+       "	-s	Display only a total for each argument\n" \
+       "	-x	Skip directories on different filesystems\n" \
 	USE_FEATURE_HUMAN_READABLE( \
-     "\n	-h	Sizes in human readable format (e.g., 1K 243M 2G )" \
-     "\n	-m	Sizes in megabytes" \
+       "	-h	Print sizes in human readable format (e.g., 1K 243M 2G )\n" \
+       "	-m	Print sizes in megabytes\n" \
 	) \
-     "\n	-k	Sizes in kilobytes" \
-			USE_FEATURE_DU_DEFAULT_BLOCKSIZE_1K(" (default)") \
-
+       "	-k	Print sizes in kilobytes" \
+	USE_FEATURE_DU_DEFAULT_BLOCKSIZE_1K("(default)")
 #define du_example_usage \
        "$ du\n" \
        "16      ./CVS\n" \
@@ -881,25 +786,25 @@
 
 #define dumpkmap_trivial_usage \
        "> keymap"
-#define dumpkmap_full_usage "\n\n" \
-       "Print a binary keyboard translation table to standard output"
+#define dumpkmap_full_usage \
+       "Print out a binary keyboard translation table to standard output"
 #define dumpkmap_example_usage \
        "$ dumpkmap > keymap\n"
 
 #define dumpleases_trivial_usage \
        "[-r|-a] [-f LEASEFILE]"
-#define dumpleases_full_usage "\n\n" \
-       "Display DHCP leases granted by udhcpd\n" \
-     "\nOptions:" \
+#define dumpleases_full_usage \
+       "Display DHCP leases granted by udhcpd" \
+       "\n\nOptions:\n" \
 	USE_GETOPT_LONG( \
-     "\n	-f,--file=FILE	Leases file to load" \
-     "\n	-r,--remaining	Interpret lease times as time remaining" \
-     "\n	-a,--absolute	Interpret lease times as expire time" \
+       "	-f,--file=FILE	Leases file to load\n" \
+       "	-r,--remaining	Interpret lease times as time remaining\n" \
+       "	-a,--absolute	Interpret lease times as expire time" \
 	) \
 	SKIP_GETOPT_LONG( \
-     "\n	-f FILE	Leases file to load" \
-     "\n	-r	Interpret lease times as time remaining" \
-     "\n	-a	Interpret lease times as expire time" \
+       "	-f FILE	Leases file to load\n" \
+       "	-r	Interpret lease times as time remaining\n" \
+       "	-a	Interpret lease times as expire time" \
 	)
 
 #define e2fsck_trivial_usage \
@@ -907,30 +812,30 @@
        "[-I inode_buffer_blocks] [-P process_inode_size] " \
        "[-l|-L bad_blocks_file] [-C fd] [-j external_journal] " \
        "[-E extended-options] device"
-#define e2fsck_full_usage "\n\n" \
-       "Check ext2/ext3 file system\n" \
-     "\nOptions:" \
-     "\n	-p		Automatic repair (no questions)" \
-     "\n	-n		Make no changes to the filesystem" \
-     "\n	-y		Assume 'yes' to all questions" \
-     "\n	-c		Check for bad blocks and add them to the badblock list" \
-     "\n	-f		Force checking even if filesystem is marked clean" \
-     "\n	-v		Verbose" \
-     "\n	-b superblock	Use alternative superblock" \
-     "\n	-B blocksize	Force blocksize when looking for superblock" \
-     "\n	-j journal	Set location of the external journal" \
-     "\n	-l file		Add to badblocks list" \
-     "\n	-L file		Set badblocks list" \
+#define e2fsck_full_usage \
+       "Check ext2/ext3 file system" \
+       "\n\nOptions:\n" \
+       "	-p		Automatic repair (no questions)\n" \
+       "	-n		Make no changes to the filesystem\n" \
+       "	-y		Assume 'yes' to all questions\n" \
+       "	-c		Check for bad blocks and add them to the badblock list\n" \
+       "	-f		Force checking even if filesystem is marked clean\n" \
+       "	-v		Verbose\n" \
+       "	-b superblock	Use alternative superblock\n" \
+       "	-B blocksize	Force blocksize when looking for superblock\n" \
+       "	-j journal	Set location of the external journal\n" \
+       "	-l file		Add to badblocks list\n" \
+       "	-L file		Set badblocks list"
 
 #define echo_trivial_usage \
-	USE_FEATURE_FANCY_ECHO("[-neE] ") "[ARG...]"
-#define echo_full_usage "\n\n" \
+	USE_FEATURE_FANCY_ECHO("[-neE] ") "[ARG ...]"
+#define echo_full_usage \
        "Print the specified ARGs to stdout" \
-	USE_FEATURE_FANCY_ECHO( "\n" \
-     "\nOptions:" \
-     "\n	-n	Suppress trailing newline" \
-     "\n	-e	Interpret backslash-escaped characters (i.e., \\t=tab)" \
-     "\n	-E	Disable interpretation of backslash-escaped characters" \
+	USE_FEATURE_FANCY_ECHO( \
+       "\n\nOptions:\n" \
+       "	-n	Suppress trailing newline\n" \
+       "	-e	Interpret backslash-escaped characters (i.e., \\t=tab)\n" \
+       "	-E	Disable interpretation of backslash-escaped characters" \
 	)
 #define echo_example_usage \
        "$ echo \"Erik is cool\"\n" \
@@ -944,57 +849,53 @@
 
 #define eject_trivial_usage \
        "[-t] [-T] [DEVICE]"
-#define eject_full_usage "\n\n" \
-       "Eject specified DEVICE (or default /dev/cdrom)\n" \
-     "\nOptions:" \
-	USE_FEATURE_EJECT_SCSI( \
-     "\n	-s	SCSI device" \
-	) \
-     "\n	-t	Close tray" \
-     "\n	-T	Open/close tray (toggle)" \
+#define eject_full_usage \
+       "Eject specified DEVICE (or default /dev/cdrom)" \
+       "\n\nOptions:\n" \
+       "	-t	Close tray\n" \
+       "	-T	Open/close tray (toggle)"
 
 #define ed_trivial_usage ""
 #define ed_full_usage ""
 
 #define env_trivial_usage \
        "[-iu] [-] [name=value]... [command]"
-#define env_full_usage "\n\n" \
+#define env_full_usage \
        "Print the current environment or run a program after setting\n" \
-       "up the specified environment\n" \
-     "\nOptions:" \
-     "\n	-, -i	Start with an empty environment" \
-     "\n	-u	Remove variable from the environment" \
+       "up the specified environment" \
+       "\n\nOptions:\n" \
+       "	-, -i	Start with an empty environment\n" \
+       "	-u	Remove variable from the environment"
 
 #define ether_wake_trivial_usage \
        "[-b] [-i iface] [-p aa:bb:cc:dd[:ee:ff]] MAC"
-#define ether_wake_full_usage "\n\n" \
+#define ether_wake_full_usage \
        "Send a magic packet to wake up sleeping machines.\n" \
        "MAC must be a station address (00:11:22:33:44:55) or\n" \
-       "a hostname with a known 'ethers' entry.\n" \
-     "\nOptions:" \
-     "\n	-b		Send wake-up packet to the broadcast address" \
-     "\n	-i iface	Interface to use (default eth0)" \
-     "\n	-p pass		Append four or six byte password PW to the packet" \
+       "a hostname with a known 'ethers' entry." \
+       "\n\nOptions:\n" \
+       "	-b		Send wake-up packet to the broadcast address\n" \
+       "	-i iface	Use interface ifname instead of the default \"eth0\"\n" \
+       "	-p pass		Append the four or six byte password PW to the packet"
 
 #define expand_trivial_usage \
        "[-i] [-t NUM] [FILE|-]"
-#define expand_full_usage "\n\n" \
-       "Convert tabs to spaces, writing to standard output.\n" \
-     "\nOptions:" \
+#define expand_full_usage \
+       "Convert tabs to spaces, writing to standard output." \
+       "\n\nOptions:" \
 	USE_FEATURE_EXPAND_LONG_OPTIONS( \
-     "\n	-i,--initial	Do not convert tabs after non blanks" \
-     "\n	-t,--tabs=N	Tabstops every N chars" \
+       "\n	-i,--initial	Do not convert tabs after non blanks" \
+       "\n	-t,--tabs=N	Tabstops every N chars" \
 	) \
 	SKIP_FEATURE_EXPAND_LONG_OPTIONS( \
-     "\n	-i	Do not convert tabs after non blanks" \
-     "\n	-t	Tabstops every N chars" \
+       "\n	-i	Do not convert tabs after non blanks" \
+       "\n	-t	Tabstops every N chars" \
 	)
 
 #define expr_trivial_usage \
        "EXPRESSION"
-#define expr_full_usage "\n\n" \
-       "Print the value of EXPRESSION to standard output.\n" \
-       "\n" \
+#define expr_full_usage \
+       "Print the value of EXPRESSION to standard output.\n\n" \
        "EXPRESSION may be:\n" \
        "	ARG1 | ARG2	ARG1 if it is neither null nor 0, otherwise ARG2\n" \
        "	ARG1 & ARG2	ARG1 if neither argument is null or 0, otherwise 0\n" \
@@ -1017,8 +918,7 @@
        "	quote TOKEN		Interpret TOKEN as a string, even if\n" \
        "				it is a keyword like 'match' or an\n" \
        "				operator like '/'\n" \
-       "	(EXPRESSION)		Value of EXPRESSION\n" \
-       "\n" \
+       "	(EXPRESSION)		Value of EXPRESSION\n\n" \
        "Beware that many operators need to be escaped or quoted for shells.\n" \
        "Comparisons are arithmetic if both ARGs are numbers, else\n" \
        "lexicographical. Pattern matches return the string matched between\n" \
@@ -1027,20 +927,19 @@
 
 #define fakeidentd_trivial_usage \
        "[-fiw] [-b ADDR] [STRING]"
-#define fakeidentd_full_usage "\n\n" \
-       "Provide fake ident (auth) service\n" \
-     "\nOptions:" \
-     "\n	-f	Run in foreground" \
-     "\n	-i	Inetd mode" \
-     "\n	-w	Inetd 'wait' mode" \
-     "\n	-b ADDR	Bind to specified address" \
-     "\n	STRING	Ident answer string (default is 'nobody')" \
+#define fakeidentd_full_usage \
+       "Provide fake ident (auth) service" \
+       "\n\nOptions:" \
+       "\n	-f	Run in foreground" \
+       "\n	-i	Inetd mode" \
+       "\n	-w	Inetd 'wait' mode" \
+       "\n	-b ADDR	Bind to specified address" \
+       "\n	STRING	Ident answer string (default is 'nobody')"
 
 #define false_trivial_usage \
        ""
-#define false_full_usage "\n\n" \
+#define false_full_usage \
        "Return an exit code of FALSE (1)"
-
 #define false_example_usage \
        "$ false\n" \
        "$ echo $?\n" \
@@ -1048,9 +947,8 @@
 
 #define fbset_trivial_usage \
        "[options] [mode]"
-#define fbset_full_usage "\n\n" \
+#define fbset_full_usage \
        "Show and modify frame buffer settings"
-
 #define fbset_example_usage \
        "$ fbset\n" \
        "mode \"1024x768-76\"\n" \
@@ -1063,55 +961,35 @@
 
 #define fdflush_trivial_usage \
        "DEVICE"
-#define fdflush_full_usage "\n\n" \
+#define fdflush_full_usage \
        "Force floppy disk drive to detect disk change"
 
 #define fdformat_trivial_usage \
        "[-n] DEVICE"
-#define fdformat_full_usage "\n\n" \
-       "Format floppy disk\n" \
-     "\nOptions:" \
-     "\n	-n	Don't verify after format" \
-
-/* Looks like someone forgot to add this to config system */
-#ifndef ENABLE_FEATURE_FDISK_BLKSIZE
-# define ENABLE_FEATURE_FDISK_BLKSIZE 0
-# define USE_FEATURE_FDISK_BLKSIZE(a)
-#endif
+#define fdformat_full_usage \
+       "Format floppy disk" \
+       "\n\nOptions:\n" \
+       "	-n	Don't verify after format"
 
 #define fdisk_trivial_usage \
-       "[-ul" USE_FEATURE_FDISK_BLKSIZE("s") "] " \
-       "[-C CYLINDERS] [-H HEADS] [-S SECTORS] [-b SSZ] DISK"
-#define fdisk_full_usage "\n\n" \
-       "Change partition table\n" \
-     "\nOptions:" \
-     "\n	-u		Start and End are in sectors (instead of cylinders)" \
-     "\n	-l		Show partition table for each DISK, then exit" \
-	USE_FEATURE_FDISK_BLKSIZE( \
-     "\n	-s		Show partition sizes in kb for each DISK, then exit" \
-	) \
-     "\n	-b 2048		(for certain MO disks) use 2048-byte sectors" \
-     "\n	-C CYLINDERS	Set number of cylinders/heads/sectors" \
-     "\n	-H HEADS\n" \
-     "\n	-S SECTORS" \
-
-#define blkid_trivial_usage \
-       ""
-#define blkid_full_usage "\n\n" \
-       "Print UUIDs of all filesystems."
-
-#define findfs_trivial_usage \
-       "LABEL=label or UUID=uuid"
-#define findfs_full_usage "\n\n" \
-       "Find a filesystem device based on a label or UUID."
-#define findfs_example_usage \
-       "$ findfs LABEL=MyDevice"
+       "[-luv] [-C CYLINDERS] [-H HEADS] [-S SECTORS] [-b SSZ] DISK"
+#define fdisk_full_usage \
+       "Change partition table" \
+       "\n\nOptions:\n" \
+       "	-l		List partition table(s)\n" \
+       "	-u		Give Start and End in sector (instead of cylinder) units\n" \
+       "	-s PARTITION	Give partition size(s) in blocks\n" \
+       "	-b 2048		(for certain MO disks) use 2048-byte sectors\n" \
+       "	-C CYLINDERS	Set the number of cylinders\n" \
+       "	-H HEADS	Set the number of heads\n" \
+       "	-S SECTORS	Set the number of sectors\n" \
+       "	-v		Give fdisk version"
 
 #define find_trivial_usage \
        "[PATH...] [EXPRESSION]"
-#define find_full_usage "\n\n" \
-       "Search for files. The default PATH is the current directory,\n" \
-       "default EXPRESSION is '-print'\n" \
+#define find_full_usage \
+       "Search for files in a directory hierarchy. The default PATH is\n" \
+       "the current directory, default EXPRESSION is '-print'\n" \
      "\nEXPRESSION may consist of:" \
      "\n	-follow		Dereference symlinks" \
 	USE_FEATURE_FIND_XDEV( \
@@ -1120,7 +998,6 @@
      "\n	-maxdepth N	Descend at most N levels. -maxdepth 0 applies" \
      "\n			tests/actions to command line arguments only") \
      "\n	-name PATTERN	File name (w/o directory name) matches PATTERN" \
-     "\n	-iname PATTERN	Case insensitive -name" \
 	USE_FEATURE_FIND_PATH( \
      "\n	-path PATTERN	Path matches PATTERN") \
 	USE_FEATURE_FIND_REGEX( \
@@ -1171,17 +1048,17 @@
 
 #define fold_trivial_usage \
        "[-bs] [-w WIDTH] [FILE]"
-#define fold_full_usage "\n\n" \
+#define fold_full_usage \
        "Wrap input lines in each FILE (standard input by default), writing to\n" \
-       "standard output\n" \
-     "\nOptions:" \
-     "\n	-b	Count bytes rather than columns" \
-     "\n	-s	Break at spaces" \
-     "\n	-w	Use WIDTH columns instead of 80" \
+       "standard output" \
+       "\n\nOptions:\n" \
+       "	-b	Count bytes rather than columns\n" \
+       "	-s	Break at spaces\n" \
+       "	-w	Use WIDTH columns instead of 80"
 
 #define free_trivial_usage \
        ""
-#define free_full_usage "\n\n" \
+#define free_full_usage \
        "Display the amount of free and used system memory"
 #define free_example_usage \
        "$ free\n" \
@@ -1192,116 +1069,115 @@
 
 #define freeramdisk_trivial_usage \
        "DEVICE"
-#define freeramdisk_full_usage "\n\n" \
+#define freeramdisk_full_usage \
        "Free all memory used by the specified ramdisk"
 #define freeramdisk_example_usage \
        "$ freeramdisk /dev/ram2\n"
 
 #define fsck_trivial_usage \
-       "[-ANPRTV] [-C fd] [-t fstype] [fs-options] [filesys...]"
-#define fsck_full_usage "\n\n" \
-       "Check and repair filesystems\n" \
-     "\nOptions:" \
-     "\n	-A	Walk /etc/fstab and check all filesystems" \
-     "\n	-N	Don't execute, just show what would be done" \
-     "\n	-P	With -A, check filesystems in parallel" \
-     "\n	-R	With -A, skip the root filesystem" \
-     "\n	-T	Don't show title on startup" \
-     "\n	-V	Verbose" \
-     "\n	-C n	Write status information to specified filedescriptor" \
-     "\n	-t type	List of filesystem types to check" \
+       "[-ANPRTV] [-C fd] [-t fstype] [fs-options] [filesys ...]"
+#define fsck_full_usage \
+       "Check and repair filesystems" \
+       "\n\nOptions:\n" \
+       "	-A	Walk /etc/fstab and check all filesystems\n" \
+       "	-N	Don't execute, just show what would be done\n" \
+       "	-P	When using -A, check filesystems in parallel\n" \
+       "	-R	When using -A, skip the root filesystem\n" \
+       "	-T	Don't show title on startup\n" \
+       "	-V	Verbose\n" \
+       "	-C n	Write status information to specified filedescriptor\n" \
+       "	-t type	List of filesystem types to check"
 
 #define fsck_minix_trivial_usage \
        "[-larvsmf] /dev/name"
-#define fsck_minix_full_usage "\n\n" \
-       "Check MINIX filesystem\n" \
-     "\nOptions:" \
-     "\n	-l	List all filenames" \
-     "\n	-r	Perform interactive repairs" \
-     "\n	-a	Perform automatic repairs" \
-     "\n	-v	Verbose" \
-     "\n	-s	Output superblock information" \
-     "\n	-m	Show \"mode not cleared\" warnings" \
-     "\n	-f	Force file system check" \
+#define fsck_minix_full_usage \
+       "Perform a consistency check for MINIX filesystems" \
+       "\n\nOptions:\n" \
+       "	-l	List all filenames\n" \
+       "	-r	Perform interactive repairs\n" \
+       "	-a	Perform automatic repairs\n" \
+       "	-v	Verbose\n" \
+       "	-s	Output super-block information\n" \
+       "	-m	Activate MINIX-like \"mode not cleared\" warnings\n" \
+       "	-f	Force file system check"
 
 #define ftpget_trivial_usage \
        "[options] remote-host local-file remote-file"
-#define ftpget_full_usage "\n\n" \
-       "Retrieve a remote file via FTP\n" \
-     "\nOptions:" \
-	USE_FEATURE_FTPGETPUT_LONG_OPTIONS( \
-     "\n	-c,--continue	Continue previous transfer" \
-     "\n	-v,--verbose	Verbose" \
-     "\n	-u,--username	Username" \
-     "\n	-p,--password	Password" \
-     "\n	-P,--port	Port number" \
+#define ftpget_full_usage \
+       "Retrieve a remote file via FTP" \
+       "\n\nOptions:\n" \
+	USE_GETOPT_LONG( \
+       "	-c,--continue	Continue previous transfer\n" \
+       "	-v,--verbose	Verbose\n" \
+       "	-u,--username	Username\n" \
+       "	-p,--password	Password\n" \
+       "	-P,--port	Port number" \
 	) \
-	SKIP_FEATURE_FTPGETPUT_LONG_OPTIONS( \
-     "\n	-c	Continue previous transfer" \
-     "\n	-v	Verbose" \
-     "\n	-u	Username" \
-     "\n	-p	Password" \
-     "\n	-P	Port number" \
+	SKIP_GETOPT_LONG( \
+       "	-c	Continue previous transfer\n" \
+       "	-v	Verbose\n" \
+       "	-u	Username\n" \
+       "	-p	Password\n" \
+       "	-P	Port number" \
 	)
 
 #define ftpput_trivial_usage \
        "[options] remote-host remote-file local-file"
-#define ftpput_full_usage "\n\n" \
-       "Store a local file on a remote machine via FTP\n" \
-     "\nOptions:" \
-	USE_FEATURE_FTPGETPUT_LONG_OPTIONS( \
-     "\n	-v,--verbose	Verbose" \
-     "\n	-u,--username	Username" \
-     "\n	-p,--password	Password" \
-     "\n	-P,--port	Port number" \
+#define ftpput_full_usage \
+       "Store a local file on a remote machine via FTP" \
+       "\n\nOptions:\n" \
+	USE_GETOPT_LONG( \
+       "	-v,--verbose	Verbose\n" \
+       "	-u,--username	Username\n" \
+       "	-p,--password	Password\n" \
+       "	-P,--port	Port number" \
 	) \
-	SKIP_FEATURE_FTPGETPUT_LONG_OPTIONS( \
-     "\n	-v	Verbose" \
-     "\n	-u	Username" \
-     "\n	-p	Password" \
-     "\n	-P	Port number" \
+	SKIP_GETOPT_LONG( \
+       "	-v	Verbose\n" \
+       "	-u	Username\n" \
+       "	-p	Password\n" \
+       "	-P	Port number" \
 	)
 
 #define fuser_trivial_usage \
-       "[options] FILE or PORT/PROTO"
-#define fuser_full_usage "\n\n" \
-       "Find processes which use FILEs or PORTs\n" \
-     "\nOptions:" \
-     "\n	-m	Find processes which use same fs as FILEs" \
-     "\n	-4	Search only IPv4 space" \
-     "\n	-6	Search only IPv6 space" \
-     "\n	-s	Silent: just exit with 0 if any processes are found" \
-     "\n	-k	Kill found processes (otherwise display PIDs)" \
-     "\n	-SIGNAL	Signal to send (default: TERM)" \
+       "[options] file OR port/proto"
+#define fuser_full_usage \
+       "Options:\n" \
+       "	-m	Show all processes on the same mounted fs\n" \
+       "	-k	Kill all processes that match\n" \
+       "	-s	Don't print or kill anything\n" \
+       "	-4	When using port/proto only search IPv4 space\n" \
+       "	-6	When using port/proto only search IPv6 space\n" \
+       "	-SIGNAL	When used with -k, this signal will be used to kill"
 
-#define getenforce_trivial_usage NOUSAGE_STR
-#define getenforce_full_usage ""
+#define getenforce_trivial_usage
+#define getenforce_full_usage
 
 #define getopt_trivial_usage \
        "[OPTIONS]..."
-#define getopt_full_usage "\n\n" \
+#define getopt_full_usage \
        "Parse command options\n" \
 	USE_GETOPT_LONG( \
-     "\n	-a,--alternative		Allow long options starting with single -" \
-     "\n	-l,--longoptions=longopts	Long options to be recognized" \
-     "\n	-n,--name=progname		The name under which errors are reported" \
-     "\n	-o,--options=optstring		Short options to be recognized" \
-     "\n	-q,--quiet			Disable error reporting by getopt(3)" \
-     "\n	-Q,--quiet-output		No normal output" \
-     "\n	-s,--shell=shell		Set shell quoting conventions" \
-     "\n	-T,--test			Test for getopt(1) version" \
-     "\n	-u,--unquoted			Don't quote the output" \
+       "	-a,--alternative		Allow long options starting with single -\n" \
+       "	-l,--longoptions=longopts	Long options to be recognized\n" \
+       "	-n,--name=progname		The name under which errors are reported\n" \
+       "	-o,--options=optstring		Short options to be recognized\n" \
+       "	-q,--quiet			Disable error reporting by getopt(3)\n" \
+       "	-Q,--quiet-output		No normal output\n" \
+       "	-s,--shell=shell		Set shell quoting conventions\n" \
+       "	-T,--test			Test for getopt(1) version\n" \
+       "	-u,--unquoted			Don't quote the output" \
 	) \
 	SKIP_GETOPT_LONG( \
-     "\n	-a		Allow long options starting with single -" \
-     "\n	-l longopts	Long options to be recognized" \
-     "\n	-n progname	The name under which errors are reported" \
-     "\n	-o optstring	Short options to be recognized" \
-     "\n	-q		Disable error reporting by getopt(3)" \
-     "\n	-Q		No normal output" \
-     "\n	-s shell	Set shell quoting conventions" \
-     "\n	-T		Test for getopt(1) version" \
-     "\n	-u		Don't quote the output" \
+       "	-a		Allow long options starting with single -\n" \
+       "	-l longopts	Long options to be recognized\n" \
+       "	-n progname	The name under which errors are reported\n" \
+       "	-o optstring	Short options to be recognized\n" \
+       "	-q		Disable error reporting by getopt(3)\n" \
+       "	-Q		No normal output\n" \
+       "	-s shell	Set shell quoting conventions\n" \
+       "	-T		Test for getopt(1) version\n" \
+       "	-u		Don't quote the output" \
 	)
 #define getopt_example_usage \
        "$ cat getopt.test\n" \
@@ -1326,25 +1202,25 @@
 
 #define getsebool_trivial_usage \
        "-a or getsebool boolean..."
-#define getsebool_full_usage "\n\n" \
+#define getsebool_full_usage \
        "	-a	Show all SELinux booleans"
 
 #define getty_trivial_usage \
-       "[OPTIONS] BAUD_RATE TTY [TERMTYPE]"
-#define getty_full_usage "\n\n" \
-       "Open a tty, prompt for a login name, then invoke /bin/login\n" \
-     "\nOptions:" \
-     "\n	-h		Enable hardware (RTS/CTS) flow control" \
-     "\n	-i		Do not display /etc/issue before running login" \
-     "\n	-L		Local line, do not do carrier detect" \
-     "\n	-m		Get baud rate from modem's CONNECT status message" \
-     "\n	-w		Wait for a CR or LF before sending /etc/issue" \
-     "\n	-n		Do not prompt the user for a login name" \
-     "\n	-f issue_file	Display issue_file instead of /etc/issue" \
-     "\n	-l login_app	Invoke login_app instead of /bin/login" \
-     "\n	-t timeout	Terminate after timeout if no username is read" \
-     "\n	-I initstring	Init string to send before anything else" \
-     "\n	-H login_host	Log login_host into the utmp file as the hostname" \
+       "[OPTIONS]... baud_rate,... line [termtype]"
+#define getty_full_usage \
+       "Open a tty, prompt for a login name, then invoke /bin/login" \
+       "\n\nOptions:\n" \
+       "	-h		Enable hardware (RTS/CTS) flow control\n" \
+       "	-i		Do not display /etc/issue before running login\n" \
+       "	-L		Local line, so do not do carrier detect\n" \
+       "	-m		Get baud rate from modem's CONNECT status message\n" \
+       "	-w		Wait for a CR or LF before sending /etc/issue\n" \
+       "	-n		Do not prompt the user for a login name\n" \
+       "	-f issue_file	Display issue_file instead of /etc/issue\n" \
+       "	-l login_app	Invoke login_app instead of /bin/login\n" \
+       "	-t timeout	Terminate after timeout if no username is read\n" \
+       "	-I initstring	Sets the init string to send before anything else\n" \
+       "	-H login_host	Log login_host into the utmp file as the hostname"
 
 #define grep_trivial_usage \
        "[-HhrilLnqvso" \
@@ -1353,33 +1229,33 @@
 	USE_FEATURE_GREP_EGREP_ALIAS("E") \
 	USE_FEATURE_GREP_CONTEXT("ABC") \
        "] PATTERN [FILEs...]"
-#define grep_full_usage "\n\n" \
-       "Search for PATTERN in each FILE or standard input\n" \
-     "\nOptions:" \
-     "\n	-H	Prefix output lines with filename where match was found" \
-     "\n	-h	Suppress the prefixing filename on output" \
-     "\n	-r	Recurse subdirectories" \
-     "\n	-i	Ignore case distinctions" \
-     "\n	-l	List names of files that match" \
-     "\n	-L	List names of files that do not match" \
-     "\n	-n	Print line number with output lines" \
-     "\n	-q	Quiet. Return 0 if PATTERN is found, 1 otherwise" \
-     "\n	-v	Select non-matching lines" \
-     "\n	-s	Suppress file open/read error messages" \
-     "\n	-c	Only print count of matching lines" \
-     "\n	-o	Show only the part of a line that matches PATTERN" \
-     "\n	-m MAX	Match up to MAX times per file" \
+#define grep_full_usage \
+       "Search for PATTERN in each FILE or standard input" \
+       "\n\nOptions:" \
+       "\n	-H	Prefix output lines with filename where match was found" \
+       "\n	-h	Suppress the prefixing filename on output" \
+       "\n	-r	Recurse subdirectories" \
+       "\n	-i	Ignore case distinctions" \
+       "\n	-l	List names of files that match" \
+       "\n	-L	List names of files that do not match" \
+       "\n	-n	Print line number with output lines" \
+       "\n	-q	Quiet. Returns 0 if PATTERN was found, 1 otherwise" \
+       "\n	-v	Select non-matching lines" \
+       "\n	-s	Suppress file open/read error messages" \
+       "\n	-c	Only print count of matching lines" \
+       "\n	-o	Show only the part of a line that matches PATTERN" \
+       "\n	-m MAX	Match up to MAX times per file" \
 	USE_DESKTOP( \
-     "\n	-w	Match whole words only") \
-     "\n	-F	PATTERN is a set of newline-separated strings" \
+       "\n	-w	Match whole words only") \
+       "\n	-F	PATTERN is a set of newline-separated strings" \
 	USE_FEATURE_GREP_EGREP_ALIAS( \
-     "\n	-E	PATTERN is an extended regular expression") \
-     "\n	-e PTRN	Pattern to match" \
-     "\n	-f FILE	Read pattern from file" \
+       "\n	-E	PATTERN is an extended regular expression") \
+       "\n	-e PTRN	Pattern to match" \
+       "\n	-f FILE	Read pattern from file" \
 	USE_FEATURE_GREP_CONTEXT( \
-     "\n	-A	Print NUM lines of trailing context" \
-     "\n	-B	Print NUM lines of leading context" \
-     "\n	-C	Print NUM lines of output context") \
+       "\n	-A	Print NUM lines of trailing context" \
+       "\n	-B	Print NUM lines of leading context" \
+       "\n	-C	Print NUM lines of output context") \
 
 #define grep_example_usage \
        "$ grep root /etc/passwd\n" \
@@ -1387,21 +1263,14 @@
        "$ grep ^[rR]oo. /etc/passwd\n" \
        "root:x:0:0:root:/root:/bin/bash\n"
 
-#define egrep_trivial_usage NOUSAGE_STR
-#define egrep_full_usage ""
-
-#define fgrep_trivial_usage NOUSAGE_STR
-#define fgrep_full_usage ""
-
 #define gunzip_trivial_usage \
-       "[OPTION]... [FILE]..."
-#define gunzip_full_usage "\n\n" \
-       "Uncompress FILEs (or standard input)\n" \
-     "\nOptions:" \
-     "\n	-c	Write to standard output" \
-     "\n	-f	Force" \
-     "\n	-t	Test file integrity" \
-
+       "[OPTION]... FILE"
+#define gunzip_full_usage \
+       "Uncompress FILE (or standard input if FILE is '-')" \
+       "\n\nOptions:\n" \
+       "	-c	Write output to standard output\n" \
+       "	-f	Force\n" \
+       "	-t	Test compressed file integrity"
 #define gunzip_example_usage \
        "$ ls -la /tmp/BusyBox*\n" \
        "-rw-rw-r--    1 andersen andersen   557009 Apr 11 10:55 /tmp/BusyBox-0.43.tar.gz\n" \
@@ -1411,13 +1280,13 @@
 
 #define gzip_trivial_usage \
        "[OPTION]... [FILE]..."
-#define gzip_full_usage "\n\n" \
-       "Compress FILEs (or standard input)\n" \
-     "\nOptions:" \
-     "\n	-c	Write to standard output" \
-     "\n	-d	Decompress" \
-     "\n	-f	Force" \
-
+#define gzip_full_usage \
+       "Compress FILE(s) with maximum compression.\n" \
+       "When FILE is '-' or unspecified, reads standard input. Implies -c." \
+       "\n\nOptions:\n" \
+       "	-c	Write output to standard output instead of FILE.gz\n" \
+       "	-d	Decompress\n" \
+       "	-f	Force"
 #define gzip_example_usage \
        "$ ls -la /tmp/busybox*\n" \
        "-rw-rw-r--    1 andersen andersen  1761280 Apr 14 17:47 /tmp/busybox.tar\n" \
@@ -1426,126 +1295,117 @@
        "-rw-rw-r--    1 andersen andersen   554058 Apr 14 17:49 /tmp/busybox.tar.gz\n"
 
 #define halt_trivial_usage \
-       "[-d delay] [-n] [-f]" USE_FEATURE_WTMP(" [-w]")
-#define halt_full_usage "\n\n" \
-       "Halt the system\n" \
-     "\nOptions:" \
-     "\n	-d	Delay interval for halting" \
-     "\n	-n	No call to sync()" \
-     "\n	-f	Force halt (don't go through init)" \
-	USE_FEATURE_WTMP( \
-     "\n	-w	Only write a wtmp record" \
-	)
+       "[-d delay] [-n] [-f]"
+#define halt_full_usage \
+       "Halt the system" \
+       "\n\nOptions:\n" \
+       "	-d	Delay interval for halting\n" \
+       "	-n	No call to sync()\n" \
+       "	-f	Force halt (don't go through init)"
 
 #define hdparm_trivial_usage \
        "[options] [device] .."
-#define hdparm_full_usage "\n\n" \
-       "Options:" \
-     "\n	-a	Get/set fs readahead" \
-     "\n	-A	Set drive read-lookahead flag (0/1)" \
-     "\n	-b	Get/set bus state (0 == off, 1 == on, 2 == tristate)" \
-     "\n	-B	Set Advanced Power Management setting (1-255)" \
-     "\n	-c	Get/set IDE 32-bit IO setting" \
-     "\n	-C	Check IDE power mode status" \
+#define hdparm_full_usage \
+	USE_FEATURE_HDPARM_GET_IDENTITY( \
+       "If no device name is specified try to read from stdin.\n\n") \
+       "Options:\n" \
+       "	-a	Get/set fs readahead\n" \
+       "	-A	Set drive read-lookahead flag (0/1)\n" \
+       "	-b	Get/set bus state (0 == off, 1 == on, 2 == tristate)\n" \
+       "	-B	Set Advanced Power Management setting (1-255)\n" \
+       "	-c	Get/set IDE 32-bit IO setting\n" \
+       "	-C	Check IDE power mode status\n" \
 	USE_FEATURE_HDPARM_HDIO_GETSET_DMA( \
-     "\n	-d	Get/set using_dma flag") \
-     "\n	-D	Enable/disable drive defect-mgmt" \
-     "\n	-f	Flush buffer cache for device on exit" \
-     "\n	-g	Display drive geometry" \
-     "\n	-h	Display terse usage information" \
+       "	-d	Get/set using_dma flag\n") \
+       "	-D	Enable/disable drive defect-mgmt\n" \
+       "	-f	Flush buffer cache for device on exit\n" \
+       "	-g	Display drive geometry\n" \
+       "	-h	Display terse usage information\n" \
 	USE_FEATURE_HDPARM_GET_IDENTITY( \
-     "\n	-i	Display drive identification") \
+       "	-i	Display drive identification\n") \
 	USE_FEATURE_HDPARM_GET_IDENTITY( \
-     "\n	-I	Detailed/current information directly from drive") \
-     "\n	-k	Get/set keep_settings_over_reset flag (0/1)" \
-     "\n	-K	Set drive keep_features_over_reset flag (0/1)" \
-     "\n	-L	Set drive doorlock (0/1) (removable harddisks only)" \
-     "\n	-m	Get/set multiple sector count" \
-     "\n	-n	Get/set ignore-write-errors flag (0/1)" \
-     "\n	-p	Set PIO mode on IDE interface chipset (0,1,2,3,4,...)" \
-     "\n	-P	Set drive prefetch count" \
-/*   "\n	-q	Change next setting quietly" - not supported ib bbox */ \
-     "\n	-Q	Get/set DMA tagged-queuing depth (if supported)" \
-     "\n	-r	Get/set readonly flag (DANGEROUS to set)" \
+       "	-I	Detailed/current information directly from drive\n") \
+       "	-k	Get/set keep_settings_over_reset flag (0/1)\n" \
+       "	-K	Set drive keep_features_over_reset flag (0/1)\n" \
+       "	-L	Set drive doorlock (0/1) (removable harddisks only)\n" \
+       "	-m	Get/set multiple sector count\n" \
+       "	-n	Get/set ignore-write-errors flag (0/1)\n" \
+       "	-p	Set PIO mode on IDE interface chipset (0,1,2,3,4,...)\n" \
+       "	-P	Set drive prefetch count\n" \
+       "	-q	Change next setting quietly\n" \
+       "	-Q	Get/set DMA tagged-queuing depth (if supported)\n" \
+       "	-r	Get/set readonly flag (DANGEROUS to set)\n" \
 	USE_FEATURE_HDPARM_HDIO_SCAN_HWIF( \
-     "\n	-R	Register an IDE interface (DANGEROUS)") \
-     "\n	-S	Set standby (spindown) timeout" \
-     "\n	-t	Perform device read timings" \
-     "\n	-T	Perform cache read timings" \
-     "\n	-u	Get/set unmaskirq flag (0/1)" \
+       "	-R	Register an IDE interface (DANGEROUS)\n") \
+       "	-S	Set standby (spindown) timeout\n" \
+       "	-t	Perform device read timings\n" \
+       "	-T	Perform cache read timings\n" \
+       "	-u	Get/set unmaskirq flag (0/1)\n" \
 	USE_FEATURE_HDPARM_HDIO_UNREGISTER_HWIF( \
-     "\n	-U	Un-register an IDE interface (DANGEROUS)") \
-     "\n	-v	Defaults; same as -mcudkrag for IDE drives" \
-     "\n	-V	Display program version and exit immediately" \
+       "	-U	Un-register an IDE interface (DANGEROUS)\n") \
+       "	-v	Defaults; same as -mcudkrag for IDE drives\n" \
+       "	-V	Display program version and exit immediately\n" \
 	USE_FEATURE_HDPARM_HDIO_DRIVE_RESET( \
-     "\n	-w	Perform device reset (DANGEROUS)") \
-     "\n	-W	Set drive write-caching flag (0/1) (DANGEROUS)" \
+       "	-w	Perform device reset (DANGEROUS)\n") \
+       "	-W	Set drive write-caching flag (0/1) (DANGEROUS)\n" \
 	USE_FEATURE_HDPARM_HDIO_TRISTATE_HWIF( \
-     "\n	-x	Tristate device for hotswap (0/1) (DANGEROUS)") \
-     "\n	-X	Set IDE xfer mode (DANGEROUS)" \
-     "\n	-y	Put IDE drive in standby mode" \
-     "\n	-Y	Put IDE drive to sleep" \
-     "\n	-Z	Disable Seagate auto-powersaving mode" \
-     "\n	-z	Re-read partition table" \
+       "	-x	Tristate device for hotswap (0/1) (DANGEROUS)\n") \
+       "	-X	Set IDE xfer mode (DANGEROUS)\n" \
+       "	-y	Put IDE drive in standby mode\n" \
+       "	-Y	Put IDE drive to sleep\n" \
+       "	-Z	Disable Seagate auto-powersaving mode\n" \
+       "	-z	Re-read partition table"
 
 #define head_trivial_usage \
        "[OPTION]... [FILE]..."
-#define head_full_usage "\n\n" \
+#define head_full_usage \
        "Print first 10 lines of each FILE to standard output.\n" \
        "With more than one FILE, precede each with a header giving the\n" \
-       "file name. With no FILE, or when FILE is -, read standard input.\n" \
-     "\nOptions:" \
-     "\n	-n NUM	Print first NUM lines instead of first 10" \
+       "file name. With no FILE, or when FILE is -, read standard input." \
+       "\n\nOptions:" \
+       "\n	-n NUM	Print first NUM lines instead of first 10" \
 	USE_FEATURE_FANCY_HEAD( \
-     "\n	-c NUM	Output the first NUM bytes" \
-     "\n	-q	Never output headers giving file names" \
-     "\n	-v	Always output headers giving file names") \
-
+       "\n	-c NUM	Output the first NUM bytes" \
+       "\n	-q	Never output headers giving file names" \
+       "\n	-v	Always output headers giving file names")
 #define head_example_usage \
        "$ head -n 2 /etc/passwd\n" \
        "root:x:0:0:root:/root:/bin/bash\n" \
        "daemon:x:1:1:daemon:/usr/sbin:/bin/sh\n"
 
 #define hexdump_trivial_usage \
-       "[-bcCdefnosvx" USE_FEATURE_HEXDUMP_REVERSE("R") "] FILE..."
-#define hexdump_full_usage "\n\n" \
-       "Display file(s) or standard input in a user specified format\n" \
-     "\nOptions:" \
-     "\n	-b		One-byte octal display" \
-     "\n	-c		One-byte character display" \
-     "\n	-C		Canonical hex+ASCII, 16 bytes per line" \
-     "\n	-d		Two-byte decimal display" \
-     "\n	-e FORMAT STRING" \
-     "\n	-f FORMAT FILE" \
-     "\n	-n LENGTH	Interpret only LENGTH bytes of input" \
-     "\n	-o		Two-byte octal display" \
-     "\n	-s OFFSET	Skip OFFSET bytes" \
-     "\n	-v		Display all input data" \
-     "\n	-x		Two-byte hexadecimal display" \
-	USE_FEATURE_HEXDUMP_REVERSE( \
-     "\n	-R		Reverse of 'hexdump -Cv'") \
-
-#define hd_trivial_usage \
-       "FILE..."
-#define hd_full_usage "\n\n" \
-       "hd is an alias for hexdump -C"
+       "[-[bcCdefnosvx]] [OPTION] FILE"
+#define hexdump_full_usage \
+       "Display file(s) or standard input in a user specified format" \
+       "\n\nOptions:\n" \
+       "	-b		One-byte octal display\n" \
+       "	-c		One-byte character display\n" \
+       "	-C		Canonical hex+ASCII, 16 bytes per line\n" \
+       "	-d		Two-byte decimal display\n" \
+       "	-e FORMAT STRING\n" \
+       "	-f FORMAT FILE\n" \
+       "	-n LENGTH	Interpret only LENGTH bytes of input\n" \
+       "	-o		Two-byte octal display\n" \
+       "	-s OFFSET	Skip OFFSET bytes\n" \
+       "	-v		Display all input data\n" \
+       "	-x		Two-byte hexadecimal display"
 
 #define hostid_trivial_usage \
        ""
-#define hostid_full_usage "\n\n" \
+#define hostid_full_usage \
        "Print out a unique 32-bit identifier for the machine"
 
 #define hostname_trivial_usage \
-       "[OPTION] [hostname | -F FILE]"
-#define hostname_full_usage "\n\n" \
-       "Get or set hostname or DNS domain name\n" \
-     "\nOptions:" \
-     "\n	-s	Short" \
-     "\n	-i	Addresses for the hostname" \
-     "\n	-d	DNS domain name" \
-     "\n	-f	Fully qualified domain name" \
-     "\n	-F FILE	Use the contents of FILE to specify the hostname" \
-
+       "[OPTION] {hostname | -F FILE}"
+#define hostname_full_usage \
+       "Get or set the hostname or DNS domain name. If a hostname is given\n" \
+       "(or FILE with the -F parameter), the host name will be set." \
+       "\n\nOptions:\n" \
+       "	-s	Short\n" \
+       "	-i	Addresses for the hostname\n" \
+       "	-d	DNS domain name\n" \
+       "	-f	Fully qualified domain name\n" \
+       "	-F FILE	Use the contents of FILE to specify the hostname"
 #define hostname_example_usage \
        "$ hostname\n" \
        "sage\n"
@@ -1559,67 +1419,64 @@
 	USE_FEATURE_HTTPD_AUTH_MD5(" [-m pass]") \
        " [-h home]" \
        " [-d/-e string]"
-#define httpd_full_usage "\n\n" \
-       "Listen for incoming HTTP requests\n" \
-     "\nOptions:" \
-     "\n	-c FILE		Configuration file (default httpd.conf)" \
-     "\n	-p [IP:]PORT	Bind to ip:port (default *:80)" \
-     "\n	-i		Inetd mode" \
-     "\n	-f		Do not daemonize" \
-     "\n	-v[v]		Verbose" \
+#define httpd_full_usage \
+       "Listen for incoming HTTP requests" \
+       "\n\nOptions:" \
+       "\n	-c FILE		Configuration file (default httpd.conf)" \
+       "\n	-p [IP:]PORT	Bind to ip:port (default *:80)" \
+       "\n	-i		Inetd mode" \
+       "\n	-f		Do not daemonize" \
+       "\n	-v[v]		Verbose" \
 	USE_FEATURE_HTTPD_SETUID( \
-     "\n	-u USER[:GRP]	Set uid/gid after binding to port") \
+       "\n	-u USER[:GRP]	Set uid/gid after binding to port") \
 	USE_FEATURE_HTTPD_BASIC_AUTH( \
-     "\n	-r REALM	Authentication Realm for Basic Authentication") \
+       "\n	-r REALM	Authentication Realm for Basic Authentication") \
 	USE_FEATURE_HTTPD_AUTH_MD5( \
-     "\n	-m PASS		Crypt PASS with md5 algorithm") \
-     "\n	-h HOME		Home directory (default .)" \
-     "\n	-e STRING	HTML encode STRING" \
-     "\n	-d STRING	URL decode STRING" \
+       "\n	-m PASS		Crypt PASS with md5 algorithm") \
+       "\n	-h HOME		Home directory (default .)" \
+       "\n	-e STRING	HTML encode STRING" \
+       "\n	-d STRING	URL decode STRING" \
 
 #define hwclock_trivial_usage \
-	USE_FEATURE_HWCLOCK_LONG_OPTIONS( \
+	USE_GETOPT_LONG( \
        "[-r|--show] [-s|--hctosys] [-w|--systohc]" \
        " [-l|--localtime] [-u|--utc]" \
        " [-f FILE]" \
 	) \
-	SKIP_FEATURE_HWCLOCK_LONG_OPTIONS( \
+	SKIP_GETOPT_LONG( \
        "[-r] [-s] [-w] [-l] [-u] [-f FILE]" \
 	)
-#define hwclock_full_usage "\n\n" \
-       "Query and set hardware clock (RTC)\n" \
-     "\nOptions:" \
-     "\n	-r	Show hardware clock time" \
-     "\n	-s	Set system time from hardware clock" \
-     "\n	-w	Set hardware clock to system time" \
-     "\n	-u	Hardware clock is in UTC" \
-     "\n	-l	Hardware clock is in local time" \
-     "\n	-f FILE	Use specified device (e.g. /dev/rtc2)" \
+#define hwclock_full_usage \
+       "Query and set a hardware clock (RTC)" \
+       "\n\nOptions:\n" \
+       "	-r	Read hardware clock and print result\n" \
+       "	-s	Set the system time from the hardware clock\n" \
+       "	-w	Set the hardware clock to the system time\n" \
+       "	-u	The hardware clock is kept in coordinated universal time\n" \
+       "	-l	The hardware clock is kept in local time\n" \
+       "	-f FILE	Use the specified clock (e.g. /dev/rtc2)"
 
 #define id_trivial_usage \
-       "[OPTIONS]... [USER]"
-#define id_full_usage "\n\n" \
-       "Print information about USER or the current user\n" \
-     "\nOptions:" \
+       "[OPTIONS]... [USERNAME]"
+#define id_full_usage \
+       "Print information for USERNAME or the current user" \
+       "\n\nOptions:\n" \
 	USE_SELINUX( \
-     "\n	-Z	Print the security context" \
+       "	-Z	Prints only the security context\n" \
 	) \
-     "\n	-u	Print user ID" \
-     "\n	-g	Print group ID" \
-     "\n	-G	Print supplementary group IDs" \
-     "\n	-n	Print name instead of a number" \
-     "\n	-r	Print real user ID instead of effective ID" \
-
+       "	-g	Prints only the group ID\n" \
+       "	-u	Prints only the user ID\n" \
+       "	-n	Print a name instead of a number\n" \
+       "	-r	Prints the real user ID instead of the effective ID"
 #define id_example_usage \
        "$ id\n" \
        "uid=1000(andersen) gid=1000(andersen)\n"
 
 #define ifconfig_trivial_usage \
 	USE_FEATURE_IFCONFIG_STATUS("[-a]") " interface [address]"
-#define ifconfig_full_usage "\n\n" \
-       "Configure a network interface\n" \
-     "\nOptions:" \
-     "\n" \
+#define ifconfig_full_usage \
+       "Configure a network interface" \
+       "\n\nOptions:\n" \
 	USE_FEATURE_IPV6( \
        "	[add ADDRESS[/PREFIXLEN]]\n") \
 	USE_FEATURE_IPV6( \
@@ -1628,84 +1485,50 @@
        "	[netmask ADDRESS] [dstaddr ADDRESS]\n" \
 	USE_FEATURE_IFCONFIG_SLIP( \
        "	[outfill NN] [keepalive NN]\n") \
-       "	" USE_FEATURE_IFCONFIG_HW("[hw ether" USE_FEATURE_HWIB("|infiniband")" ADDRESS] ") "[metric NN] [mtu NN]\n" \
+       "	" USE_FEATURE_IFCONFIG_HW("[hw ether ADDRESS] ") "[metric NN] [mtu NN]\n" \
        "	[[-]trailers] [[-]arp] [[-]allmulti]\n" \
        "	[multicast] [[-]promisc] [txqueuelen NN] [[-]dynamic]\n" \
 	USE_FEATURE_IFCONFIG_MEMSTART_IOADDR_IRQ( \
        "	[mem_start NN] [io_addr NN] [irq NN]\n") \
        "	[up|down] ..."
 
-#define ifenslave_trivial_usage \
-       "[-cdf] master-iface <slave-iface...>"
-#define ifenslave_full_usage "\n\n" \
-       "Configure network interfaces for parallel routing\n" \
-     "\nOptions:" \
-     "\n	-c, --change-active	Change active slave" \
-     "\n	-d, --detach		Remove slave interface from bonding device" \
-     "\n	-f, --force		Force, even if interface is not Ethernet" \
-/*   "\n	-r, --receive-slave	Create a receive-only slave" */
-
-#define ifenslave_example_usage \
-       "To create a bond device, simply follow these three steps :\n" \
-       "- ensure that the required drivers are properly loaded :\n" \
-       "  # modprobe bonding ; modprobe <3c59x|eepro100|pcnet32|tulip|...>\n" \
-       "- assign an IP address to the bond device :\n" \
-       "  # ifconfig bond0 <addr> netmask <mask> broadcast <bcast>\n" \
-       "- attach all the interfaces you need to the bond device :\n" \
-       "  # ifenslave bond0 eth0 eth1 eth2\n" \
-       "  If bond0 didn't have a MAC address, it will take eth0's. Then, all\n" \
-       "  interfaces attached AFTER this assignment will get the same MAC addr.\n\n" \
-       "  To detach a dead interface without setting the bond device down :\n" \
-       "   # ifenslave -d bond0 eth1\n\n" \
-       "  To set the bond device down and automatically release all the slaves :\n" \
-       "   # ifconfig bond0 down\n\n" \
-       "  To change active slave :\n" \
-       "   # ifenslave -c bond0 eth0\n" \
-
 #define ifup_trivial_usage \
-       "[-ain"USE_FEATURE_IFUPDOWN_MAPPING("m")"vf] ifaces..."
-#define ifup_full_usage "\n\n" \
-       "Options:" \
-     "\n	-a	De/configure all interfaces automatically" \
-     "\n	-i FILE	Use FILE for interface definitions" \
-     "\n	-n	Print out what would happen, but don't do it" \
-	USE_FEATURE_IFUPDOWN_MAPPING( \
-     "\n		(note: doesn't disable mappings)" \
-     "\n	-m	Don't run any mappings" \
-	) \
-     "\n	-v	Print out what would happen before doing it" \
-     "\n	-f	Force de/configuration" \
+       "[-ahinv] ifaces..."
+#define ifup_full_usage \
+       "Options:\n" \
+       "	-a	De/configure all interfaces automatically\n" \
+       "	-i FILE	Use FILE for interface definitions\n" \
+       "	-n	Print out what would happen, but don't do it\n" \
+       "		(note that this option doesn't disable mappings)\n" \
+       "	-v	Print out what would happen before doing it\n" \
+       "	-m	Don't run any mappings\n" \
+       "	-f	Force de/configuration"
 
 #define ifdown_trivial_usage \
-       "[-ain"USE_FEATURE_IFUPDOWN_MAPPING("m")"vf] ifaces..."
-#define ifdown_full_usage "\n\n" \
-       "Options:" \
-     "\n	-a	De/configure all interfaces automatically" \
-     "\n	-i FILE	Use FILE for interface definitions" \
-     "\n	-n	Print out what would happen, but don't do it" \
-	USE_FEATURE_IFUPDOWN_MAPPING( \
-     "\n		(note: doesn't disable mappings)" \
-     "\n	-m	Don't run any mappings" \
-	) \
-     "\n	-v	Print out what would happen before doing it" \
-     "\n	-f	Force de/configuration" \
+       "[-ahinv] ifaces..."
+#define ifdown_full_usage \
+       "Options:\n" \
+       "	-a	De/configure all interfaces automatically\n" \
+       "	-i FILE	Use FILE for interface definitions\n" \
+       "	-n	Print out what would happen, but don't do it\n" \
+       "		(note that this option doesn't disable mappings)\n" \
+       "	-v	Print out what would happen before doing it\n" \
+       "	-m	Don't run any mappings\n" \
+       "	-f	Force de/configuration"
 
 #define inetd_trivial_usage \
-       "[-fe] [-q N] [-R N] [CONFFILE]"
-#define inetd_full_usage "\n\n" \
-       "Listen for network connections and launch programs\n" \
-     "\nOptions:" \
-     "\n	-f	Run in foreground" \
-     "\n	-e	Log to stderr" \
-     "\n	-q N    Socket listen queue (default: 128)" \
-     "\n	-R N	Pause services after N connects/min" \
-     "\n		(default: 0 - disabled)" \
+       "[-f] [-q len] [conf]"
+#define inetd_full_usage \
+       "Listen for network connections and launch programs" \
+       "\n\nOptions:\n" \
+       "	-f	Run in foreground\n" \
+       "	-q N	Set the size of the socket listen queue to N\n" \
+       "		(default: 128)"
 
 #define init_trivial_usage \
        ""
-#define init_full_usage "\n\n" \
+#define init_full_usage \
        "Init is the parent of all processes"
-
 #define init_notes_usage \
 "This version of init is designed to be run only by the kernel.\n" \
 "\n" \
@@ -1833,67 +1656,40 @@
 "	::shutdown:/bin/umount -a -r\n" \
 "	::shutdown:/sbin/swapoff -a\n"
 
-#define inotifyd_trivial_usage \
-	"/user/space/agent dir/or/file/being/watched[:mask] ..."
-#define inotifyd_full_usage "\n\n" \
-       "Spawn userspace agent on filesystem changes." \
-     "\nWhen a filesystem event matching the mask occurs" \
-     "\non specified file/directory an userspace agent is spawned" \
-     "\nwith the parameters:" \
-     "\n1. actual event(s)" \
-     "\n2. file/directory name" \
-     "\n3. name of subfile (if any), in case of watching a directory" \
-     "\n" \
-     "\n	a	File is accessed" \
-     "\n	c	File is modified" \
-     "\n	e	Metadata changed" \
-     "\n	w	Writtable file is closed" \
-     "\n	0	Unwrittable file is closed" \
-     "\n	r	File is opened" \
-     "\n	m	File is moved from X" \
-     "\n	y	File is moved to Y" \
-     "\n	n	Subfile is created" \
-     "\n	d	Subfile is deleted" \
-     "\n	D	Self is deleted" \
-     "\n	M	Self is moved" \
-
 #define insmod_trivial_usage \
 	USE_FEATURE_2_4_MODULES("[OPTION]... ") "MODULE [symbol=value]..."
-#define insmod_full_usage "\n\n" \
+#define insmod_full_usage \
        "Load the specified kernel modules into the kernel" \
-	USE_FEATURE_2_4_MODULES( "\n" \
-     "\nOptions:" \
-     "\n	-f	Force module to load into the wrong kernel version" \
-     "\n	-k	Make module autoclean-able" \
-     "\n	-v	Verbose" \
-     "\n	-q	Quiet" \
-     "\n	-L	Lock to prevent simultaneous loads of a module" \
+	USE_FEATURE_2_4_MODULES( \
+       "\n\nOptions:\n" \
+       "	-f	Force module to load into the wrong kernel version\n" \
+       "	-k	Make module autoclean-able\n" \
+       "	-v	Verbose\n" \
+       "	-q	Quiet\n" \
+       "	-L	Lock to prevent simultaneous loads of a module\n" \
 	USE_FEATURE_INSMOD_LOAD_MAP( \
-     "\n	-m	Output load map to stdout" \
+       "	-m	Output load map to stdout\n" \
 	) \
-     "\n	-o NAME	Set internal module name to NAME" \
-     "\n	-x	Do not export externs" \
+       "	-o NAME	Set internal module name to NAME\n" \
+       "	-x	Do not export externs" \
 	)
 
-/* -v, -b, -c are ignored */
 #define install_trivial_usage \
-       "[-cdDsp] [-o USER] [-g GRP] [-m MODE] [source] dest|directory"
-#define install_full_usage "\n\n" \
-       "Copy files and set attributes\n" \
-     "\nOptions:" \
-     "\n	-c	Just copy (default)" \
-     "\n	-d	Create directories" \
-     "\n	-D	Create leading target directories" \
-     "\n	-s	Strip symbol table" \
-     "\n	-p	Preserve date" \
-     "\n	-o USER	Set ownership" \
-     "\n	-g GRP	Set group ownership" \
-     "\n	-m MODE	Set permissions" \
+       "[-cgmops] [sources] dest|directory"
+#define install_full_usage \
+       "Copy files and set attributes" \
+       "\n\nOptions:\n" \
+       "	-c	Copy the file, default\n" \
+       "	-d	Create directories\n" \
+       "	-g	Set group ownership\n" \
+       "	-m	Set permissions\n" \
+       "	-o	Set ownership\n" \
+       "	-p	Preserve date\n" \
+       "	-s	Strip symbol tables" \
 	USE_SELINUX( \
-     "\n	-Z	Set security context" \
+       "\n	-Z	Set security context of copy" \
 	)
-
-/* would need to make the " | " optional depending on more than one selected: */
+/* would need to make the " | " optional depending on more than one selected */
 #define ip_trivial_usage \
        "[OPTIONS] {" \
 	USE_FEATURE_IP_ADDRESS("address | ") \
@@ -1902,7 +1698,7 @@
 	USE_FEATURE_IP_TUNNEL("tunnel | ") \
 	USE_FEATURE_IP_RULE("rule") \
        "} {COMMAND}"
-#define ip_full_usage "\n\n" \
+#define ip_full_usage \
        "ip [OPTIONS] OBJECT {COMMAND}\n" \
        "where OBJECT := {" \
 	USE_FEATURE_IP_ADDRESS("address | ") \
@@ -1911,132 +1707,129 @@
 	USE_FEATURE_IP_TUNNEL("tunnel | ") \
 	USE_FEATURE_IP_RULE("rule") \
        "}\n" \
-       "OPTIONS := { -f[amily] { inet | inet6 | link } | -o[neline] }" \
+       "OPTIONS := { -f[amily] { inet | inet6 | link } | -o[neline] }"
 
 #define ipaddr_trivial_usage \
        "{ {add|del} IFADDR dev STRING | {show|flush}\n" \
        "		[dev STRING] [to PREFIX] }"
-#define ipaddr_full_usage "\n\n" \
+#define ipaddr_full_usage \
        "ipaddr {add|delete} IFADDR dev STRING\n" \
        "ipaddr {show|flush} [dev STRING] [scope SCOPE-ID]\n" \
        "	[to PREFIX] [label PATTERN]\n" \
        "	IFADDR := PREFIX | ADDR peer PREFIX\n" \
        "	[broadcast ADDR] [anycast ADDR]\n" \
        "	[label STRING] [scope SCOPE-ID]\n" \
-       "	SCOPE-ID := [host | link | global | NUMBER]" \
+       "	SCOPE-ID := [host | link | global | NUMBER]"
 
 #define ipcalc_trivial_usage \
        "[OPTION]... ADDRESS[[/]NETMASK] [NETMASK]"
-#define ipcalc_full_usage "\n\n" \
-       "Calculate IP network settings from a IP address\n" \
-     "\nOptions:" \
+#define ipcalc_full_usage \
+       "Calculate IP network settings from a IP address" \
+       "\n\nOptions:" \
 	USE_FEATURE_IPCALC_LONG_OPTIONS( \
-     "\n	-b,--broadcast	Display calculated broadcast address" \
-     "\n	-n,--network	Display calculated network address" \
-     "\n	-m,--netmask	Display default netmask for IP" \
+       "\n	-b,--broadcast	Display calculated broadcast address" \
+       "\n	-n,--network	Display calculated network address" \
+       "\n	-m,--netmask	Display default netmask for IP" \
 	USE_FEATURE_IPCALC_FANCY( \
-     "\n	-p,--prefix	Display the prefix for IP/NETMASK" \
-     "\n	-h,--hostname	Display first resolved host name" \
-     "\n	-s,--silent	Don't ever display error messages" \
+       "\n	-p,--prefix	Display the prefix for IP/NETMASK" \
+       "\n	-h,--hostname	Display first resolved host name" \
+       "\n	-s,--silent	Don't ever display error messages" \
 	) \
 	) \
 	SKIP_FEATURE_IPCALC_LONG_OPTIONS( \
-     "\n	-b	Display calculated broadcast address" \
-     "\n	-n	Display calculated network address" \
-     "\n	-m	Display default netmask for IP" \
+       "\n	-b	Display calculated broadcast address" \
+       "\n	-n	Display calculated network address" \
+       "\n	-m	Display default netmask for IP" \
 	USE_FEATURE_IPCALC_FANCY( \
-     "\n	-p	Display the prefix for IP/NETMASK" \
-     "\n	-h	Display first resolved host name" \
-     "\n	-s	Don't ever display error messages" \
+       "\n	-p	Display the prefix for IP/NETMASK" \
+       "\n	-h	Display first resolved host name" \
+       "\n	-s	Don't ever display error messages" \
 	) \
 	)
 
 #define ipcrm_trivial_usage \
-       "[-MQS key] [-mqs id]"
-#define ipcrm_full_usage "\n\n" \
-       "Upper-case options MQS remove an object by shmkey value.\n" \
-       "Lower-case options remove an object by shmid value.\n" \
-     "\nOptions:" \
-     "\n	-mM	Remove memory segment after last detach" \
-     "\n	-qQ	Remove message queue" \
-     "\n	-sS	Remove semaphore" \
+       "[-[MQS] key] [-[mqs] id]"
+#define ipcrm_full_usage \
+       "The upper-case options MQS are used to remove a shared memory segment by a\n" \
+       "segment by a shmkey value. The lower-case options mqs are used\n" \
+       "to remove a segment by shmid value.\n" \
+       "\n\nOptions:\n" \
+       "	-[mM]	Remove the memory segment after the last detach\n" \
+       "	-[qQ]	Remove the message queue\n" \
+       "	-[sS]	Remove the semaphore"
 
 #define ipcs_trivial_usage \
        "[[-smq] -i shmid] | [[-asmq] [-tcplu]]"
-#define ipcs_full_usage "\n\n" \
-       "	-i	Show specific resource" \
-     "\nResource specification:" \
-     "\n	-m	Shared memory segments" \
-     "\n	-q	Message queues" \
-     "\n	-s	Semaphore arrays" \
-     "\n	-a	All (default)" \
-     "\nOutput format:" \
-     "\n	-t	Time" \
-     "\n	-c	Creator" \
-     "\n	-p	Pid" \
-     "\n	-l	Limits" \
-     "\n	-u	Summary" \
+#define ipcs_full_usage \
+       "	-i	Show a specific resource\n" \
+       "Resource specification:\n" \
+       "	-m	Shared memory segments\n" \
+       "	-q	Message queues\n" \
+       "	-s	Semaphore arrays\n" \
+       "	-a	All (default)\n" \
+       "Output format:\n" \
+       "	-t	Time\n" \
+       "	-c	Creator\n" \
+       "	-p	Pid\n" \
+       "	-l	Limits\n" \
+       "	-u	Summary"
 
 #define iplink_trivial_usage \
        "{ set DEVICE { up | down | arp { on | off } | show [DEVICE] }"
-#define iplink_full_usage "\n\n" \
+#define iplink_full_usage \
        "iplink set DEVICE { up | down | arp | multicast { on | off } |\n" \
        "			dynamic { on | off } |\n" \
        "			mtu MTU }\n" \
-       "iplink show [DEVICE]" \
+       "iplink show [DEVICE]"
 
 #define iproute_trivial_usage \
        "{ list | flush | { add | del | change | append |\n" \
        "		replace | monitor } ROUTE }"
-#define iproute_full_usage "\n\n" \
+#define iproute_full_usage \
        "iproute { list | flush } SELECTOR\n" \
        "iproute get ADDRESS [from ADDRESS iif STRING]\n" \
        "			[oif STRING]  [tos TOS]\n" \
        "iproute { add | del | change | append | replace | monitor } ROUTE\n" \
        "			SELECTOR := [root PREFIX] [match PREFIX] [proto RTPROTO]\n" \
-       "			ROUTE := [TYPE] PREFIX [tos TOS] [proto RTPROTO]\n" \
-       "				[metric METRIC]" \
+       "			ROUTE := [TYPE] PREFIX [tos TOS] [proto RTPROTO]"
 
 #define iprule_trivial_usage \
        "{[list | add | del] RULE}"
-#define iprule_full_usage "\n\n" \
+#define iprule_full_usage \
        "iprule [list | add | del] SELECTOR ACTION\n" \
        "	SELECTOR := [from PREFIX] [to PREFIX] [tos TOS] [fwmark FWMARK]\n" \
        "			[dev STRING] [pref NUMBER]\n" \
        "	ACTION := [table TABLE_ID] [nat ADDRESS]\n" \
        "			[prohibit | reject | unreachable]\n" \
        "			[realms [SRCREALM/]DSTREALM]\n" \
-       "	TABLE_ID := [local | main | default | NUMBER]" \
+       "	TABLE_ID := [local | main | default | NUMBER]"
 
 #define iptunnel_trivial_usage \
        "{ add | change | del | show } [NAME]\n" \
        "	[mode { ipip | gre | sit }]\n" \
        "	[remote ADDR] [local ADDR] [ttl TTL]"
-#define iptunnel_full_usage "\n\n" \
+#define iptunnel_full_usage \
        "iptunnel { add | change | del | show } [NAME]\n" \
        "	[mode { ipip | gre | sit }] [remote ADDR] [local ADDR]\n" \
        "	[[i|o]seq] [[i|o]key KEY] [[i|o]csum]\n" \
-       "	[ttl TTL] [tos TOS] [[no]pmtudisc] [dev PHYS_DEV]" \
+       "	[ttl TTL] [tos TOS] [[no]pmtudisc] [dev PHYS_DEV]"
 
 #define kbd_mode_trivial_usage \
-       "[-a|k|s|u] [-C TTY]"
-#define kbd_mode_full_usage "\n\n" \
-       "Report or set the keyboard mode\n" \
-     "\nOptions set mode:" \
-     "\n	-a	Default (ASCII)" \
-     "\n	-k	Medium-raw (keyboard)" \
-     "\n	-s	Raw (scancode)" \
-     "\n	-u	Unicode (utf-8)" \
-     "\n	-C TTY	Affect TTY instead of /dev/tty" \
+       "[-a|k|s|u]"
+#define kbd_mode_full_usage \
+       "Report or set the keyboard mode" \
+       "\n\nOptions set mode:\n" \
+       "	-a	Default (ASCII)\n" \
+       "	-k	Medium-raw (keyboard)\n" \
+       "	-s	Raw (scancode)\n" \
+       "	-u	Unicode (utf-8)"
 
 #define kill_trivial_usage \
-       "[-l] [-SIG] PID..."
-#define kill_full_usage "\n\n" \
-       "Send a signal (default is TERM) to given PIDs\n" \
-     "\nOptions:" \
-     "\n	-l	List all signal names and numbers" \
-/*   "\n	-s SIG	Yet another way of specifying SIG" */ \
-
+       "[-l] [-signal] process-id [process-id ...]"
+#define kill_full_usage \
+       "Send a signal (default is TERM) to the specified process(es)" \
+       "\n\nOptions:\n" \
+       "	-l	List all signal names and numbers"
 #define kill_example_usage \
        "$ ps | grep apache\n" \
        "252 root     root     S [apache]\n" \
@@ -2048,132 +1841,116 @@
        "$ kill 252\n"
 
 #define killall_trivial_usage \
-       "[-l] [-q] [-SIG] process-name..."
-#define killall_full_usage "\n\n" \
-       "Send a signal (default is TERM) to given processes\n" \
-     "\nOptions:" \
-     "\n	-l	List all signal names and numbers" \
-/*   "\n	-s SIG	Yet another way of specifying SIG" */ \
-     "\n	-q	Do not complain if no processes were killed" \
-
+       "[-l] [-q] [-signal] process-name [process-name ...]"
+#define killall_full_usage \
+       "Send a signal (default is TERM) to the specified process(es)" \
+       "\n\nOptions:\n" \
+       "	-l	List all signal names and numbers\n" \
+       "	-q	Do not complain if no processes were killed"
 #define killall_example_usage \
        "$ killall apache\n"
 
 #define killall5_trivial_usage \
-       "[-l] [-SIG]"
-#define killall5_full_usage "\n\n" \
-       "Send a signal (default is TERM) to all processes outside current session\n" \
-     "\nOptions:" \
-     "\n	-l	List all signal names and numbers" \
-/*   "\n	-s SIG	Yet another way of specifying SIG" */ \
+       "[-l] [-signal]"
+#define killall5_full_usage \
+       "Send a signal (default is TERM) to all processes outside current session" \
+       "\n\nOptions:\n" \
+       "	-l	List all signal names and numbers\n" \
 
 #define klogd_trivial_usage \
-       "[-c N] [-n]"
-#define klogd_full_usage "\n\n" \
-       "Kernel logger\n" \
-     "\nOptions:" \
-     "\n	-c N	Only messages with level < N are printed to console" \
-     "\n	-n	Run in foreground" \
+       "[-c n] [-n]"
+#define klogd_full_usage \
+       "Kernel logger" \
+       "\n\nOptions:\n" \
+       "	-c n	Sets the default log level of console messages to n\n" \
+       "	-n	Run in foreground"
 
 #define length_trivial_usage \
        "STRING"
-#define length_full_usage "\n\n" \
-       "Print STRING's length"
-
+#define length_full_usage \
+       "Print out the length of the specified STRING"
 #define length_example_usage \
        "$ length Hello\n" \
        "5\n"
 
 #define less_trivial_usage \
-       "[-EMNmh~I?] [FILE...]"
-#define less_full_usage "\n\n" \
+       "[-EMNmh~?] FILE1 FILE2..."
+#define less_full_usage \
        "View a file or list of files. The position within files can be\n" \
-       "changed, and files can be manipulated in various ways.\n" \
-     "\nOptions:" \
-     "\n	-E	Quit once the end of a file is reached" \
-     "\n	-M,-m	Display a status line containing the line numbers" \
-     "\n		and percentage through the file" \
-     "\n	-N	Prefix line numbers to each line" \
-     "\n	-I	Ignore case in all searches" \
-     "\n	-~	Suppress ~s displayed past the end of the file" \
-
-#define linux32_trivial_usage NOUSAGE_STR
-#define linux32_full_usage ""
-#define linux64_trivial_usage NOUSAGE_STR
-#define linux64_full_usage ""
-
-#define linuxrc_trivial_usage NOUSAGE_STR
-#define linuxrc_full_usage ""
+       "changed, and files can be manipulated in various ways." \
+       "\n\nOptions:\n" \
+       "	-E	Quit once the end of a file is reached\n" \
+       "	-M,-m	Display a status line containing the current line numbers\n" \
+       "		and the percentage through the file\n" \
+       "	-N	Prefix line numbers to each line\n" \
+       "	-~	Suppress ~s displayed when input past the end of the file is\n" \
+       "		reached"
 
 #define setarch_trivial_usage \
-       "personality program [args...]"
-#define setarch_full_usage "\n\n" \
+       "personality program [args ...]"
+#define setarch_full_usage \
        "Personality may be:\n" \
        "	linux32		Set 32bit uname emulation\n" \
-       "	linux64		Set 64bit uname emulation" \
+       "	linux64		Set 64bit uname emulation"
 
 #define ln_trivial_usage \
        "[OPTION] TARGET... LINK_NAME|DIRECTORY"
-#define ln_full_usage "\n\n" \
+#define ln_full_usage \
        "Create a link named LINK_NAME or DIRECTORY to the specified TARGET.\n" \
-       "Use '--' to indicate that all following arguments are non-options.\n" \
-     "\nOptions:" \
-     "\n	-s	Make symlinks instead of hardlinks" \
-     "\n	-f	Remove existing destination files" \
-     "\n	-n	Don't dereference symlinks - treat like normal file" \
-     "\n	-b	Make a backup of the target (if exists) before link operation" \
-     "\n	-S suf	Use suffix instead of ~ when making backup files" \
-
+       "You may use '--' to indicate that all following arguments are non-options." \
+       "\n\nOptions:\n" \
+       "	-s	Make symlinks instead of hardlinks\n" \
+       "	-f	Remove existing destination files\n" \
+       "	-n	Don't dereference symlinks - treat like normal file\n" \
+       "	-b	Make a backup of the target (if exists) before link operation\n" \
+       "	-S suf	Use suffix instead of ~ when making backup files"
 #define ln_example_usage \
        "$ ln -s BusyBox /tmp/ls\n" \
        "$ ls -l /tmp/ls\n" \
        "lrwxrwxrwx    1 root     root            7 Apr 12 18:39 ls -> BusyBox*\n"
 
-#define load_policy_trivial_usage NOUSAGE_STR
-#define load_policy_full_usage ""
+#define load_policy_trivial_usage
+
+#define load_policy_full_usage
 
 #define loadfont_trivial_usage \
        "< font"
-#define loadfont_full_usage "\n\n" \
-       "Load a console font from standard input" \
-/*   "\n	-C TTY	Affect TTY instead of /dev/tty" */ \
-
+#define loadfont_full_usage \
+       "Load a console font from standard input"
 #define loadfont_example_usage \
        "$ loadfont < /etc/i18n/fontname\n"
 
 #define loadkmap_trivial_usage \
        "< keymap"
-#define loadkmap_full_usage "\n\n" \
-       "Load a binary keyboard translation table from standard input\n" \
-/*   "\n	-C TTY	Affect TTY instead of /dev/tty" */ \
-
+#define loadkmap_full_usage \
+       "Load a binary keyboard translation table from standard input"
 #define loadkmap_example_usage \
        "$ loadkmap < /etc/i18n/lang-keymap\n"
 
 #define logger_trivial_usage \
        "[OPTION]... [MESSAGE]"
-#define logger_full_usage "\n\n" \
-       "Write MESSAGE to the system log. If MESSAGE is omitted, log stdin.\n" \
-     "\nOptions:" \
-     "\n	-s	Log to stderr as well as the system log" \
-     "\n	-t TAG	Log using the specified tag (defaults to user name)" \
-     "\n	-p PRIO	Priority (numeric or facility.level pair)" \
-
+#define logger_full_usage \
+       "Write MESSAGE to the system log. If MESSAGE is omitted, log stdin." \
+       "\n\nOptions:\n" \
+       "	-s	Log to stderr as well as the system log\n" \
+       "	-t TAG	Log using the specified tag (defaults to user name)\n" \
+       "	-p PRIO	Enter the message with the specified priority.\n" \
+       "		This may be numerical or a 'facility.level' pair."
 #define logger_example_usage \
        "$ logger \"hello\"\n"
 
 #define login_trivial_usage \
-       "[-p] [-h HOST] [[-f] USER]"
-#define login_full_usage "\n\n" \
-       "Begin a new session on the system\n" \
-     "\nOptions:" \
-     "\n	-f	Do not authenticate (user already authenticated)" \
-     "\n	-h	Name of the remote host" \
-     "\n	-p	Preserve environment" \
+       "[OPTION]... [username] [ENV=VAR ...]"
+#define login_full_usage \
+       "Begin a new session on the system" \
+       "\n\nOptions:\n" \
+       "	-f	Do not authenticate (user already authenticated)\n" \
+       "	-h	Name of the remote host for this login\n" \
+       "	-p	Preserve environment"
 
 #define logname_trivial_usage \
        ""
-#define logname_full_usage "\n\n" \
+#define logname_full_usage \
        "Print the name of the current user"
 #define logname_example_usage \
        "$ logname\n" \
@@ -2181,20 +1958,19 @@
 
 #define logread_trivial_usage \
        "[OPTION]..."
-#define logread_full_usage "\n\n" \
-       "Show messages in syslogd's circular buffer\n" \
-     "\nOptions:" \
-     "\n	-f	Output data as log grows" \
+#define logread_full_usage \
+       "Show the messages from syslogd (using circular buffer)" \
+       "\n\nOptions:\n" \
+       "	-f	Output data as the log grows"
 
 #define losetup_trivial_usage \
        "[-o OFS] LOOPDEV FILE - associate loop devices\n" \
        "	losetup -d LOOPDEV - disassociate\n" \
        "	losetup [-f] - show"
-#define losetup_full_usage "\n\n" \
-       "Options:" \
-     "\n	-o OFS	Start OFS bytes into FILE" \
-     "\n	-f	Show first free loop device" \
-
+#define losetup_full_usage \
+       "Options:\n" \
+       "	-o OFS	Start OFS bytes into FILE\n" \
+       "	-f	Show first free loop device"
 #define losetup_notes_usage \
        "No arguments will display all current associations.\n" \
        "One argument (losetup /dev/loop1) will display the current association\n" \
@@ -2203,37 +1979,6 @@
        "Two arguments (losetup /dev/loop1 file.img) create a new association,\n" \
        "with an optional offset (-o 12345). Encryption is not yet supported.\n" \
        "losetup -f will show the first loop free loop device\n\n"
-
-#define lpd_trivial_usage \
-       "SPOOLDIR [HELPER [ARGS...]]"
-#define lpd_full_usage "\n\n" \
-       "SPOOLDIR must contain (symlinks to) device nodes or directories" \
-     "\nwith names matching print queue names. In the first case, jobs are" \
-     "\nsent directly to the device. Otherwise each job is stored in queue" \
-     "\ndirectory and HELPER program is called. Name of file to print" \
-     "\nis passed in $DATAFILE variable." \
-     "\nExample:" \
-     "\n	tcpsvd -E 0 515 softlimit -m 999999 lpd /var/spool ./print" \
-
-#define lpq_trivial_usage \
-       "[-P queue[@host[:port]]] [-U USERNAME] [-d JOBID...] [-fs]"
-#define lpq_full_usage "\n\n" \
-       "Options:" \
-     "\n	-P	lp service to connect to (else uses $PRINTER)" \
-     "\n	-d	Delete jobs" \
-     "\n	-f	Force any waiting job to be printed" \
-     "\n	-s	Short display" \
-
-#define lpr_trivial_usage \
-       "-P queue[@host[:port]] -U USERNAME -J TITLE -Vmh [FILE...]"
-/* -C CLASS exists too, not shown.
- * CLASS is supposed to be printed on banner page, if one is requested */
-#define lpr_full_usage "\n\n" \
-       "Options:" \
-     "\n	-P	lp service to connect to (else uses $PRINTER)"\
-     "\n	-m	Send mail on completion" \
-     "\n	-h	Print banner page too" \
-     "\n	-V	Verbose" \
 
 #define ls_trivial_usage \
        "[-1Aa" USE_FEATURE_LS_TIMESTAMPS("c") "Cd" \
@@ -2244,91 +1989,90 @@
 	USE_FEATURE_LS_SORTFILES("v") USE_FEATURE_AUTOWIDTH("w") "x" \
 	USE_FEATURE_LS_SORTFILES("X") USE_FEATURE_HUMAN_READABLE("h") "k" \
 	USE_SELINUX("K") "] [filenames...]"
-#define ls_full_usage "\n\n" \
-       "List directory contents\n" \
-     "\nOptions:" \
-     "\n	-1	List in a single column" \
-     "\n	-A	Don't list . and .." \
-     "\n	-a	Don't hide entries starting with ." \
-     "\n	-C	List by columns" \
+#define ls_full_usage \
+       "List directory contents" \
+       "\n\nOptions:" \
+       "\n	-1	List files in a single column" \
+       "\n	-A	Do not list implied . and .." \
+       "\n	-a	Do not hide entries starting with ." \
+       "\n	-C	List entries by columns" \
 	USE_FEATURE_LS_TIMESTAMPS( \
-     "\n	-c	With -l: sort by ctime") \
+       "\n	-c	With -l: show ctime") \
 	USE_FEATURE_LS_COLOR( \
-     "\n	--color[={always,never,auto}]	Control coloring") \
-     "\n	-d	List directory entries instead of contents" \
+       "\n	--color[={always,never,auto}]	Control coloring") \
+       "\n	-d	List directory entries instead of contents" \
 	USE_FEATURE_LS_TIMESTAMPS( \
-     "\n	-e	List full date and time") \
+       "\n	-e	List both full date and full time") \
 	USE_FEATURE_LS_FILETYPES( \
-     "\n	-F	Append indicator (one of */=@|) to entries") \
-     "\n	-i	List inode numbers" \
-     "\n	-l	Long listing format" \
-     "\n	-n	List numeric UIDs and GIDs instead of names" \
+       "\n	-F	Append indicator (one of */=@|) to entries") \
+       "\n	-i	List the i-node for each file" \
+       "\n	-l	Use a long listing format" \
+       "\n	-n	List numeric UIDs and GIDs instead of names" \
 	USE_FEATURE_LS_FILETYPES( \
-     "\n	-p	Append indicator (one of /=@|) to entries") \
+       "\n	-p	Append indicator (one of /=@|) to entries") \
 	USE_FEATURE_LS_FOLLOWLINKS( \
-     "\n	-L	List entries pointed to by symlinks") \
+       "\n	-L	List entries pointed to by symlinks") \
 	USE_FEATURE_LS_RECURSIVE( \
-     "\n	-R	List subdirectories recursively") \
+       "\n	-R	List subdirectories recursively") \
 	USE_FEATURE_LS_SORTFILES( \
-     "\n	-r	Sort in reverse order") \
+       "\n	-r	Sort the listing in reverse order") \
 	USE_FEATURE_LS_SORTFILES( \
-     "\n	-S	Sort by file size") \
-     "\n	-s	List the size of each file, in blocks" \
+       "\n	-S	Sort the listing by file size") \
+       "\n	-s	List the size of each file, in blocks" \
 	USE_FEATURE_AUTOWIDTH( \
-     "\n	-T NUM	Assume tabstop every NUM columns") \
+       "\n	-T NUM	Assume Tabstop every NUM columns") \
 	USE_FEATURE_LS_TIMESTAMPS( \
-     "\n	-t	With -l: sort by modification time") \
+       "\n	-t	With -l: show modification time") \
 	USE_FEATURE_LS_TIMESTAMPS( \
-     "\n	-u	With -l: sort by access time") \
+       "\n	-u	With -l: show access time") \
 	USE_FEATURE_LS_SORTFILES( \
-     "\n	-v	Sort by version") \
+       "\n	-v	Sort the listing by version") \
 	USE_FEATURE_AUTOWIDTH( \
-     "\n	-w NUM	Assume the terminal is NUM columns wide") \
-     "\n	-x	List by lines" \
+       "\n	-w NUM	Assume the terminal is NUM columns wide") \
+       "\n	-x	List entries by lines instead of by columns" \
 	USE_FEATURE_LS_SORTFILES( \
-     "\n	-X	Sort by extension") \
+       "\n	-X	Sort the listing by extension") \
 	USE_FEATURE_HUMAN_READABLE( \
-     "\n	-h	List sizes in human readable format (1K 243M 2G)") \
+       "\n	-h	Print sizes in human readable format (e.g., 1K 243M 2G)") \
 	USE_SELINUX( \
-     "\n	-k	List security context") \
+       "\n	-k	Print security context") \
 	USE_SELINUX( \
-     "\n	-K	List security context in long format") \
+       "\n	-K	Print security context in long format") \
 	USE_SELINUX( \
-     "\n	-Z	List security context and permission") \
+       "\n	-Z	Print security context and permission")
 
 #define lsattr_trivial_usage \
        "[-Radlv] [files...]"
-#define lsattr_full_usage "\n\n" \
-       "List file attributes on an ext2 fs\n" \
-     "\nOptions:" \
-     "\n	-R	Recursively list subdirectories" \
-     "\n	-a	Do not hide entries starting with ." \
-     "\n	-d	List directory entries instead of contents" \
-     "\n	-l	List long flag names" \
-     "\n	-v	List the file's version/generation number" \
+#define lsattr_full_usage \
+       "List file attributes on an ext2 fs" \
+       "\n\nOptions:\n" \
+       "	-R	Recursively list subdirectories\n" \
+       "	-a	Do not hide entries starting with .\n" \
+       "	-d	List directory entries instead of contents\n" \
+       "	-l	Print long flag names\n" \
+       "	-v	List the file's version/generation number"
 
 #define lsmod_trivial_usage \
        ""
-#define lsmod_full_usage "\n\n" \
+#define lsmod_full_usage \
        "List the currently loaded kernel modules"
 
 #if ENABLE_FEATURE_MAKEDEVS_LEAF
 #define makedevs_trivial_usage \
        "NAME TYPE MAJOR MINOR FIRST LAST [s]"
-#define makedevs_full_usage "\n\n" \
-       "Create a range of block or character special files" \
-     "\n" \
-     "\nTYPE is:" \
-     "\n	b	Block device" \
-     "\n	c	Character device" \
-     "\n	f	FIFO, MAJOR and MINOR are ignored" \
-     "\n" \
-     "\nFIRST..LAST specify numbers appended to NAME." \
-     "\nIf 's' is the last argument, the base device is created as well." \
-     "\n" \
-     "\nExamples:" \
-     "\n	makedevs /dev/ttyS c 4 66 2 63   ->  ttyS2-ttyS63" \
-     "\n	makedevs /dev/hda b 3 0 0 8 s    ->  hda,hda1-hda8"
+#define makedevs_full_usage \
+       "Create a range of block or character special files\n\n" \
+       "TYPEs include:\n" \
+       "	b:	Make a block (buffered) device\n" \
+       "	c or u:	Make a character (un-buffered) device\n" \
+       "	p:	Make a named pipe. MAJOR and MINOR are ignored for named pipes\n" \
+       "\n" \
+       "FIRST specifies the number appended to NAME to create the first device.\n" \
+       "LAST specifies the number of the last item that should be created\n" \
+       "If 's' is the last argument, the base device is created as well.\n\n" \
+       "For example:\n" \
+       "	makedevs /dev/ttyS c 4 66 2 63   ->  ttyS2-ttyS63\n" \
+       "	makedevs /dev/hda b 3 0 0 8 s    ->  hda,hda1-hda8"
 #define makedevs_example_usage \
        "# makedevs /dev/ttyS c 4 66 2 63\n" \
        "[creates ttyS2-ttyS63]\n" \
@@ -2339,15 +2083,15 @@
 #if ENABLE_FEATURE_MAKEDEVS_TABLE
 #define makedevs_trivial_usage \
        "[-d device_table] rootdir"
-#define makedevs_full_usage "\n\n" \
+#define makedevs_full_usage \
        "Create a range of special files as specified in a device table.\n" \
        "Device table entries take the form of:\n" \
        "<type> <mode> <uid> <gid> <major> <minor> <start> <inc> <count>\n" \
        "Where name is the file name, type can be one of:\n" \
-       "	f	Regular file\n" \
+       "	f	A regular file\n" \
        "	d	Directory\n" \
-       "	c	Character device\n" \
-       "	b	Block device\n" \
+       "	c	Character special device file\n" \
+       "	b	Block special device file\n" \
        "	p	Fifo (named pipe)\n" \
        "uid is the user id for the target file, gid is the group id for the\n" \
        "target file. The rest of the entries (major, minor, etc) apply to\n" \
@@ -2370,44 +2114,27 @@
        "/dev/hda[0-15]\n"
 #endif
 
-#define makemime_trivial_usage \
-       "[OPTION]... [FILE]..."
-#define makemime_full_usage "\n\n" \
-       "Create MIME-encoded message\n" \
-     "\nOptions:" \
-     "\n	-C      Charset" \
-     "\n	-e	Tranfer encoding. Ignored. base64 is assumed" \
-     "\n" \
-     "\nOther options are silently ignored." \
-
-#define man_trivial_usage \
-       "[OPTION]... [MANPAGE]..."
-#define man_full_usage "\n\n" \
-       "Format and display manual page\n" \
-     "\nOptions:" \
-     "\n	-a      Display all pages" \
-     "\n	-w	Show page locations" \
-
 #define matchpathcon_trivial_usage \
        "[-n] [-N] [-f file_contexts_file] [-p prefix] [-V]"
-#define matchpathcon_full_usage "\n\n" \
+#define matchpathcon_full_usage \
        "	-n	Do not display path" \
-     "\n	-N	Do not use translations" \
-     "\n	-f	Use alternate file_context file" \
-     "\n	-p	Use prefix to speed translations" \
-     "\n	-V	Verify file context on disk matches defaults" \
+       "\n	-N	Do not use translations" \
+       "\n	-f	Use alternate file_context file" \
+       "\n	-p	Use prefix to speed translations" \
+       "\n	-V	Verify file context on disk matches defaults"
 
 #define md5sum_trivial_usage \
        "[OPTION] [FILEs...]" \
 	USE_FEATURE_MD5_SHA1_SUM_CHECK("\n   or: md5sum [OPTION] -c [FILE]")
-#define md5sum_full_usage "\n\n" \
+#define md5sum_full_usage \
        "Print" USE_FEATURE_MD5_SHA1_SUM_CHECK(" or check") " MD5 checksums" \
-	USE_FEATURE_MD5_SHA1_SUM_CHECK( "\n" \
-     "\nOptions:" \
-     "\n	-c	Check MD5 sums against given list" \
-     "\n	-s	Don't output anything, status code shows success" \
-     "\n	-w	Warn about improperly formatted MD5 checksum lines") \
-
+       "\n\nOptions:\n" \
+       "With no FILE, or when FILE is -, read standard input." \
+	USE_FEATURE_MD5_SHA1_SUM_CHECK("\n\n" \
+       "	-c	Check MD5 sums against given list\n" \
+       "\nThe following two options are useful only when verifying checksums:\n" \
+       "	-s	Don't output anything, status code shows success\n" \
+       "	-w	Warn about improperly formatted MD5 checksum lines")
 #define md5sum_example_usage \
        "$ md5sum < busybox\n" \
        "6fd11e98b98a58f64ff3398d7b324003\n" \
@@ -2420,12 +2147,10 @@
 
 #define mdev_trivial_usage \
        "[-s]"
-#define mdev_full_usage "\n\n" \
-       "	-s	Scan /sys and populate /dev during system boot\n" \
-       "\n" \
+#define mdev_full_usage \
+       "	-s	Scan /sys and populate /dev during system boot\n\n" \
        "Called with no options (via hotplug) it uses environment variables\n" \
        "to determine which device to add/remove."
-
 #define mdev_notes_usage "" \
 	USE_FEATURE_MDEV_CONFIG( \
        "The mdev config file contains lines that look like:\n" \
@@ -2441,38 +2166,32 @@
        "and * (run both after creating and before deleting). The commands run in\n" \
        "the /dev directory, and use system() which calls /bin/sh.\n\n" \
 	) \
-       "Config file parsing stops on the first matching line. If no config\n" \
-       "entry is matched, devices are created with default 0:0 660. (Make\n" \
+       "Config file parsing stops on the first matching line. If no config\n"\
+       "entry is matched, devices are created with default 0:0 660. (Make\n"\
        "the last line match .* to override this.)\n\n" \
 	)
 
 #define mesg_trivial_usage \
        "[y|n]"
-#define mesg_full_usage "\n\n" \
+#define mesg_full_usage \
        "Control write access to your terminal\n" \
        "	y	Allow write access to your terminal\n" \
        "	n	Disallow write access to your terminal"
 
 #define microcom_trivial_usage \
-       "[-d DELAY] [-t TIMEOUT] [-s SPEED] [-X] TTY"
-#define microcom_full_usage "\n\n" \
-       "Copy bytes for stdin to TTY and from TTY to stdout\n" \
-     "\nOptions:" \
-     "\n	-d	Wait up to DELAY ms for TTY output before sending every" \
-     "\n		next byte to it" \
-     "\n	-t	Exit if both stdin and TTY are silent for TIMEOUT ms" \
-     "\n	-s	Set serial line to SPEED" \
-     "\n	-X	Disable special meaning of NUL and Ctrl-X from stdin" \
+	"[-s speed] tty-name"
+#define microcom_full_usage \
+	""
 
 #define mkdir_trivial_usage \
        "[OPTION] DIRECTORY..."
-#define mkdir_full_usage "\n\n" \
-       "Create DIRECTORY\n" \
-     "\nOptions:" \
-     "\n	-m	Set permission mode (as in chmod), not rwxrwxrwx - umask" \
-     "\n	-p	No error if existing, make parent directories as needed" \
+#define mkdir_full_usage \
+       "Create the DIRECTORY(ies) if they do not already exist" \
+       "\n\nOptions:\n" \
+       "	-m	Set permission mode (as in chmod), not rwxrwxrwx - umask\n" \
+       "	-p	No error if existing, make parent directories as needed" \
 	USE_SELINUX( \
-     "\n	-Z	Set security context" \
+       "\n	-Z	Set security context" \
 	)
 
 #define mkdir_example_usage \
@@ -2490,63 +2209,63 @@
        "[r fs-revision-level] [-E extended-options] [-v] [-F] [-L volume-label] " \
        "[-M last-mounted-directory] [-S] [-T filesystem-type] " \
        "device [blocks-count]"
-#define mke2fs_full_usage "\n\n" \
-       "	-b size		Block size in bytes" \
-     "\n	-c		Check for bad blocks before creating" \
-     "\n	-E opts		Set extended options" \
-     "\n	-f size		Fragment size in bytes" \
-     "\n	-F		Force (ignore sanity checks)" \
-     "\n	-g num		Number of blocks in a block group" \
-     "\n	-i ratio	The bytes/inode ratio" \
-     "\n	-j		Create a journal (ext3)" \
-     "\n	-J opts		Set journal options (size/device)" \
-     "\n	-l file		Read bad blocks list from file" \
-     "\n	-L lbl		Set the volume label" \
-     "\n	-m percent	Percent of fs blocks to reserve for admin" \
-     "\n	-M dir		Set last mounted directory" \
-     "\n	-n		Do not actually create anything" \
-     "\n	-N num		Number of inodes to create" \
-     "\n	-o os		Set the 'creator os' field" \
-     "\n	-O features	Dir_index/filetype/has_journal/journal_dev/sparse_super" \
-     "\n	-q		Quiet" \
-     "\n	-r rev		Set filesystem revision" \
-     "\n	-S		Write superblock and group descriptors only" \
-     "\n	-T fs-type	Set usage type (news/largefile/largefile4)" \
-     "\n	-v		Verbose" \
+#define mke2fs_full_usage \
+       "	-b size		Block size in bytes\n" \
+       "	-c		Check for bad blocks before creating\n" \
+       "	-E opts		Set extended options\n" \
+       "	-f size		Fragment size in bytes\n" \
+       "	-F		Force (ignore sanity checks)\n" \
+       "	-g num		Number of blocks in a block group\n" \
+       "	-i ratio	The bytes/inode ratio\n" \
+       "	-j		Create a journal (ext3)\n" \
+       "	-J opts		Set journal options (size/device)\n" \
+       "	-l file		Read bad blocks list from file\n" \
+       "	-L lbl		Set the volume label\n" \
+       "	-m percent	Percent of fs blocks to reserve for admin\n" \
+       "	-M dir		Set last mounted directory\n" \
+       "	-n		Do not actually create anything\n" \
+       "	-N num		Number of inodes to create\n" \
+       "	-o os		Set the 'creator os' field\n" \
+       "	-O features	Dir_index/filetype/has_journal/journal_dev/sparse_super\n" \
+       "	-q		Quiet\n" \
+       "	-r rev		Set filesystem revision\n" \
+       "	-S		Write superblock and group descriptors only\n" \
+       "	-T fs-type	Set usage type (news/largefile/largefile4)\n" \
+       "	-v		Verbose"
 
 #define mkfifo_trivial_usage \
        "[OPTIONS] name"
-#define mkfifo_full_usage "\n\n" \
-       "Create named pipe (identical to 'mknod name p')\n" \
-     "\nOptions:" \
-     "\n	-m MODE	Mode (default a=rw)" \
+#define mkfifo_full_usage \
+       "Create a named pipe (identical to 'mknod name p')" \
+       "\n\nOptions:\n" \
+       "	-m	Create the pipe using the specified mode (default a=rw)" \
 	USE_SELINUX( \
-     "\n	-Z	Set security context" \
+       "\n	-Z	Set security context" \
 	)
 
 #define mkfs_minix_trivial_usage \
        "[-c | -l filename] [-nXX] [-iXX] /dev/name [blocks]"
-#define mkfs_minix_full_usage "\n\n" \
-       "Make a MINIX filesystem\n" \
-     "\nOptions:" \
-     "\n	-c		Check device for bad blocks" \
-     "\n	-n [14|30]	Maximum length of filenames" \
-     "\n	-i INODES	Number of inodes for the filesystem" \
-     "\n	-l FILENAME	Read bad blocks list from FILENAME" \
-     "\n	-v		Make version 2 filesystem" \
+#define mkfs_minix_full_usage \
+       "Make a MINIX filesystem" \
+       "\n\nOptions:\n" \
+       "	-c		Check device for bad blocks\n" \
+       "	-n [14|30]	Maximum length of filenames\n" \
+       "	-i INODES	Number of inodes for the filesystem\n" \
+       "	-l FILENAME	Read bad blocks list from FILENAME\n" \
+       "	-v		Make a Minix version 2 filesystem"
 
 #define mknod_trivial_usage \
        "[OPTIONS] NAME TYPE MAJOR MINOR"
-#define mknod_full_usage "\n\n" \
-       "Create a special file (block, character, or pipe)\n" \
-     "\nOptions:" \
-     "\n	-m	Create the special file using the specified mode (default a=rw)" \
-     "\nTYPEs include:" \
-     "\n	b:	Make a block device" \
-     "\n	c or u:	Make a character device" \
-     "\n	p:	Make a named pipe (MAJOR and MINOR are ignored)" \
+#define mknod_full_usage \
+       "Create a special file (block, character, or pipe)" \
+       "\n\nOptions:\n" \
+       "	-m	Create the special file using the specified mode (default a=rw)" \
+       "\n\nTYPEs include:\n" \
+       "	b:	Make a block (buffered) device\n" \
+       "	c or u:	Make a character (un-buffered) device\n" \
+       "	p:	Make a named pipe. MAJOR and MINOR are ignored for named pipes" \
 	USE_SELINUX( \
-     "\n	-Z	Set security context" \
+       "\n	-Z	Set security context" \
 	)
 
 #define mknod_example_usage \
@@ -2554,32 +2273,23 @@
        "$ mknod -m 644 /tmp/pipe p\n"
 
 #define mkswap_trivial_usage \
-       "DEVICE"
-#define mkswap_full_usage "\n\n" \
-       "Prepare block device to be used as swap partition"
-#if 0
-       "[-c] [-v0|-v1] DEVICE [BLOCKS]"
-     "\nOptions:"
-     "\n	-c	Check for readability"
-     "\n	-v0	Make swap version 0 (max 128M)"
-     "\n	-v1	Make swap version 1 (default for kernels > 2.1.117)"
-     "\n	BLOCKS	Number of blocks to use (default is entire partition)"
-#endif
+       "[-c] [-v0|-v1] device [block-count]"
+#define mkswap_full_usage \
+       "Prepare a disk partition to be used as swap partition" \
+       "\n\nOptions:\n" \
+       "	-c		Check for read-ability\n" \
+       "	-v0		Make version 0 swap [max 128 Megs]\n" \
+       "	-v1		Make version 1 swap [big!] (default for kernels > 2.1.117)\n" \
+       "	block-count	Number of block to use (default is entire partition)"
 
 #define mktemp_trivial_usage \
-       "[-dt] [-p DIR] [TEMPLATE]"
-#define mktemp_full_usage "\n\n" \
-       "Create a temporary file with name based on TEMPLATE and print its name.\n" \
-       "TEMPLATE must end with XXXXXX (e.g. [/dir/]nameXXXXXX).\n" \
-     "\nOptions:" \
-     "\n	-d	Make a directory instead of a file" \
-/*   "\n	-q	Fail silently if an error occurs" - we ignore it */ \
-     "\n	-t	Generate a path rooted in temporary directory" \
-     "\n	-p DIR	Use DIR as a temporary directory (implies -t)" \
-     "\n" \
-     "\nFor -t or -p, directory is chosen as follows:" \
-     "\n$TMPDIR if set, else -p DIR, else /tmp" \
-
+       "[-dq] TEMPLATE"
+#define mktemp_full_usage \
+       "Create a temporary file with its name based on TEMPLATE.\n" \
+       "TEMPLATE is any name with six 'Xs' (i.e., /tmp/temp.XXXXXX)." \
+       "\n\nOptions:\n" \
+       "	-d	Make a directory instead of a file\n" \
+       "	-q	Fail silently if an error occurs"
 #define mktemp_example_usage \
        "$ mktemp /tmp/temp.XXXXXX\n" \
        "/tmp/temp.mWiLjM\n" \
@@ -2587,21 +2297,15 @@
        "-rw-------    1 andersen andersen        0 Apr 25 17:10 /tmp/temp.mWiLjM\n"
 
 #define modprobe_trivial_usage \
-       "[-knqrsv] MODULE [symbol=value...]"
-#define modprobe_full_usage "\n\n" \
-       "Options:" \
-	USE_FEATURE_2_4_MODULES( \
-     "\n	-k	Make module autoclean-able" \
-	) \
-     "\n	-n	Dry run" \
-     "\n	-q	Quiet" \
-     "\n	-r	Remove module (stacks) or do autoclean" \
-     "\n	-s	Report via syslog instead of stderr" \
-     "\n	-v	Verbose" \
-	USE_FEATURE_MODPROBE_BLACKLIST( \
-     "\n	-b	Apply blacklist to module names too" \
-        )
-
+       "[-knqrsv] MODULE [symbol=value ...]"
+#define modprobe_full_usage \
+       "Options:\n" \
+       "	-k	Make module autoclean-able\n" \
+       "	-n	Dry run\n" \
+       "	-q	Quiet\n" \
+       "	-r	Remove module (stacks) or do autoclean\n" \
+       "	-s	Report via syslog instead of stderr\n" \
+       "	-v	Verbose"
 #define modprobe_notes_usage \
 "modprobe can (un)load a stack of modules, passing each module options (when\n" \
 "loading). modprobe uses a configuration file to determine what option(s) to\n" \
@@ -2627,7 +2331,7 @@
 "    the module and the alias.\n" \
 "    A module can be aliased more than once.\n" \
 "\n" \
-"  options <mod_name|alias_name> <symbol=value...>\n" \
+"  options <mod_name|alias_name> <symbol=value ...>\n" \
 "    When loading module mod_name (or the module aliased by alias_name), pass\n" \
 "    the \"symbol=value\" pairs as option to that module.\n" \
 "\n" \
@@ -2663,28 +2367,25 @@
        "   from the command line\n"
 
 #define more_trivial_usage \
-       "[FILE...]"
-#define more_full_usage "\n\n" \
+       "[FILE ...]"
+#define more_full_usage \
        "View FILE or standard input one screenful at a time"
-
 #define more_example_usage \
        "$ dmesg | more\n"
 
 #define mount_trivial_usage \
        "[flags] DEVICE NODE [-o options,more-options]"
-#define mount_full_usage "\n\n" \
-       "Mount a filesystem. Filesystem autodetection requires /proc be mounted.\n" \
-     "\nOptions:" \
-     "\n	-a		Mount all filesystems in fstab" \
-	USE_FEATURE_MOUNT_FAKE( \
-     "\n	-f		"USE_FEATURE_MTAB_SUPPORT("Update /etc/mtab, but ")"don't mount" \
-	) \
+#define mount_full_usage \
+       "Mount a filesystem. Filesystem autodetection requires /proc be mounted." \
+       "\n\nOptions:\n" \
+       "	-a		Mount all filesystems in fstab\n" \
 	USE_FEATURE_MTAB_SUPPORT( \
-     "\n	-n		Don't update /etc/mtab" \
+       "	-f		Update /etc/mtab, but don't mount\n" \
+       "	-n		Don't update /etc/mtab\n" \
 	) \
-     "\n	-r		Read-only mount" \
-     "\n	-t fs-type	Filesystem type" \
-     "\n	-w		Read-write mount (default)" \
+       "	-r		Read-only mount\n" \
+       "	-t fs-type	Filesystem type\n" \
+       "	-w		Read-write mount (default)\n" \
        "\n" \
        "-o option:\n" \
 	USE_FEATURE_MOUNT_LOOP( \
@@ -2694,7 +2395,6 @@
        "	[a]sync		Writes are asynchronous / synchronous\n" \
        "	[no]atime	Disable / enable updates to inode access times\n" \
        "	[no]diratime	Disable / enable atime updates to directories\n" \
-       "	[no]relatime	Disable / enable atime updates relative to modification time\n" \
        "	[no]dev		Allow use of special device files / disallow them\n" \
        "	[no]exec	Allow use of executable files / disallow them\n" \
        "	[no]suid	Allow set-user-id-root programs / disallow them\n" \
@@ -2709,8 +2409,7 @@
        "	ro/rw		Mount for read-only / read-write\n" \
        "\n" \
        "There are EVEN MORE flags that are specific to each filesystem\n" \
-       "You'll have to see the written documentation for those filesystems" \
-
+       "You'll have to see the written documentation for those filesystems"
 #define mount_example_usage \
        "$ mount\n" \
        "/dev/hda3 on / type minix (rw)\n" \
@@ -2724,13 +2423,12 @@
 
 #define mountpoint_trivial_usage \
        "[-q] <[-d] DIR | -x DEVICE>"
-#define mountpoint_full_usage "\n\n" \
-       "mountpoint checks if the directory is a mountpoint\n" \
-     "\nOptions:" \
-     "\n	-q	Quiet" \
-     "\n	-d	Print major/minor device number of the filesystem" \
-     "\n	-x	Print major/minor device number of the blockdevice" \
-
+#define mountpoint_full_usage \
+       "mountpoint checks if the directory is a mountpoint" \
+       "\n\nOptions:\n" \
+       "	-q	Quiet\n" \
+       "	-d	Print major/minor device number of the filesystem\n" \
+       "	-x	Print major/minor device number of the blockdevice"
 #define mountpoint_example_usage \
        "$ mountpoint /proc\n" \
        "/proc is not a mountpoint\n" \
@@ -2739,37 +2437,33 @@
 
 #define mt_trivial_usage \
        "[-f device] opcode value"
-#define mt_full_usage "\n\n" \
+#define mt_full_usage \
        "Control magnetic tape drive operation\n" \
-       "\n" \
-       "Available Opcodes:\n" \
-       "\n" \
+       "\nAvailable Opcodes:\n\n" \
        "bsf bsfm bsr bss datacompression drvbuffer eof eom erase\n" \
        "fsf fsfm fsr fss load lock mkpart nop offline ras1 ras2\n" \
        "ras3 reset retension rewind rewoffline seek setblk setdensity\n" \
-       "setpart tell unload unlock weof wset" \
+       "setpart tell unload unlock weof wset"
 
 #define mv_trivial_usage \
        "[OPTION]... SOURCE DEST\n" \
        "or: mv [OPTION]... SOURCE... DIRECTORY"
-#define mv_full_usage "\n\n" \
-       "Rename SOURCE to DEST, or move SOURCE(s) to DIRECTORY\n" \
-     "\nOptions:" \
-     "\n	-f	Don't prompt before overwriting" \
-     "\n	-i	Interactive, prompt before overwrite" \
-
+#define mv_full_usage \
+       "Rename SOURCE to DEST, or move SOURCE(s) to DIRECTORY" \
+       "\n\nOptions:\n" \
+       "	-f	Don't prompt before overwriting\n" \
+       "	-i	Interactive, prompt before overwrite"
 #define mv_example_usage \
        "$ mv /tmp/foo /bin/bar\n"
 
 #define nameif_trivial_usage \
        "[-s] [-c FILE] [{IFNAME MACADDR}]"
-#define nameif_full_usage "\n\n" \
-       "Rename network interface while it in the down state\n" \
-     "\nOptions:" \
-     "\n	-c FILE		Use configuration file (default is /etc/mactab)" \
-     "\n	-s		Use syslog (LOCAL0 facility)" \
-     "\n	IFNAME MACADDR	new_interface_name interface_mac_address" \
-
+#define nameif_full_usage \
+       "Rename network interface while it in the down state" \
+       "\n\nOptions:\n" \
+       "	-c FILE		Use configuration file (default is /etc/mactab)\n" \
+       "	-s		Use syslog (LOCAL0 facility)\n" \
+       "	IFNAME MACADDR	new_interface_name interface_mac_address"
 #define nameif_example_usage \
        "$ nameif -s dmz0 00:A0:C9:8C:F6:3F\n" \
        " or\n" \
@@ -2786,20 +2480,20 @@
 #define nc_trivial_usage \
 	USE_NC_EXTRA("[-iN] [-wN] ")USE_NC_SERVER("[-l] [-p PORT] ") \
        "["USE_NC_EXTRA("-f FILENAME|")"IPADDR PORTNUM]"USE_NC_EXTRA(" [-e COMMAND]")
-#define nc_full_usage "\n\n" \
+#define nc_full_usage \
        "Open a pipe to IP:port" USE_NC_EXTRA(" or file") \
 	NC_OPTIONS_STR \
 	USE_NC_EXTRA( \
-     "\n	-e	Exec rest of command line after connect" \
-     "\n	-i SECS	Delay interval for lines sent" \
-     "\n	-w SECS	Timeout for connect" \
-     "\n	-f FILE	Use file (ala /dev/ttyS0) instead of network" \
+       "\n	-e	Exec rest of command line after connect" \
+       "\n	-i SECS	Delay interval for lines sent" \
+       "\n	-w SECS	Timeout for connect" \
+       "\n	-f FILE	Use file (ala /dev/ttyS0) instead of network" \
 	) \
 	USE_NC_SERVER( \
-     "\n	-l	Listen mode, for inbound connects" \
+       "\n	-l	Listen mode, for inbound connects" \
 	USE_NC_EXTRA( \
-     "\n		(use -l twice with -e for persistent server)") \
-     "\n	-p PORT	Local port number" \
+       "\n		(use -l twice with -e for persistent server)") \
+       "\n	-p PORT	Local port number" \
 	)
 
 #define nc_notes_usage "" \
@@ -2823,37 +2517,35 @@
 
 #define nc_trivial_usage \
        "[-options] hostname port  - connect" \
-	USE_NC_SERVER("\n" \
-       "nc [-options] -l -p port [hostname] [port]  - listen")
-#define nc_full_usage "\n\n" \
-       "Options:" \
-     "\n	-e prog [args]	Program to exec after connect (must be last)" \
+	USE_NC_SERVER("\nnc [-options] -l -p port [hostname] [port]  - listen")
+#define nc_full_usage \
 	USE_NC_SERVER( \
-     "\n	-l		Listen mode, for inbound connects" \
+       "-l		Listen mode, for inbound connects\n" \
 	) \
-     "\n	-n		Don't do DNS resolution" \
-     "\n	-s addr		Local address" \
-     "\n	-p port		Local port" \
-     "\n	-u		UDP mode" \
-     "\n	-v		Verbose (cumulative: -vv)" \
-     "\n	-w secs		Timeout for connects and final net reads" \
+       "-n		Don't do DNS resolution" \
+     "\n-s addr		Local address" \
+     "\n-p port		Local port" \
+     "\n-u		UDP mode" \
+     "\n-v		Verbose (cumulative: -vv)" \
+     "\n-w secs		Timeout for connects and final net reads" \
 	USE_NC_EXTRA( \
-     "\n	-i sec		Delay interval for lines sent" /* ", ports scanned" */ \
-     "\n	-o file		Hex dump of traffic" \
-     "\n	-z		Zero-I/O mode (scanning)" \
+     "\n-i sec		Delay interval for lines sent" /* ", ports scanned" */ \
+     "\n-o file		Hex dump of traffic" \
+     "\n-z		Zero-I/O mode (scanning)" \
 	) \
-/*   "\n	-r		Randomize local and remote ports" */
-/*   "\n	-g gateway	Source-routing hop point[s], up to 8" */
-/*   "\n	-G num		Source-routing pointer: 4, 8, 12, ..." */
+     "\n-e prog [args]	Program to exec after connect (must be last)" \
+/*   "\n-r		Randomize local and remote ports" */
+/*   "\n-g gateway	Source-routing hop point[s], up to 8" */
+/*   "\n-G num		Source-routing pointer: 4, 8, 12, ..." */
 /*   "\nport numbers can be individual or ranges: lo-hi [inclusive]" */
 
 #endif
 
 #define netstat_trivial_usage \
-       "[-laentuwxr"USE_FEATURE_NETSTAT_WIDE("W")USE_FEATURE_NETSTAT_PRG("p")"]"
-#define netstat_full_usage "\n\n" \
-       "Display networking information\n" \
-     "\nOptions:" \
+       "[-laentuwxr"USE_FEATURE_NETSTAT_WIDE("W")"]"
+#define netstat_full_usage \
+       "Display networking information" \
+     "\n\nOptions:" \
      "\n	-l	Display listening server sockets" \
      "\n	-a	Display all sockets (default: connected)" \
      "\n	-e	Display other/more information" \
@@ -2865,21 +2557,18 @@
      "\n	-r	Display routing table" \
 	USE_FEATURE_NETSTAT_WIDE( \
      "\n	-W	Display with no column truncation" \
-	) \
-	USE_FEATURE_NETSTAT_PRG( \
-     "\n	-p	Display PID/Program name for sockets" \
 	)
 
 #define nice_trivial_usage \
-       "[-n ADJUST] [COMMAND [ARG]...]"
-#define nice_full_usage "\n\n" \
-       "Run a program with modified scheduling priority\n" \
-     "\nOptions:" \
-     "\n	-n ADJUST	Adjust the scheduling priority by ADJUST" \
+       "[-n ADJUST] [COMMAND [ARG] ...]"
+#define nice_full_usage \
+       "Run a program with modified scheduling priority" \
+       "\n\nOptions:\n" \
+       "	-n ADJUST	Adjust the scheduling priority by ADJUST"
 
 #define nmeter_trivial_usage \
        "format_string"
-#define nmeter_full_usage "\n\n" \
+#define nmeter_full_usage \
        "Monitor system in real time\n\n" \
        "Format specifiers:\n" \
        "%Nc or %[cN]	Monitor CPU. N - bar size, default 10\n" \
@@ -2897,21 +2586,20 @@
        "%b		Monitor block io\n" \
        "%Nt		Show time (with N decimal points)\n" \
        "%Nd		Milliseconds between updates (default=1000)\n" \
-       "%r		Print <cr> instead of <lf> at EOL" \
-
+       "%r		Print <cr> instead of <lf> at EOL"
 #define nmeter_example_usage \
        "nmeter '%250d%t %20c int %i bio %b mem %m forks%p'"
 
 #define nohup_trivial_usage \
        "COMMAND [ARGS]"
-#define nohup_full_usage "\n\n" \
+#define nohup_full_usage \
        "Run a command immune to hangups, with output to a non-tty"
 #define nohup_example_usage \
        "$ nohup make &"
 
 #define nslookup_trivial_usage \
        "[HOST] [SERVER]"
-#define nslookup_full_usage "\n\n" \
+#define nslookup_full_usage \
        "Query the nameserver for the IP address of the given HOST\n" \
        "optionally using a specified DNS server"
 #define nslookup_example_usage \
@@ -2923,96 +2611,85 @@
        "Address:    127.0.0.1\n"
 
 #define od_trivial_usage \
-       "[-aBbcDdeFfHhIiLlOovXx] " USE_DESKTOP("[-t TYPE] ") "[FILE]"
-#define od_full_usage "\n\n" \
+       "[-aBbcDdeFfHhIiLlOovXx] [FILE]"
+#define od_full_usage \
        "Write an unambiguous representation, octal bytes by default, of FILE\n" \
-       "to standard output. With no FILE or when FILE is -, read standard input."
+       "to standard output. With no FILE, or when FILE is -, read standard input."
 
 #define openvt_trivial_usage \
-       "[-c NUM] [-sw] [COMMAND [ARGS]]"
-#define openvt_full_usage "\n\n" \
-       "Start COMMAND on a new virtual terminal\n" \
-     "\nOptions:" \
-     "\n	-c	Use specified VT" \
-     "\n	-s	Switch to the VT" \
-/*   "\n	-l	Run COMMAND as login shell (by prepending '-')" */ \
-     "\n	-w	Wait for COMMAND to exit" \
-
+       "VTNUM COMMAND [ARGS...]"
+#define openvt_full_usage \
+       "Start a command on a new virtual terminal"
 #define openvt_example_usage \
        "openvt 2 /bin/ash\n"
 
-#define parse_trivial_usage \
-       "[-n maxtokens] [-m mintokens] [-d delims] [-f flags] file ..."
-#define parse_full_usage "\n\n" \
-       "[-n maxtokens] [-m mintokens] [-d delims] [-f flags] file ..."
-
 #define passwd_trivial_usage \
        "[OPTION] [name]"
-#define passwd_full_usage "\n\n" \
-       "Change user's password. If no name is specified,\n" \
-       "changes the password for the current user.\n" \
-     "\nOptions:" \
-     "\n	-a	Algorithm to use for password (choices: des, md5)" /* ", sha1)" */ \
-     "\n	-d	Delete password for the account" \
-     "\n	-l	Lock (disable) account" \
-     "\n	-u	Unlock (re-enable) account" \
+#define passwd_full_usage \
+       "Change a user password. If no name is specified,\n" \
+       "changes the password for the current user." \
+       "\n\nOptions:\n" \
+       "	-a	Define which algorithm shall be used for the password\n" \
+       "		(choices: des, md5)\n" /* ", sha1)" */ \
+       "	-d	Delete the password for the specified user account\n" \
+       "	-l	Locks (disables) the specified user account\n" \
+       "	-u	Unlocks (re-enables) the specified user account"
 
 #define chpasswd_trivial_usage \
-	USE_GETOPT_LONG("[--md5|--encrypted]") SKIP_GETOPT_LONG("[-m|-e]")
-#define chpasswd_full_usage "\n\n" \
-       "Read user:password information from stdin " \
-       "and update /etc/passwd accordingly.\n" \
-     "\nOptions:" \
+	USE_GETOPT_LONG("[--md5|--encrypt]") SKIP_GETOPT_LONG("[-m|-e]")
+#define chpasswd_full_usage \
+       "Read user:password information from stdin\n" \
+       "and update /etc/passwd accordingly." \
+       "\n\nOptions:" \
 	USE_GETOPT_LONG( \
-     "\n	-e,--encrypted	Supplied passwords are in encrypted form" \
-     "\n	-m,--md5	Use MD5 encryption instead of DES" \
+       "\n	-e,--encrypt	Supplied passwords are in encrypted form" \
+       "\n	-m,--md5	Use MD5 encryption instead of DES" \
 	) \
 	SKIP_GETOPT_LONG( \
-     "\n	-e	Supplied passwords are in encrypted form" \
-     "\n	-m	Use MD5 encryption instead of DES" \
+       "\n	-e	Supplied passwords are in encrypted form" \
+       "\n	-m	Use MD5 encryption instead of DES" \
 	)
 
 #define patch_trivial_usage \
-       "[-p NUM] [-i DIFF] [-R]"
-#define patch_full_usage "\n\n" \
-       "	-p NUM	Strip NUM leading components from file names" \
-     "\n	-i DIFF	Read DIFF instead of stdin" \
-     "\n	-R	Reverse patch" \
-
+       "[-p num] [-i diff]"
+#define patch_full_usage \
+       "	-p NUM	Strip NUM leading components from file names\n" \
+       "	-i DIFF	Read DIFF instead of stdin"
 #define patch_example_usage \
        "$ patch -p1 < example.diff\n" \
        "$ patch -p0 -i example.diff"
 
 #define pgrep_trivial_usage \
        "[-flnovx] pattern"
-#define pgrep_full_usage "\n\n" \
-       "Display process(es) selected by regex pattern\n" \
-     "\nOptions:" \
-     "\n	-l	Show command name too" \
-     "\n	-f	Match against entire command line" \
-     "\n	-n	Show the newest process only" \
-     "\n	-o	Show the oldest process only" \
-     "\n	-v	Negate the matching" \
-     "\n	-x	Match whole name (not substring)" \
+#define pgrep_full_usage \
+       "Display process(es) selected by regex pattern" \
+       "\n\nOptions:\n" \
+       "	-l	Show command name too\n" \
+       "	-f	Match against entire command line\n" \
+       "	-n	Signal the newest process only\n" \
+       "	-o	Signal the oldest process only\n" \
+       "	-v	Negate the matching\n" \
+       "	-x	Match whole name (not substring)"
 
 #if (ENABLE_FEATURE_PIDOF_SINGLE || ENABLE_FEATURE_PIDOF_OMIT)
-#define pidof_trivial_usage \
-       "[OPTION] [NAME...]"
-#define USAGE_PIDOF "\n\nOptions:"
+#define USAGE_PIDOF "Options:"
 #else
-#define pidof_trivial_usage \
-       "[NAME...]"
-#define USAGE_PIDOF /* none */
+#define USAGE_PIDOF "\nThis version of pidof accepts no options."
 #endif
-#define pidof_full_usage "\n\n" \
-       "List PIDs of all processes with names that match NAMEs" \
+
+#define pidof_trivial_usage \
+       "process-name [OPTION] [process-name ...]"
+
+#define pidof_full_usage \
+       "List the PIDs of all processes with names that match the\n" \
+       "names on the command line\n" \
 	USAGE_PIDOF \
 	USE_FEATURE_PIDOF_SINGLE( \
-     "\n	-s	Show only one PID") \
+       "\n	-s	Display only a single PID") \
 	USE_FEATURE_PIDOF_OMIT( \
-     "\n	-o PID	Omit given pid" \
-     "\n		Use %PPID to omit pid of pidof's parent") \
-
+       "\n	-o PID	Omit given pid") \
+	USE_FEATURE_PIDOF_OMIT( \
+       "\n		Use %PPID to omit the parent pid of pidof itself")
 #define pidof_example_usage \
        "$ pidof init\n" \
        "1\n" \
@@ -3024,40 +2701,34 @@
 #if !ENABLE_FEATURE_FANCY_PING
 #define ping_trivial_usage \
        "host"
-#define ping_full_usage "\n\n" \
+#define ping_full_usage \
        "Send ICMP ECHO_REQUEST packets to network hosts"
 #define ping6_trivial_usage \
        "host"
-#define ping6_full_usage "\n\n" \
+#define ping6_full_usage \
        "Send ICMP ECHO_REQUEST packets to network hosts"
 #else
 #define ping_trivial_usage \
        "[OPTION]... host"
-#define ping_full_usage "\n\n" \
-       "Send ICMP ECHO_REQUEST packets to network hosts\n" \
-     "\nOptions:" \
-     "\n	-4, -6		Force IPv4 or IPv6 hostname resolution" \
-     "\n	-c CNT		Send only CNT pings" \
-     "\n	-s SIZE		Send SIZE data bytes in packets (default=56)" \
-     "\n	-I iface/IP	Use interface or IP address as source" \
-     "\n	-W timeout	Seconds to wait for the first response (default:10)" \
-     "\n			(after all -c CNT packets are sent)" \
-     "\n	-w deadline	Seconds until ping exits (default:infinite)" \
-     "\n			(can exit earlier with -c CNT)" \
-     "\n	-q		Quiet, only displays output at start" \
-     "\n			and when finished" \
-
+#define ping_full_usage \
+       "Send ICMP ECHO_REQUEST packets to network hosts" \
+       "\n\nOptions:\n" \
+       "	-4, -6		Force IPv4 or IPv6 hostname resolution\n" \
+       "	-c CNT		Send only CNT pings\n" \
+       "	-s SIZE		Send SIZE data bytes in packets (default=56)\n" \
+       "	-I iface/IP	Use interface or IP address as source\n" \
+       "	-q		Quiet, only displays output at start\n" \
+       "			and when finished"
 #define ping6_trivial_usage \
        "[OPTION]... host"
-#define ping6_full_usage "\n\n" \
-       "Send ICMP ECHO_REQUEST packets to network hosts\n" \
-     "\nOptions:" \
-     "\n	-c CNT		Send only CNT pings" \
-     "\n	-s SIZE		Send SIZE data bytes in packets (default=56)" \
-     "\n	-I iface/IP	Use interface or IP address as source" \
-     "\n	-q		Quiet, only displays output at start" \
-     "\n			and when finished" \
-
+#define ping6_full_usage \
+       "Send ICMP ECHO_REQUEST packets to network hosts" \
+       "\n\nOptions:\n" \
+       "	-c CNT		Send only CNT pings\n" \
+       "	-s SIZE		Send SIZE data bytes in packets (default=56)\n" \
+       "	-I iface/IP	Use interface or IP address as source\n" \
+       "	-q		Quiet, only displays output at start\n" \
+       "			and when finished"
 #endif
 #define ping_example_usage \
        "$ ping localhost\n" \
@@ -3076,72 +2747,42 @@
        "1 packets transmitted, 1 packets received, 0% packet loss\n" \
        "round-trip min/avg/max = 20.1/20.1/20.1 ms\n"
 
-#define pipe_progress_trivial_usage NOUSAGE_STR
-#define pipe_progress_full_usage ""
-
 #define pivot_root_trivial_usage \
        "NEW_ROOT PUT_OLD"
-#define pivot_root_full_usage "\n\n" \
+#define pivot_root_full_usage \
        "Move the current root file system to PUT_OLD and make NEW_ROOT\n" \
        "the new root file system"
 
 #define pkill_trivial_usage \
        "[-l] | [-fnovx] [-signal] pattern"
-#define pkill_full_usage "\n\n" \
-       "Send a signal to process(es) selected by regex pattern\n" \
-     "\nOptions:" \
-     "\n	-l	List all signals" \
-     "\n	-f	Match against entire command line" \
-     "\n	-n	Signal the newest process only" \
-     "\n	-o	Signal the oldest process only" \
-     "\n	-v	Negate the matching" \
-     "\n	-x	Match whole name (not substring)" \
-
-#define popmaildir_trivial_usage \
-       "[OPTIONS] Maildir [connection-helper ...]"
-#define popmaildir_full_usage "\n\n" \
-       "Fetch content of remote mailbox to local maildir\n" \
-     "\nOptions:" \
-     "\n	-b		Binary mode. Ignored" \
-     "\n	-d		Debug. Ignored" \
-     "\n	-m		Show used memory. Ignored" \
-     "\n	-V		Show version. Ignored" \
-     "\n	-c		Use tcpclient. Ignored" \
-     "\n	-a		Use APOP protocol. Implied. If server supports APOP -> use it" \
-     "\n	-s		Skip authorization" \
-     "\n	-T		Get messages with TOP instead with RETR" \
-     "\n	-k		Keep retrieved messages on the server" \
-     "\n	-t timeout	Set network timeout" \
-     USE_FEATURE_POPMAILDIR_DELIVERY( \
-     "\n	-F \"program arg1 arg2 ...\"	Filter by program. May be multiple" \
-     "\n	-M \"program arg1 arg2 ...\"	Deliver by program" \
-     ) \
-     "\n	-R size		Remove old messages on the server >= size (in bytes). Ignored" \
-     "\n	-Z N1-N2	Remove messages from N1 to N2 (dangerous). Ignored" \
-     "\n	-L size		Do not retrieve new messages >= size (in bytes). Ignored" \
-     "\n	-H lines	Type specified number of lines of a message. Ignored"
-#define popmaildir_example_usage \
-       "$ popmaildir -k ~/Maildir -- nc pop.drvv.ru 110 [<password_file]\n" \
-       "$ popmaildir ~/Maildir -- openssl s_client -quiet -connect pop.gmail.com:995 [<password_file]\n"
+#define pkill_full_usage \
+       "Send a signal to process(es) selected by regex pattern" \
+       "\n\nOptions:\n" \
+       "	-l	List all signals\n" \
+       "	-f	Match against entire command line\n" \
+       "	-n	Signal the newest process only\n" \
+       "	-o	Signal the oldest process only\n" \
+       "	-v	Negate the matching\n" \
+       "	-x	Match whole name (not substring)"
 
 #define poweroff_trivial_usage \
        "[-d delay] [-n] [-f]"
-#define poweroff_full_usage "\n\n" \
-       "Halt and shut off power\n" \
-     "\nOptions:" \
-     "\n	-d	Delay interval for halting" \
-     "\n	-n	No call to sync()" \
-     "\n	-f	Force power off (don't go through init)" \
+#define poweroff_full_usage \
+       "Halt and shut off power" \
+       "\n\nOptions:\n" \
+       "	-d	Delay interval for halting\n" \
+       "	-n	No call to sync()\n" \
+       "	-f	Force power off (don't go through init)"
 
 #define printenv_trivial_usage \
        "[VARIABLES...]"
-#define printenv_full_usage "\n\n" \
+#define printenv_full_usage \
        "Print all or part of environment.\n" \
        "If no environment VARIABLE specified, print them all."
 
 #define printf_trivial_usage \
        "FORMAT [ARGUMENT...]"
-#define printf_full_usage "\n\n" \
+#define printf_full_usage \
        "Format and print ARGUMENT(s) according to FORMAT,\n" \
        "where FORMAT controls the output exactly as in C printf"
 #define printf_example_usage \
@@ -3153,14 +2794,14 @@
 
 #define ps_trivial_usage \
        ""
-#define ps_full_usage "\n\n" \
-       "Report process status\n" \
-     "\nOptions:" \
-     "\n	-o col1,col2=header	Select columns for display" \
+#define ps_full_usage \
+       "Report process status" \
+       "\n\nOptions:" \
+       "\n	-o col1,col2=header	Select columns for display" \
 
 #else /* !ENABLE_DESKTOP */
 
-#if !ENABLE_SELINUX && !ENABLE_FEATURE_PS_WIDE
+#if !defined CONFIG_SELINUX && !ENABLE_FEATURE_PS_WIDE
 #define USAGE_PS "\nThis version of ps accepts no options"
 #else
 #define USAGE_PS "\nOptions:"
@@ -3168,15 +2809,13 @@
 
 #define ps_trivial_usage \
        ""
-#define ps_full_usage "\n\n" \
+#define ps_full_usage \
        "Report process status\n" \
 	USAGE_PS \
 	USE_SELINUX( \
-     "\n	-Z	Show SE Linux context" \
-	) \
+       "\n	-Z	Show SE Linux context") \
 	USE_FEATURE_PS_WIDE( \
-     "\n	w	Wide output" \
-	)
+       "\n	w	Wide output")
 
 #endif /* ENABLE_DESKTOP */
 
@@ -3191,15 +2830,13 @@
        "  742 andersen andersen S [bash]\n" \
        "  743 andersen andersen S -bash\n" \
        "  745 root     root     S [getty]\n" \
-       " 2990 andersen andersen R ps\n" \
+       " 2990 andersen andersen R ps\n"
 
 #define pscan_trivial_usage \
-       "[-cb] [-p MIN_PORT] [-P MAX_PORT] [-t TIMEOUT] [-T MIN_RTT] HOST"
-#define pscan_full_usage "\n\n" \
-       "Scan a host, print all open ports\n" \
-     "\nOptions:" \
-     "\n	-c	Show closed ports too" \
-     "\n	-b	Show blocked ports too" \
+       "[-p MIN_PORT] [-P MAX_PORT] [-t TIMEOUT] [-T MIN_RTT] HOST"
+#define pscan_full_usage \
+       "Scan a host, print all open ports" \
+       "\n\nOptions:" \
      "\n	-p	Scan from this port (default 1)" \
      "\n	-P	Scan up to this port (default 1024)" \
      "\n	-t	Timeout (default 5000 ms)" \
@@ -3207,7 +2844,7 @@
 
 #define pwd_trivial_usage \
        ""
-#define pwd_full_usage "\n\n" \
+#define pwd_full_usage \
        "Print the full filename of the current working directory"
 #define pwd_example_usage \
        "$ pwd\n" \
@@ -3215,240 +2852,183 @@
 
 #define raidautorun_trivial_usage \
        "DEVICE"
-#define raidautorun_full_usage "\n\n" \
+#define raidautorun_full_usage \
        "Tell the kernel to automatically search and start RAID arrays"
 #define raidautorun_example_usage \
        "$ raidautorun /dev/md0"
 
 #define rdate_trivial_usage \
        "[-sp] HOST"
-#define rdate_full_usage "\n\n" \
-       "Get and possibly set the system date and time from a remote HOST\n" \
-     "\nOptions:" \
-     "\n	-s	Set the system date and time (default)" \
-     "\n	-p	Print the date and time" \
-
-#define rdev_trivial_usage \
-       ""
-#define rdev_full_usage "\n\n" \
-       "Print the device node associated with the filesystem mounted at '/'"
-#define rdev_example_usage \
-       "$ rdev\n" \
-       "/dev/mtdblock9 /\n"
+#define rdate_full_usage \
+       "Get and possibly set the system date and time from a remote HOST" \
+       "\n\nOptions:\n" \
+       "	-s	Set the system date and time (default)\n" \
+       "	-p	Print the date and time"
 
 #define readahead_trivial_usage \
        "[FILE]..."
-#define readahead_full_usage "\n\n" \
+#define readahead_full_usage \
        "Preload FILE(s) in RAM cache so that subsequent reads for those" \
        "files do not block on disk I/O"
 
 #define readlink_trivial_usage \
 	USE_FEATURE_READLINK_FOLLOW("[-f] ") "FILE"
-#define readlink_full_usage "\n\n" \
+#define readlink_full_usage \
        "Display the value of a symlink" \
-	USE_FEATURE_READLINK_FOLLOW( "\n" \
-     "\nOptions:" \
-     "\n	-f	Canonicalize by following all symlinks") \
+	USE_FEATURE_READLINK_FOLLOW( \
+       "\n\nOptions:\n" \
+       "	-f	Canonicalize by following all symlinks")
 
 #define readprofile_trivial_usage \
        "[OPTIONS]..."
-#define readprofile_full_usage "\n\n" \
-       "Options:" \
-     "\n	-m mapfile	(Default: /boot/System.map)" \
-     "\n	-p profile	(Default: /proc/profile)" \
-     "\n	-M mult		Set the profiling multiplier to mult" \
-     "\n	-i		Print only info about the sampling step" \
-     "\n	-v		Verbose" \
-     "\n	-a		Print all symbols, even if count is 0" \
-     "\n	-b		Print individual histogram-bin counts" \
-     "\n	-s		Print individual counters within functions" \
-     "\n	-r		Reset all the counters (root only)" \
-     "\n	-n		Disable byte order auto-detection" \
+#define readprofile_full_usage \
+       "Options:\n" \
+       "	-m mapfile	(Default: /boot/System.map)\n" \
+       "	-p profile	(Default: /proc/profile)\n" \
+       "	-M mult		Set the profiling multiplier to mult\n" \
+       "	-i		Print only info about the sampling step\n" \
+       "	-v		Verbose\n" \
+       "	-a		Print all symbols, even if count is 0\n" \
+       "	-b		Print individual histogram-bin counts\n" \
+       "	-s		Print individual counters within functions\n" \
+       "	-r		Reset all the counters (root only)\n" \
+       "	-n		Disable byte order auto-detection"
 
 #define realpath_trivial_usage \
-       "pathname..."
-#define realpath_full_usage "\n\n" \
+       "pathname ..."
+#define realpath_full_usage \
        "Return the absolute pathnames of given argument"
 
 #define reboot_trivial_usage \
        "[-d delay] [-n] [-f]"
-#define reboot_full_usage "\n\n" \
-       "Reboot the system\n" \
-     "\nOptions:" \
-     "\n	-d	Delay interval for rebooting" \
-     "\n	-n	No call to sync()" \
-     "\n	-f	Force reboot (don't go through init)" \
-
-#define reformime_trivial_usage \
-       "[OPTION]... [FILE]..."
-#define reformime_full_usage "\n\n" \
-       "Parse MIME-encoded message\n" \
-     "\nOptions:" \
-     "\n	-x prefix	Extract content of MIME sections to files" \
-     "\n	-X prog [args]	Filter content of MIME sections through prog." \
-     "\n			Must be the last option" \
-     "\n" \
-     "\nOther options are silently ignored." \
+#define reboot_full_usage \
+       "Reboot the system" \
+       "\n\nOptions:\n" \
+       "	-d	Delay interval for rebooting\n" \
+       "	-n	No call to sync()\n" \
+       "	-f	Force reboot (don't go through init)"
 
 #define renice_trivial_usage \
-       "{{-n INCREMENT} | PRIORITY} [[-p | -g | -u] ID...]"
-#define renice_full_usage "\n\n" \
-       "Change priority of running processes\n" \
-     "\nOptions:" \
-     "\n	-n	Adjust current nice value (smaller is faster)" \
-     "\n	-p	Process id(s) (default)" \
-     "\n	-g	Process group id(s)" \
-     "\n	-u	Process user name(s) and/or id(s)" \
+       "{{-n INCREMENT} | PRIORITY} [[-p | -g | -u] ID ...]"
+#define renice_full_usage \
+       "Change priority of running processes" \
+       "\n\nOptions:\n" \
+       "	-n	Adjust current nice value (smaller is faster)\n" \
+       "	-p	Process id(s) (default)\n" \
+       "	-g	Process group id(s)\n" \
+       "	-u	Process user name(s) and/or id(s)"
 
 #define reset_trivial_usage \
        ""
-#define reset_full_usage "\n\n" \
+#define reset_full_usage \
        "Reset the screen"
 
 #define resize_trivial_usage \
        ""
-#define resize_full_usage "\n\n" \
+#define resize_full_usage \
        "Resize the screen"
 
 #define restorecon_trivial_usage \
        "[-iFnrRv] [-e excludedir]... [-o filename] [-f filename | pathname]"
-#define restorecon_full_usage "\n\n" \
+#define restorecon_full_usage \
        "Reset security contexts of files in pathname\n" \
-     "\n	-i		Ignore files that do not exist" \
-     "\n	-f file		File with list of files to process. Use - for stdin" \
-     "\n	-e directory	Directory to exclude" \
-     "\n	-R,-r		Recurse directories" \
-     "\n	-n		Don't change any file labels" \
-     "\n	-o file		Save list of files with incorrect context" \
-     "\n	-v		Verbose" \
-     "\n	-vv		Show changed labels" \
-     "\n	-F		Force reset of context to match file_context" \
-     "\n			for customizable files, or the user section," \
-     "\n			if it has changed" \
+       "\n	-i		Ignore files that do not exist" \
+       "\n	-f file		File with list of files to process. Use - for stdin" \
+       "\n	-e directory	Directory to exclude" \
+       "\n	-R,-r		Recurse directories" \
+       "\n	-n		Don't change any file labels" \
+       "\n	-o file		Save list of files with incorrect context" \
+       "\n	-v		Verbose" \
+       "\n	-vv		Show changed labels" \
+       "\n	-F		Force reset of context to match file_context" \
+       "\n			for customizable files, or the user section," \
+       "\n			if it has changed"
 
 #define rm_trivial_usage \
        "[OPTION]... FILE..."
-#define rm_full_usage "\n\n" \
-       "Remove (unlink) the FILE(s). Use '--' to\n" \
-       "indicate that all following arguments are non-options.\n" \
-     "\nOptions:" \
-     "\n	-i	Always prompt before removing" \
-     "\n	-f	Never prompt" \
-     "\n	-r,-R	Remove directories recursively" \
-
+#define rm_full_usage \
+       "Remove (unlink) the FILE(s). You may use '--' to\n" \
+       "indicate that all following arguments are non-options." \
+       "\n\nOptions:\n" \
+       "	-i	Always prompt before removing each destination\n" \
+       "	-f	Remove existing destinations, never prompt\n" \
+       "	-r,-R	Remove the contents of directories recursively"
 #define rm_example_usage \
        "$ rm -rf /tmp/foo\n"
 
 #define rmdir_trivial_usage \
        "[OPTION]... DIRECTORY..."
-#define rmdir_full_usage "\n\n" \
-       "Remove the DIRECTORY, if it is empty.\n" \
-     "\nOptions:" \
-     USE_FEATURE_RMDIR_LONG_OPTIONS( \
-     "\n	-p|--parents	Include parents" \
-     "\n	-ignore-fail-on-non-empty" \
-     ) \
-     SKIP_FEATURE_RMDIR_LONG_OPTIONS( \
-     "\n	-p	Include parents" \
-     )
-
+#define rmdir_full_usage \
+       "Remove the DIRECTORY, if it is empty"
 #define rmdir_example_usage \
        "# rmdir /tmp/foo\n"
 
 #define rmmod_trivial_usage \
        "[OPTION]... [MODULE]..."
-#define rmmod_full_usage "\n\n" \
-       "Unload the specified kernel modules from the kernel\n" \
-     "\nOptions:" \
-     "\n	-w	Wait until the module is no longer used" \
-     "\n	-f	Force unloading" \
-     "\n	-a	Remove all unused modules (recursively)" \
-
+#define rmmod_full_usage \
+       "Unload the specified kernel modules from the kernel" \
+       "\n\nOptions:\n" \
+       "	-a	Remove all unused modules (recursively)"
 #define rmmod_example_usage \
        "$ rmmod tulip\n"
 
 #define route_trivial_usage \
        "[{add|del|delete}]"
-#define route_full_usage "\n\n" \
-       "Edit kernel routing tables\n" \
-     "\nOptions:" \
-     "\n	-n	Don't resolve names" \
-     "\n	-e	Display other/more information" \
-     "\n	-A inet" USE_FEATURE_IPV6("{6}") "	Select address family" \
+#define route_full_usage \
+       "Edit the kernel's routing tables" \
+       "\n\nOptions:\n" \
+       "	-n	Dont resolve names\n" \
+       "	-e	Display other/more information\n" \
+       "	-A inet" USE_FEATURE_IPV6("{6}") "	Select address family"
 
 #define rpm_trivial_usage \
        "-i -q[ildc]p package.rpm"
-#define rpm_full_usage "\n\n" \
-       "Manipulate RPM packages\n" \
-     "\nOptions:" \
-     "\n	-i	Install package" \
-     "\n	-q	Query package" \
-     "\n	-p	Query uninstalled package" \
-     "\n	-i	Show information" \
-     "\n	-l	List contents" \
-     "\n	-d	List documents" \
-     "\n	-c	List config files" \
+#define rpm_full_usage \
+       "Manipulate RPM packages" \
+       "\n\nOptions:" \
+       "\n	-i	Install package" \
+       "\n	-q	Query package" \
+       "\n	-p	Query uninstalled package" \
+       "\n	-i	Show information" \
+       "\n	-l	List contents" \
+       "\n	-d	List documents" \
+       "\n	-c	List config files"
 
 #define rpm2cpio_trivial_usage \
        "package.rpm"
-#define rpm2cpio_full_usage "\n\n" \
+#define rpm2cpio_full_usage \
        "Output a cpio archive of the rpm file"
-
-#define rtcwake_trivial_usage \
-       "[-a | -l | -u] [-d DEV] [-m MODE] [-s SECS | -t TIME]"
-#define rtcwake_full_usage "\n\n" \
-       "Enter a system sleep state until specified wakeup time\n" \
-	USE_GETOPT_LONG( \
-     "\n	-a,--auto	 Read clock mode from adjtime" \
-     "\n	-l,--local	 Clock is set to local time" \
-     "\n	-u,--utc	 Clock is set to UTC time" \
-     "\n	-d,--device=DEV	 Specify the RTC device" \
-     "\n	-m,--mode=MODE	 Set the sleep state (default: standby)" \
-     "\n	-s,--seconds=SEC Set the timeout in SEC seconds from now" \
-     "\n	-t,--time=TIME	 Set the timeout to TIME seconds from epoch" \
-	) \
-	SKIP_GETOPT_LONG( \
-     "\n	-a	Read clock mode from adjtime" \
-     "\n	-l	Clock is set to local time" \
-     "\n	-u	Clock is set to UTC time" \
-     "\n	-d DEV	Specify the RTC device" \
-     "\n	-m MODE	Set the sleep state (default: standby)" \
-     "\n	-s SEC	Set the timeout in SEC seconds from now" \
-     "\n	-t TIME	Set the timeout to TIME seconds from epoch" \
-	)
 
 #define runcon_trivial_usage \
        "[-c] [-u USER] [-r ROLE] [-t TYPE] [-l RANGE] COMMAND [args]\n" \
        "	runcon CONTEXT COMMAND [args]"
-#define runcon_full_usage "\n\n" \
-       "Run a program in a different security context\n" \
-     "\n	CONTEXT		Complete security context\n" \
-	USE_FEATURE_RUNCON_LONG_OPTIONS( \
-     "\n	-c,--compute	Compute process transition context before modifying" \
-     "\n	-t,--type=TYPE	Type (for same role as parent)" \
-     "\n	-u,--user=USER	User identity" \
-     "\n	-r,--role=ROLE	Role" \
-     "\n	-l,--range=RNG	Levelrange" \
+#define runcon_full_usage \
+       "Run a program in a different security context\n\n" \
+       "	CONTEXT		Complete security context\n" \
+	USE_GETOPT_LONG( \
+       "	-c,--compute	Compute process transition context before modifying\n" \
+       "	-t,--type=TYPE	Type (for same role as parent)\n" \
+       "	-u,--user=USER	User identity\n" \
+       "	-r,--role=ROLE	Role\n" \
+       "	-l,--range=RNG	Levelrange" \
 	) \
-	SKIP_FEATURE_RUNCON_LONG_OPTIONS( \
-     "\n	-c	Compute process transition context before modifying" \
-     "\n	-t TYPE	Type (for same role as parent)" \
-     "\n	-u USER	User identity" \
-     "\n	-r ROLE	Role" \
-     "\n	-l RNG	Levelrange" \
+	SKIP_GETOPT_LONG( \
+       "	-c	Compute process transition context before modifying\n" \
+       "	-t TYPE	Type (for same role as parent)\n" \
+       "	-u USER	User identity\n" \
+       "	-r ROLE	Role\n" \
+       "	-l RNG	Levelrange" \
 	)
 
 #define run_parts_trivial_usage \
        "[-t] "USE_FEATURE_RUN_PARTS_FANCY("[-l] ")"[-a ARG] [-u MASK] DIRECTORY"
-#define run_parts_full_usage "\n\n" \
-       "Run a bunch of scripts in a directory\n" \
-     "\nOptions:" \
-     "\n	-t	Print what would be run, but don't actually run anything" \
-     "\n	-a ARG	Pass ARG as argument for every program" \
-     "\n	-u MASK	Set the umask to MASK before running every program" \
-	USE_FEATURE_RUN_PARTS_FANCY( \
-     "\n	-l	Print names of all matching files even if they are not executable" \
-	)
+#define run_parts_full_usage \
+       "Run a bunch of scripts in a directory" \
+       "\n\nOptions:\n" \
+       "	-t	Prints what would be run, but does not actually run anything\n" \
+       "	-a ARG	Pass ARG as an argument for every program invoked\n" \
+       "	-u MASK	Set the umask to MASK before executing every program" \
+USE_FEATURE_RUN_PARTS_FANCY("\n	-l	Prints names of all matching files even when they are not executable")
 
 #define run_parts_example_usage \
        "$ run-parts -a start /etc/init.d\n" \
@@ -3466,7 +3046,7 @@
 
 #define runlevel_trivial_usage \
        "[utmp]"
-#define runlevel_full_usage "\n\n" \
+#define runlevel_full_usage \
        "Find the current and previous system runlevel.\n\n" \
        "If no utmp file exists or if no runlevel record can be found,\n" \
        "print \"unknown\""
@@ -3476,107 +3056,64 @@
 
 #define runsv_trivial_usage \
        "dir"
-#define runsv_full_usage "\n\n" \
+#define runsv_full_usage \
        "Start and monitor a service and optionally an appendant log service"
 
 #define runsvdir_trivial_usage \
-       "[-P] [-s SCRIPT] dir"
-#define runsvdir_full_usage "\n\n" \
-       "Start a runsv process for each subdirectory. If it exits, restart it.\n" \
-     "\n	-P		Put each runsv in a new session" \
-     "\n	-s SCRIPT	Run SCRIPT <signo> after signal is processed" \
+       "[-P] dir"
+#define runsvdir_full_usage \
+       "Start a runsv process for each subdirectory"
 
 #define rx_trivial_usage \
        "FILE"
-#define rx_full_usage "\n\n" \
+#define rx_full_usage \
        "Receive a file using the xmodem protocol"
 #define rx_example_usage \
        "$ rx /tmp/foo\n"
 
-#define script_trivial_usage \
-       "[-afq] [-c COMMAND] [OUTFILE]"
-#define script_full_usage "\n\n" \
-       "Options:" \
-     "\n	-a	Append output" \
-     "\n	-c	Run COMMAND, not shell" \
-     "\n	-f	Flush output after each write" \
-     "\n	-q	Quiet" \
-
 #define sed_trivial_usage \
        "[-efinr] pattern [files...]"
-#define sed_full_usage "\n\n" \
-       "Options:" \
-     "\n	-e script	Add the script to the commands to be executed" \
-     "\n	-f scriptfile	Add scriptfile contents to the" \
-     "\n			commands to be executed" \
-     "\n	-i		Edit files in-place" \
-     "\n	-n		Suppress automatic printing of pattern space" \
-     "\n	-r		Use extended regular expression syntax" \
-     "\n" \
-     "\nIf no -e or -f is given, the first non-option argument is taken as the sed" \
-     "\nscript to interpret. All remaining arguments are names of input files; if no" \
-     "\ninput files are specified, then the standard input is read. Source files" \
-     "\nwill not be modified unless -i option is given." \
+#define sed_full_usage \
+       "Options:\n" \
+       "	-e script	Add the script to the commands to be executed\n" \
+       "	-f scriptfile	Add script-file contents to the\n" \
+       "			commands to be executed\n" \
+       "	-i		Edit files in-place\n" \
+       "	-n		Suppress automatic printing of pattern space\n" \
+       "	-r		Use extended regular expression syntax\n" \
+       "\n" \
+       "If no -e or -f is given, the first non-option argument is taken as the sed\n" \
+       "script to interpret. All remaining arguments are names of input files; if no\n" \
+       "input files are specified, then the standard input is read. Source files\n" \
+       "will not be modified unless -i option is given."
 
 #define sed_example_usage \
        "$ echo \"foo\" | sed -e 's/f[a-zA-Z]o/bar/g'\n" \
        "bar\n"
 
-#define selinuxenabled_trivial_usage NOUSAGE_STR
-#define selinuxenabled_full_usage ""
-
-#define sendmail_trivial_usage \
-       "[OPTIONS] [rcpt]..."
-#define sendmail_full_usage "\n\n" \
-       "Send an email\n" \
-     "\nOptions:" \
-     "\n	-w timeout	Network timeout" \
-     "\n	-H [user:pass@]server[:port] Server" \
-     "\n	-S		Use openssl connection helper for secure servers" \
-     "\n	-N type		Request delivery notification. Type is ignored" \
-     "\n	-f sender	Sender" \
-     "\n	-F fullname	Sender full name. Overrides $NAME" \
-	USE_FEATURE_SENDMAIL_MAILX( \
-     "\n	-s subject	Subject" \
-     "\n	-j charset	Assume charset for body and subject (" CONFIG_FEATURE_MIME_CHARSET ")" \
-     "\n	-a file		File to attach. May be multiple" \
-     "\n	-H \"prog args...\" Use external connection helper. E.g. openssl for secure servers" \
-     "\n	-S server[:port] Server" \
-     	) \
-	USE_FEATURE_SENDMAIL_MAILXX( \
-     "\n	-c rcpt		Cc: recipient. May be multiple" \
-     "\n	-e rcpt		Errors-To: recipient" \
-       	)
-     "\n	-t		Read recipients and subject from body" \
-     "\n" \
-     "\nOther options are silently ignored; -oi is implied" \
+#define selinuxenabled_trivial_usage
+#define selinuxenabled_full_usage
 
 #define seq_trivial_usage \
        "[first [increment]] last"
-#define seq_full_usage "\n\n" \
+#define seq_full_usage \
        "Print numbers from FIRST to LAST, in steps of INCREMENT.\n" \
-       "FIRST, INCREMENT default to 1\n" \
-     "\nArguments:" \
-     "\n	LAST" \
-     "\n	FIRST LAST" \
-     "\n	FIRST INCREMENT LAST" \
-
-#define sestatus_trivial_usage \
-       "[-vb]"
-#define sestatus_full_usage "\n\n" \
-       "	-v	Verbose" \
-     "\n	-b	Display current state of booleans" \
+       "FIRST, INCREMENT default to 1" \
+       "\n\nArguments:\n" \
+       "	LAST\n" \
+       "	FIRST LAST\n" \
+       "	FIRST INCREMENT LAST"
 
 #define setconsole_trivial_usage \
        "[-r" USE_FEATURE_SETCONSOLE_LONG_OPTIONS("|--reset") "] [DEVICE]"
-#define setconsole_full_usage "\n\n" \
-       "Redirect system console output to DEVICE (default: /dev/tty)\n" \
-     "\nOptions:" \
-     "\n	-r	Reset output to /dev/console" \
+#define setconsole_full_usage \
+       "Redirect system console output to DEVICE (default: /dev/tty)" \
+       "\n\nOptions:\n" \
+       "	-r	Reset output to /dev/console"
 
 #define setenforce_trivial_usage \
        "[Enforcing | Permissive | 1 | 0]"
-#define setenforce_full_usage ""
+#define setenforce_full_usage
 
 #define setfiles_trivial_usage \
        "[-dnpqsvW] [-e dir]... [-o file] [-r alt_root_path]" \
@@ -3584,105 +3121,87 @@
        " [-c policyfile] spec_file" \
 	) \
        " pathname"
-#define setfiles_full_usage "\n\n" \
-       "Reset file contexts under pathname according to spec_file\n" \
+
+#define setfiles_full_usage \
+       "Reset file contexts under pathname according to spec_file" \
 	USE_FEATURE_SETFILES_CHECK_OPTION( \
-     "\n	-c file	Check the validity of the contexts against the specified binary policy" \
+       "\n	-c file	Check the validity of the contexts against the specified binary policy" \
 	) \
-     "\n	-d	Show which specification matched each file" \
-     "\n	-l	Log changes in file labels to syslog" \
-     "\n	-n	Don't change any file labels" \
-     "\n	-q	Suppress warnings" \
-     "\n	-r dir	Use an altenate root path" \
-     "\n	-e dir	Exclude directory" \
-     "\n	-F	Force reset of context to match file_context for customizable files" \
-     "\n	-o file	Save list of files with incorrect context" \
-     "\n	-s	Take a list of files from standard input (instead of command line)" \
-     "\n	-v	Show changes in file labels, if type or role are changing" \
-     "\n	-vv	Show changes in file labels, if type, role, or user are changing" \
-     "\n	-W	Display warnings about entries that had no matching files" \
-
-#define setfont_trivial_usage \
-       "FONT [-m MAPFILE] [-C TTY]"
-#define setfont_full_usage "\n\n" \
-       "Load a console font\n" \
-     "\nOptions:" \
-     "\n	-m MAPFILE	Load console screen map" \
-     "\n	-C TTY		Affect TTY instead of /dev/tty" \
-
-#define setfont_example_usage \
-       "$ setfont -m koi8-r /etc/i18n/fontname\n"
+       "\n	-d	Show which specification matched each file" \
+       "\n	-l	Log changes in file labels to syslog" \
+       "\n	-n	Don't change any file labels" \
+       "\n	-q	Suppress warnings" \
+       "\n	-r dir	Use an altenate root path" \
+       "\n	-e dir	Exclude directory" \
+       "\n	-F	Force reset of context to match file_context for customizable files" \
+       "\n	-o file	Save list of files with incorrect context" \
+       "\n	-s	Take a list of files from standard input (instead of command line)" \
+       "\n	-v	Show changes in file labels, if type or role are changing" \
+       "\n	-vv	Show changes in file labels, if type, role, or user are changing" \
+       "\n	-W	Display warnings about entries that had no matching files"
 
 #define setkeycodes_trivial_usage \
-       "SCANCODE KEYCODE..."
-#define setkeycodes_full_usage "\n\n" \
+       "SCANCODE KEYCODE ..."
+#define setkeycodes_full_usage \
        "Set entries into the kernel's scancode-to-keycode map,\n" \
        "allowing unusual keyboards to generate usable keycodes.\n\n" \
        "SCANCODE may be either xx or e0xx (hexadecimal),\n" \
-       "and KEYCODE is given in decimal" \
-
+       "and KEYCODE is given in decimal"
 #define setkeycodes_example_usage \
        "$ setkeycodes e030 127\n"
 
 #define setlogcons_trivial_usage \
        "N"
-#define setlogcons_full_usage "\n\n" \
+#define setlogcons_full_usage \
        "Redirect the kernel output to console N (0 for current)"
 
 #define setsebool_trivial_usage \
        "boolean value"
 
-#define setsebool_full_usage "\n\n" \
+#define setsebool_full_usage \
        "Change boolean setting"
 
 #define setsid_trivial_usage \
-       "PROG [ARG...]"
-#define setsid_full_usage "\n\n" \
-       "Run PROG in a new session. PROG will have no controlling terminal\n" \
-       "and will not be affected by keyboard signals (Ctrl-C etc).\n" \
-       "See setsid(2) for details." \
+       "program [arg ...]"
+#define setsid_full_usage \
+       "Run any program in a new session by calling setsid() before\n" \
+       "exec'ing the rest of its arguments. See setsid(2) for details."
 
 #define lash_trivial_usage \
        "[FILE]...\n" \
        "or: sh -c command [args]..."
-#define lash_full_usage "\n\n" \
-       "lash is deprecated, please use hush"
+#define lash_full_usage \
+       "The BusyBox LAme SHell (command interpreter)"
+#define lash_notes_usage \
+       "This command does not yet have proper documentation.\n\n" \
+       "Use lash just as you would use any other shell. It properly handles pipes,\n" \
+       "redirects, job control, can be used as the shell for scripts, and has a\n" \
+       "sufficient set of builtins to do what is needed. It does not (yet) support\n" \
+       "Bourne Shell syntax. If you need things like \"if-then-else\", \"while\", and such\n" \
+       "use ash or bash. If you just need a very simple and extremely small shell,\n" \
+       "this will do the job."
 
 #define last_trivial_usage \
-       ""USE_FEATURE_LAST_FANCY("[-HW] [-f file]")
-#define last_full_usage "\n\n" \
-       "Show listing of the last users that logged into the system" \
-	USE_FEATURE_LAST_FANCY( "\n" \
-     "\nOptions:" \
-/*   "\n	-H	Show header line" */ \
-     "\n	-W	Display with no host column truncation" \
-     "\n	-f file Read from file instead of /var/log/wtmp" \
-	)
+       ""
+#define last_full_usage \
+       "Show listing of the last users that logged into the system"
 
 #define sha1sum_trivial_usage \
        "[OPTION] [FILEs...]" \
 	USE_FEATURE_MD5_SHA1_SUM_CHECK("\n   or: sha1sum [OPTION] -c [FILE]")
-#define sha1sum_full_usage "\n\n" \
-       "Print" USE_FEATURE_MD5_SHA1_SUM_CHECK(" or check") " SHA1 checksums." \
-	USE_FEATURE_MD5_SHA1_SUM_CHECK( "\n" \
-     "\nOptions:" \
-     "\n	-c	Check SHA1 sums against given list" \
-     "\n	-s	Don't output anything, status code shows success" \
-     "\n	-w	Warn about improperly formatted SHA1 checksum lines" \
-	)
-
-#define showkey_trivial_usage \
-       "[-a | -k | -s]"
-#define showkey_full_usage "\n\n" \
-       "Show keys pressed\n" \
-     "\nOptions:" \
-     "\n	-a	Display decimal/octal/hex values of the keys" \
-     "\n	-k	Display interpreted keycodes (default)" \
-     "\n	-s	Display raw scan-codes" \
+#define sha1sum_full_usage \
+       "Print" USE_FEATURE_MD5_SHA1_SUM_CHECK(" or check") " SHA1 checksums.\n" \
+       "With no FILE, or when FILE is -, read standard input." \
+       "\n\nOptions:\n" \
+	USE_FEATURE_MD5_SHA1_SUM_CHECK( \
+       "	-c	Check SHA1 sums against given list\n" \
+       "\nThe following two options are useful only when verifying checksums:\n" \
+       "	-s	Don't output anything, status code shows success\n" \
+       "	-w	Warn about improperly formatted SHA1 checksum lines")
 
 #define slattach_trivial_usage \
        "[-cehmLF] [-s speed] [-p protocol] DEVICEs"
-#define slattach_full_usage "\n\n" \
+#define slattach_full_usage \
        "Attach network interface(s) to serial line(s)\n" \
      "\nOptions:" \
      "\n	-p	Set protocol (slip, cslip, slip6, clisp6 or adaptive)" \
@@ -3696,7 +3215,7 @@
 
 #define sleep_trivial_usage \
 	USE_FEATURE_FANCY_SLEEP("[") "N" USE_FEATURE_FANCY_SLEEP("]...")
-#define sleep_full_usage "\n\n" \
+#define sleep_full_usage \
 	SKIP_FEATURE_FANCY_SLEEP("Pause for N seconds") \
 	USE_FEATURE_FANCY_SLEEP( \
        "Pause for a time equal to the total of the args given, where each arg can\n" \
@@ -3710,36 +3229,34 @@
 
 #define sort_trivial_usage \
        "[-nru" \
-	USE_FEATURE_SORT_BIG("gMcszbdfimSTokt] [-o FILE] [-k start[.offset][opts][,end[.offset][opts]] [-t CHAR") \
+	USE_FEATURE_SORT_BIG("gMcszbdfimSTokt] [-o outfile] [-k start[.offset][opts][,end[.offset][opts]] [-t char") \
        "] [FILE]..."
-#define sort_full_usage "\n\n" \
-       "Sort lines of text\n" \
-     "\nOptions:" \
+#define sort_full_usage \
+       "Sort lines of text in the specified files" \
+       "\n\nOptions:\n" \
 	USE_FEATURE_SORT_BIG( \
-     "\n	-b	Ignore leading blanks" \
-     "\n	-c	Check whether input is sorted" \
-     "\n	-d	Dictionary order (blank or alphanumeric only)" \
-     "\n	-f	Ignore case" \
-     "\n	-g	General numerical sort" \
-     "\n	-i	Ignore unprintable characters" \
-     "\n	-k	Sort key" \
-     "\n	-M	Sort month" \
-	) \
-     "\n	-n	Sort numbers" \
+       "	-b	Ignore leading blanks\n" \
+       "	-c	Check whether input is sorted\n" \
+       "	-d	Dictionary order (blank or alphanumeric only)\n" \
+       "	-f	Ignore case\n" \
+       "	-g	General numerical sort\n" \
+       "	-i	Ignore unprintable characters\n" \
+       "	-k	Sort key\n" \
+       "	-M	Sort month\n") \
+       "	-n	Sort numbers\n" \
 	USE_FEATURE_SORT_BIG( \
-     "\n	-o	Output to file" \
-     "\n	-k	Sort by key" \
-     "\n	-t CHAR	Key separator" \
-	) \
-     "\n	-r	Reverse sort order" \
+       "	-o	Output to file\n" \
+       "	-k	Sort by key\n" \
+       "	-t	Use key separator other than whitespace\n") \
+       "	-r	Reverse sort order\n" \
 	USE_FEATURE_SORT_BIG( \
-     "\n	-s	Stable (don't sort ties alphabetically)" \
-	) \
-     "\n	-u	Suppress duplicate lines" \
+       "	-s	Stable (don't sort ties alphabetically)\n") \
+       "	-u	Suppress duplicate lines" \
 	USE_FEATURE_SORT_BIG( \
-     "\n	-z	Lines are terminated by NUL, not newline" \
-     "\n	-mST	Ignored for GNU compatibility") \
-
+       "\n	-z	Input terminated by nulls, not newlines\n") \
+	USE_FEATURE_SORT_BIG( \
+       "	-mST	Ignored for GNU compatibility") \
+       ""
 #define sort_example_usage \
        "$ echo -e \"e\\nf\\nb\\nd\\nc\\na\" | sort\n" \
        "a\n" \
@@ -3758,92 +3275,73 @@
 
 #define split_trivial_usage \
        "[OPTION] [INPUT [PREFIX]]"
-#define split_full_usage "\n\n" \
+#define split_full_usage \
        "Options:" \
-     "\n	-b n[k|m]	Split by bytes" \
-     "\n	-l n		Split by lines" \
-     "\n	-a n		Use n letters as suffix" \
-
+       "\n	-b n[k|m]	Split by bytes" \
+       "\n	-l n		Split by lines" \
+       "\n	-a n		Use n letters as suffix"
 #define split_example_usage \
        "$ split TODO foo\n" \
        "$ cat TODO | split -a 2 -l 2 TODO_\n"
 
 #define start_stop_daemon_trivial_usage \
-       "[OPTIONS] [-S|-K] ... [-- arguments...]"
-#define start_stop_daemon_full_usage "\n\n" \
-       "Search for matching processes, and then\n" \
-       "-K: stop all matching processes.\n" \
-       "-S: start a process unless a matching process is found.\n" \
-	USE_FEATURE_START_STOP_DAEMON_LONG_OPTIONS( \
-     "\nProcess matching:" \
-     "\n	-u,--user USERNAME|UID	Match only this user's processes" \
-     "\n	-n,--name NAME		Match processes with NAME" \
-     "\n				in comm field in /proc/PID/stat" \
-     "\n	-x,--exec EXECUTABLE	Match processes with this command" \
-     "\n				in /proc/PID/cmdline" \
-     "\n	-p,--pidfile FILE	Match a process with PID from the file" \
-     "\n	All specified conditions must match" \
-     "\n-S only:" \
-     "\n	-x,--exec EXECUTABLE	Program to run" \
-     "\n	-a,--startas NAME	Zeroth argument" \
-     "\n	-b,--background		Background" \
+       "[OPTIONS] [" \
+	USE_GETOPT_LONG("--start|--stop") SKIP_GETOPT_LONG("-S|-K") \
+       "] ... [-- arguments...]"
+#define start_stop_daemon_full_usage \
+       "Start and stop services" \
+       "\n\nOptions:" \
+	USE_GETOPT_LONG( \
+       "\n	-S,--start		Start" \
+       "\n	-K,--stop		Stop" \
+       "\n	-a,--startas pathname	Starts process specified by pathname" \
+       "\n	-b,--background		Put process into background" \
+       "\n	-u,--user username|uid	Stop this user's processes" \
+       "\n	-x,--exec executable	Program to either start or check" \
+       "\n	-n,--name process-name	Stop processes with this name" \
+       "\n	-p,--pidfile pid-file	Save or load pid using a pid-file" \
+       "\n	-m,--make-pidfile	Create the -p file and enter pid in it" \
+       "\n	-q,--quiet		Quiet" \
 	USE_FEATURE_START_STOP_DAEMON_FANCY( \
-     "\n	-N,--nicelevel N	Change nice level" \
+       "\n	-o,--oknodo		Exit status 0 if nothing done" \
+       "\n	-v,--verbose		Verbose" \
+       "\n	-N,--nicelevel N	Add N to process's nice level" \
 	) \
-     "\n	-c,--chuid USER[:[GRP]]	Change to user/group" \
-     "\n	-m,--make-pidfile	Write PID to the pidfile specified by -p" \
-     "\n-K only:" \
-     "\n	-s,--signal SIG		Signal to send" \
-     "\n	-t,--test		Match only, exit with 0 if a process is found" \
-     "\nOther:" \
+       "\n	-s,--signal signal	Signal to send (default TERM)" \
+       "\n	-c,--chuid user[:[grp]]	Change to specified user/group" \
+	) \
+	SKIP_GETOPT_LONG( \
+       "\n	-S		Start" \
+       "\n	-K		Stop" \
+       "\n	-a pathname	Starts process specified by pathname" \
+       "\n	-b		Put process into background" \
+       "\n	-u username|uid	Stop this user's processes" \
+       "\n	-x executable	Program to either start or check" \
+       "\n	-n process-name	Stop processes with this name" \
+       "\n	-p pid-file	Save or load pid using a pid-file" \
+       "\n	-m		Create the -p file and enter pid in it" \
+       "\n	-q		Quiet" \
 	USE_FEATURE_START_STOP_DAEMON_FANCY( \
-     "\n	-o,--oknodo		Exit with status 0 if nothing is done" \
-     "\n	-v,--verbose		Verbose" \
+       "\n	-o		Exit status 0 if nothing done" \
+       "\n	-v		Verbose" \
+       "\n	-N N		Add N to process's nice level" \
 	) \
-     "\n	-q,--quiet		Quiet" \
-	) \
-	SKIP_FEATURE_START_STOP_DAEMON_LONG_OPTIONS( \
-     "\nProcess matching:" \
-     "\n	-u USERNAME|UID	Match only this user's processes" \
-     "\n	-n NAME		Match processes with NAME" \
-     "\n			in comm field in /proc/PID/stat" \
-     "\n	-x EXECUTABLE	Match processes with this command" \
-     "\n			command in /proc/PID/cmdline" \
-     "\n	-p FILE		Match a process with PID from the file" \
-     "\n	All specified conditions must match" \
-     "\n-S only:" \
-     "\n	-x EXECUTABLE	Program to run" \
-     "\n	-a NAME		Zeroth argument" \
-     "\n	-b		Background" \
-	USE_FEATURE_START_STOP_DAEMON_FANCY( \
-     "\n	-N N		Change nice level" \
-	) \
-     "\n	-c USER[:[GRP]]	Change to user/group" \
-     "\n	-m		Write PID to the pidfile specified by -p" \
-     "\n-K only:" \
-     "\n	-s SIG		Signal to send" \
-     "\n	-t		Match only, exit with 0 if a process is found" \
-     "\nOther:" \
-	USE_FEATURE_START_STOP_DAEMON_FANCY( \
-     "\n	-o		Exit with status 0 if nothing is done" \
-     "\n	-v		Verbose" \
-	) \
-     "\n	-q		Quiet" \
-	) \
+       "\n	-s signal	Signal to send (default TERM)" \
+       "\n	-c user[:[grp]]	Change to specified user/group" \
+	)
 
 #define stat_trivial_usage \
        "[OPTION] FILE..."
-#define stat_full_usage "\n\n" \
-       "Display file (default) or filesystem status\n" \
-     "\nOptions:" \
+#define stat_full_usage \
+       "Display file (default) or filesystem status" \
+       "\n\nOptions:\n" \
 	USE_FEATURE_STAT_FORMAT( \
-     "\n	-c fmt	Use the specified format" \
-	) \
-     "\n	-f	Display filesystem status" \
-     "\n	-L	Dereference links" \
-     "\n	-t	Display info in terse form" \
+       "	-c fmt	Use the specified format\n") \
+       "	-f	Display filesystem status\n" \
+       "	-L,-l	Dereference links\n" \
+       "	-t	Display info in terse form" \
 	USE_SELINUX( \
-     "\n	-Z	Print security context" \
+       "\n	-Z	Print security context" \
 	) \
 	USE_FEATURE_STAT_FORMAT( \
        "\n\nValid format sequences for files:\n" \
@@ -3889,56 +3387,56 @@
        " %S	Fundamental block size (for block counts)\n" \
        " %t	Type in hex\n" \
        " %T	Type in human readable form" \
-	) \
+	)
 
 #define strings_trivial_usage \
-       "[-afo] [-n length] [file...]"
-#define strings_full_usage "\n\n" \
-       "Display printable strings in a binary file\n" \
-     "\nOptions:" \
-     "\n	-a	Scan whole file (default)" \
-     "\n	-f	Precede strings with filenames" \
-     "\n	-n N	At least N characters form a string (default 4)" \
-     "\n	-o	Precede strings with decimal offsets" \
+       "[-afo] [-n length] [file ...]"
+#define strings_full_usage \
+       "Display printable strings in a binary file" \
+       "\n\nOptions:" \
+       "\n	-a	Scan whole file (default)" \
+       "\n	-f	Precede strings with filenames" \
+       "\n	-n N	At least N characters form a string (default 4)" \
+       "\n	-o	Precede strings with decimal offsets"
 
 #define stty_trivial_usage \
        "[-a|g] [-F DEVICE] [SETTING]..."
-#define stty_full_usage "\n\n" \
+#define stty_full_usage \
        "Without arguments, prints baud rate, line discipline,\n" \
-       "and deviations from stty sane\n" \
-     "\nOptions:" \
-     "\n	-F DEVICE	Open device instead of stdin" \
-     "\n	-a		Print all current settings in human-readable form" \
-     "\n	-g		Print in stty-readable form" \
-     "\n	[SETTING]	See manpage" \
+       "and deviations from stty sane" \
+       "\n\nOptions:" \
+       "\n	-F DEVICE	Open device instead of stdin" \
+       "\n	-a		Print all current settings in human-readable form" \
+       "\n	-g		Print in stty-readable form" \
+       "\n	[SETTING]	See manpage"
 
 #define su_trivial_usage \
        "[OPTION]... [-] [username]"
-#define su_full_usage "\n\n" \
-       "Change user id or become root\n" \
-     "\nOptions:" \
-     "\n	-p, -m	Preserve environment" \
-     "\n	-c	Command to pass to 'sh -c'" \
-     "\n	-s	Shell to use instead of default shell" \
+#define su_full_usage \
+       "Change user id or become root" \
+       "\n\nOptions:" \
+       "\n	-p, -m	Preserve environment" \
+       "\n	-c	Command to pass to 'sh -c'" \
+       "\n	-s	Shell to use instead of default shell"
 
 #define sulogin_trivial_usage \
        "[OPTION]... [tty-device]"
-#define sulogin_full_usage "\n\n" \
-       "Single user login\n" \
-     "\nOptions:" \
-     "\n	-t	Timeout" \
+#define sulogin_full_usage \
+       "Single user login" \
+       "\n\nOptions:" \
+       "\n	-t	Timeout"
 
 #define sum_trivial_usage \
        "[rs] [files...]"
-#define sum_full_usage "\n\n" \
-       "Checksum and count the blocks in a file\n" \
-     "\nOptions:" \
-     "\n	-r	Use BSD sum algorithm (1K blocks)" \
-     "\n	-s	Use System V sum algorithm (512byte blocks)" \
+#define sum_full_usage \
+       "Checksum and count the blocks in a file" \
+       "\n\nOptions:\n" \
+       "	-r	Use BSD sum algorithm (1K blocks)\n" \
+       "	-s	Use System V sum algorithm (512byte blocks)"
 
 #define sv_trivial_usage \
        "[-v] [-w sec] command service..."
-#define sv_full_usage "\n\n" \
+#define sv_full_usage \
        "Control services monitored by runsv supervisor.\n" \
        "Commands (only first character is enough):\n" \
        "\n" \
@@ -3946,171 +3444,150 @@
        "up: if service isn't running, start it. If service stops, restart it\n" \
        "once: like 'up', but if service stops, don't restart it\n" \
        "down: send TERM and CONT signals. If ./run exits, start ./finish\n" \
-       "	if it exists. After it stops, do not restart service\n" \
+       "    if it exists. After it stops, do not restart service\n" \
        "exit: send TERM and CONT signals to service and log service. If they exit,\n" \
-       "	runsv exits too\n" \
+       "    runsv exits too\n" \
        "pause, cont, hup, alarm, interrupt, quit, 1, 2, term, kill: send\n" \
-       "STOP, CONT, HUP, ALRM, INT, QUIT, USR1, USR2, TERM, KILL signal to service" \
+       "STOP, CONT, HUP, ALRM, INT, QUIT, USR1, USR2, TERM, KILL signal to service"
 
 #define svlogd_trivial_usage \
        "[-ttv] [-r c] [-R abc] [-l len] [-b buflen] dir..."
-#define svlogd_full_usage "\n\n" \
+#define svlogd_full_usage \
        "Continuously read log data from standard input, optionally " \
        "filter log messages, and write the data to one or more automatically " \
-       "rotated logs" \
+       "rotated logs"
 
 #define swapoff_trivial_usage \
        "[-a] [DEVICE]"
-#define swapoff_full_usage "\n\n" \
-       "Stop swapping on DEVICE\n" \
-     "\nOptions:" \
-     "\n	-a	Stop swapping on all swap devices" \
+#define swapoff_full_usage \
+       "Stop swapping virtual memory pages on DEVICE" \
+       "\n\nOptions:\n" \
+       "	-a	Stop swapping on all swap devices"
 
 #define swapon_trivial_usage \
-       "[-a]" USE_FEATURE_SWAPON_PRI(" [-p pri]") " [DEVICE]"
-#define swapon_full_usage "\n\n" \
-       "Start swapping on DEVICE\n" \
-     "\nOptions:" \
-     "\n	-a	Start swapping on all swap devices" \
-	USE_FEATURE_SWAPON_PRI( \
-     "\n	-p pri	Set swap device priority" \
-	) \
+       "[-a] [DEVICE]"
+#define swapon_full_usage \
+       "Start swapping virtual memory pages on DEVICE" \
+       "\n\nOptions:\n" \
+       "	-a	Start swapping on all swap devices"
 
 #define switch_root_trivial_usage \
        "[-c /dev/console] NEW_ROOT NEW_INIT [ARGUMENTS_TO_INIT]"
-#define switch_root_full_usage "\n\n" \
+#define switch_root_full_usage \
        "Use from PID 1 under initramfs to free initramfs, chroot to NEW_ROOT,\n" \
-       "and exec NEW_INIT\n" \
-     "\nOptions:" \
-     "\n	-c	Redirect console to device on new root" \
+       "and exec NEW_INIT" \
+       "\n\nOptions:\n" \
+       "	-c	Redirect console to device on new root"
 
 #define sync_trivial_usage \
        ""
-#define sync_full_usage "\n\n" \
+#define sync_full_usage \
        "Write all buffered filesystem blocks to disk"
 
 #define sysctl_trivial_usage \
        "[OPTIONS]... [VALUE]..."
-#define sysctl_full_usage "\n\n" \
-       "Configure kernel parameters at runtime\n" \
-     "\nOptions:" \
-     "\n	-n	Disable printing of key names" \
-     "\n	-e	Don't warn about unknown keys" \
-     "\n	-w	Change sysctl setting" \
-     "\n	-p FILE	Load sysctl settings from FILE (default /etc/sysctl.conf)" \
-     "\n	-a	Display all values" \
-     "\n	-A	Display all values in table form" \
-
+#define sysctl_full_usage \
+       "Configure kernel parameters at runtime" \
+       "\n\nOptions:\n" \
+       "	-n	Disable printing of key names\n" \
+       "	-w	Change sysctl setting\n" \
+       "	-p FILE	Load sysctl settings from FILE (default /etc/sysctl.conf)\n" \
+       "	-a	Display all values\n" \
+       "	-A	Display all values in table form"
 #define sysctl_example_usage \
-       "sysctl [-n] [-e] variable...\n" \
-       "sysctl [-n] [-e] -w variable=value...\n" \
-       "sysctl [-n] [-e] -a\n" \
-       "sysctl [-n] [-e] -p file	(default /etc/sysctl.conf)\n" \
-       "sysctl [-n] [-e] -A\n"
+       "sysctl [-n] variable ...\n" \
+       "sysctl [-n] -w variable=value ...\n" \
+       "sysctl [-n] -a\n" \
+       "sysctl [-n] -p file	(default /etc/sysctl.conf)\n" \
+       "sysctl [-n] -A\n"
 
 #define syslogd_trivial_usage \
        "[OPTION]..."
-#define syslogd_full_usage "\n\n" \
+#define syslogd_full_usage \
        "System logging utility.\n" \
-       "Note that this version of syslogd ignores /etc/syslog.conf.\n" \
-     "\nOptions:" \
-     "\n	-n		Run in foreground" \
-     "\n	-O FILE		Log to given file (default=/var/log/messages)" \
-     "\n	-l n		Set local log level" \
-     "\n	-S		Smaller logging output" \
+       "Note that this version of syslogd ignores /etc/syslog.conf." \
+       "\n\nOptions:" \
+       "\n	-n		Run in foreground" \
+       "\n	-O FILE		Log to given file (default=/var/log/messages)" \
+       "\n	-l n		Set local log level" \
+       "\n	-S		Smaller logging output" \
 	USE_FEATURE_ROTATE_LOGFILE( \
-     "\n	-s SIZE		Max size (KB) before rotate (default=200KB, 0=off)" \
-     "\n	-b NUM		Number of rotated logs to keep (default=1, max=99, 0=purge)") \
+       "\n	-s SIZE		Max size (KB) before rotate (default=200KB, 0=off)" \
+       "\n	-b NUM		Number of rotated logs to keep (default=1, max=99, 0=purge)") \
 	USE_FEATURE_REMOTE_LOG( \
-     "\n	-R HOST[:PORT]	Log to IP or hostname on PORT (default PORT=514/UDP)" \
-     "\n	-L		Log locally and via network (default is network only if -R)") \
-	USE_FEATURE_SYSLOGD_DUP( \
-     "\n	-D		Drop duplicates") \
+       "\n	-R HOST[:PORT]	Log to IP or hostname on PORT (default PORT=514/UDP)" \
+       "\n	-L		Log locally and via network (default is network only if -R)") \
 	USE_FEATURE_IPC_SYSLOG( \
-     "\n	-C[size(KiB)]	Log to shared mem buffer (read it using logread)") \
+       "\n	-C[size(KiB)]	Log to shared mem buffer (read it using logread)")
 	/* NB: -Csize shouldn't have space (because size is optional) */
-/*   "\n	-m MIN		Minutes between MARK lines (default=20, 0=off)" */
-
+/*     "\n	-m MIN		Minutes between MARK lines (default=20, 0=off)" */
 #define syslogd_example_usage \
        "$ syslogd -R masterlog:514\n" \
        "$ syslogd -R 192.168.1.1:601\n"
 
-#define tac_trivial_usage \
-	"[FILE]..."
-#define tac_full_usage "\n\n" \
-	"Concatenate FILE(s) and print them in reverse"
-
 #define tail_trivial_usage \
        "[OPTION]... [FILE]..."
-#define tail_full_usage "\n\n" \
+#define tail_full_usage \
        "Print last 10 lines of each FILE to standard output.\n" \
        "With more than one FILE, precede each with a header giving the\n" \
-       "file name. With no FILE, or when FILE is -, read standard input.\n" \
-     "\nOptions:" \
+       "file name. With no FILE, or when FILE is -, read standard input." \
+       "\n\nOptions:" \
 	USE_FEATURE_FANCY_TAIL( \
-     "\n	-c N[kbm]	Output the last N bytes") \
-     "\n	-n N[kbm]	Print last N lines instead of last 10" \
-     "\n	-f		Output data as the file grows" \
+       "\n	-c N[kbm]	Output the last N bytes") \
+       "\n	-n N[kbm]	Print last N lines instead of last 10" \
+       "\n	-f		Output data as the file grows" \
 	USE_FEATURE_FANCY_TAIL( \
-     "\n	-q		Never output headers giving file names" \
-     "\n	-s SEC		Wait SEC seconds between reads with -f" \
-     "\n	-v		Always output headers giving file names" \
-     "\n" \
-     "\nIf the first character of N (bytes or lines) is a '+', output begins with" \
-     "\nthe Nth item from the start of each file, otherwise, print the last N items" \
-     "\nin the file. N bytes may be suffixed by k (x1024), b (x512), or m (1024^2)." ) \
-
+       "\n	-q		Never output headers giving file names" \
+       "\n	-s SEC		Wait SEC seconds between reads with -f" \
+       "\n	-v		Always output headers giving file names" \
+       "\n\n" \
+       "If the first character of N (bytes or lines) is a '+', output begins with\n" \
+       "the Nth item from the start of each file, otherwise, print the last N items\n" \
+       "in the file. N bytes may be suffixed by k (x1024), b (x512), or m (1024^2)." )
 #define tail_example_usage \
        "$ tail -n 1 /etc/resolv.conf\n" \
        "nameserver 10.0.0.1\n"
 
 #define tar_trivial_usage \
-       "-[" USE_FEATURE_TAR_CREATE("c") USE_FEATURE_SEAMLESS_GZ("z") \
-	USE_FEATURE_SEAMLESS_BZ2("j") USE_FEATURE_SEAMLESS_LZMA("a") \
-	USE_FEATURE_SEAMLESS_Z("Z") "xtvO] " \
+       "-[" USE_FEATURE_TAR_CREATE("c") USE_FEATURE_TAR_GZIP("z") \
+	USE_FEATURE_TAR_BZIP2("j") USE_FEATURE_TAR_LZMA("a") \
+	USE_FEATURE_TAR_COMPRESS("Z") "xtvO] " \
 	USE_FEATURE_TAR_FROM("[-X FILE] ") \
-       "[-f TARFILE] [-C DIR] [FILE(s)]..."
-#define tar_full_usage "\n\n" \
-       "Create, extract, or list files from a tar file\n" \
-     "\nOptions:" \
+       "[-f TARFILE] [-C DIR] [FILE(s)] ..."
+#define tar_full_usage \
+       "Create, extract, or list files from a tar file" \
+       "\n\nOptions:\n" \
 	USE_FEATURE_TAR_CREATE( \
-     "\n	c	Create") \
-     "\n	x	Extract" \
-     "\n	t	List" \
-     "\nArchive format selection:" \
-	USE_FEATURE_SEAMLESS_GZ( \
-     "\n	z	Filter the archive through gzip" \
-	) \
-	USE_FEATURE_SEAMLESS_BZ2( \
-     "\n	j	Filter the archive through bzip2" \
-	) \
-	USE_FEATURE_SEAMLESS_LZMA( \
-     "\n	a	Filter the archive through lzma" \
-	) \
-	USE_FEATURE_SEAMLESS_Z( \
-     "\n	Z	Filter the archive through compress" \
-	) \
-     "\nFile selection:" \
-     "\n	f	Name of TARFILE or \"-\" for stdin" \
-     "\n	O	Extract to stdout" \
+       "	c	Create\n") \
+       "	x	Extract\n" \
+       "	t	List\n" \
+       "\nArchive format selection:\n" \
+	USE_FEATURE_TAR_GZIP( \
+       "	z	Filter the archive through gzip\n") \
+	USE_FEATURE_TAR_BZIP2( \
+       "	j	Filter the archive through bzip2\n") \
+	USE_FEATURE_TAR_LZMA( \
+       "	a	Filter the archive through lzma\n") \
+	USE_FEATURE_TAR_COMPRESS( \
+       "	Z	Filter the archive through compress\n") \
+       "\nFile selection:\n" \
+       "	f	Name of TARFILE or \"-\" for stdin\n" \
+       "	O	Extract to stdout\n" \
 	USE_FEATURE_TAR_FROM( \
-     "\n	exclude	File to exclude" \
-     "\n	X	File with names to exclude" \
-	) \
-     "\n	C	Change to directory DIR before operation" \
-     "\n	v	Verbose" \
-
+       "	exclude	File to exclude\n" \
+       "	X	File with names to exclude\n") \
+       "	C	Change to directory DIR before operation\n" \
+       "	v	Verbose"
 #define tar_example_usage \
        "$ zcat /tmp/tarball.tar.gz | tar -xf -\n" \
        "$ tar -cf /tmp/tarball.tar /usr/local\n"
 
 #define taskset_trivial_usage \
-       "[-p] [mask] [pid | command [arg]...]"
-#define taskset_full_usage "\n\n" \
-       "Set or get CPU affinity\n" \
-     "\nOptions:" \
-     "\n	-p	Operate on an existing PID" \
-
+       "[OPTIONS] [mask] [pid | command [arg]...]"
+#define taskset_full_usage \
+       "Set or get CPU affinity" \
+       "\n\nOptions:\n" \
+       "	-p	Operate on an existing PID"
 #define taskset_example_usage \
        "$ taskset 0x7 ./dgemm_test&\n" \
        "$ taskset -p 0x1 $!\n" \
@@ -4124,12 +3601,11 @@
 
 #define tee_trivial_usage \
        "[OPTION]... [FILE]..."
-#define tee_full_usage "\n\n" \
-       "Copy standard input to each FILE, and also to standard output\n" \
-     "\nOptions:" \
-     "\n	-a	Append to the given FILEs, do not overwrite" \
-     "\n	-i	Ignore interrupt signals (SIGINT)" \
-
+#define tee_full_usage \
+       "Copy standard input to each FILE, and also to standard output" \
+       "\n\nOptions:\n" \
+       "	-a	Append to the given FILEs, do not overwrite\n" \
+       "	-i	Ignore interrupt signals (SIGINT)"
 #define tee_example_usage \
        "$ echo \"Hello\" | tee /tmp/foo\n" \
        "$ cat /tmp/foo\n" \
@@ -4138,43 +3614,44 @@
 #if ENABLE_FEATURE_TELNET_AUTOLOGIN
 #define telnet_trivial_usage \
        "[-a] [-l USER] HOST [PORT]"
-#define telnet_full_usage "\n\n" \
-       "Connect to telnet server\n" \
-     "\nOptions:" \
-     "\n	-a	Automatic login with $USER variable" \
-     "\n	-l USER	Automatic login as USER" \
-
+#define telnet_full_usage \
+       "Connect to remote telnet server" \
+       "\n\nOptions:\n" \
+       "	-a	Attempt an automatic login with the USER variable\n" \
+       "	-l USER	Attempt an automatic login with the USER argument\n" \
+       "	HOST	The official name, alias or the IP address of the\n" \
+       "		remote host\n" \
+       "	PORT	The remote port number to connect to. If it is not\n" \
+       "		specified, the default telnet (23) port is used."
 #else
 #define telnet_trivial_usage \
        "HOST [PORT]"
-#define telnet_full_usage "\n\n" \
-       "Connect to telnet server"
+#define telnet_full_usage \
+       "Connect to remote telnet server"
 #endif
 
 #define telnetd_trivial_usage \
        "[OPTION]"
-#define telnetd_full_usage "\n\n" \
+#define telnetd_full_usage \
        "Handle incoming telnet connections" \
-	SKIP_FEATURE_TELNETD_STANDALONE(" via inetd") "\n" \
-     "\nOptions:" \
-     "\n	-l LOGIN	Exec LOGIN on connect" \
-     "\n	-f issue_file	Display issue_file instead of /etc/issue" \
-     "\n	-K		Close connection as soon as login exits" \
-     "\n			(normally wait until all programs close slave pty)" \
+	SKIP_FEATURE_TELNETD_STANDALONE(" via inetd") \
+       "\n\nOptions:" \
+       "\n	-l LOGIN	Exec LOGIN on connect" \
+       "\n	-f issue_file	Display issue_file instead of /etc/issue" \
+       "\n	-K		Close connection as soon as login exits" \
+       "\n			(normally wait until all programs close slave pty)" \
 	USE_FEATURE_TELNETD_STANDALONE( \
-     "\n	-p PORT		Port to listen on" \
-     "\n	-b ADDR		Address to bind to" \
-     "\n	-F		Run in foreground" \
-     "\n	-i		Run as inetd subservice" \
+       "\n	-p PORT		Port to listen to" \
+       "\n	-b ADDR		Address to bind to" \
+       "\n	-F		Run in foreground" \
+       "\n	-i		Run as inetd subservice" \
 	)
 
-/* "test --help" does not print help (POSIX compat), only "[ --help" does.
- * We display "<applet> EXPRESSION ]" here (not "<applet> EXPRESSION") */
 #define test_trivial_usage \
-       "EXPRESSION ]"
-#define test_full_usage "\n\n" \
-       "Check file types, compare values etc. Return a 0/1 exit code\n" \
-       "depending on logical value of EXPRESSION"
+       "EXPRESSION\n  or   [ EXPRESSION ]"
+#define test_full_usage \
+       "Check file types and compares values returning an exit code\n" \
+       "determined by the value of EXPRESSION"
 #define test_example_usage \
        "$ test 1 -eq 2\n" \
        "$ echo $?\n" \
@@ -4189,33 +3666,14 @@
        "$ echo $?\n" \
        "1\n"
 
-#define tc_trivial_usage \
-	/*"[OPTIONS] "*/"OBJECT CMD [dev STRING]"
-#define tc_full_usage "\n\n" \
-	"OBJECT: {qdisc|class|filter}\n" \
-	"CMD: {add|del|change|replace|show}\n" \
-	"\n" \
-	"qdisc [ handle QHANDLE ] [ root |"USE_FEATURE_TC_INGRESS(" ingress |")" parent CLASSID ]\n" \
-	/* "\t[ estimator INTERVAL TIME_CONSTANT ]\n" */ \
-	"\t[ [ QDISC_KIND ] [ help | OPTIONS ] ]\n" \
-	"\tQDISC_KIND := { [p|b]fifo | tbf | prio | cbq | red | etc. }\n" \
-	"qdisc show [ dev STRING ]"USE_FEATURE_TC_INGRESS(" [ingress]")"\n" \
-	"class [ classid CLASSID ] [ root | parent CLASSID ]\n" \
-	"\t[ [ QDISC_KIND ] [ help | OPTIONS ] ]\n" \
-	"class show [ dev STRING ] [ root | parent CLASSID ]\n" \
-	"filter [ pref PRIO ] [ protocol PROTO ]\n" \
-	/* "\t[ estimator INTERVAL TIME_CONSTANT ]\n" */ \
-	"\t[ root | classid CLASSID ] [ handle FILTERID ]\n" \
-	"\t[ [ FILTER_TYPE ] [ help | OPTIONS ] ]\n" \
-	"filter show [ dev STRING ] [ root | parent CLASSID ]"
-
 #define tcpsvd_trivial_usage \
        "[-hEv] [-c n] [-C n:msg] [-b n] [-u user] [-l name] ip port prog..."
 /* with not-implemented options: */
 /*     "[-hpEvv] [-c n] [-C n:msg] [-b n] [-u user] [-l name] [-i dir|-x cdb] [-t sec] ip port prog..." */
-#define tcpsvd_full_usage "\n\n" \
-       "Create TCP socket, bind it to ip:port and listen\n" \
-       "for incoming connection. Run PROG for each connection.\n" \
+#define tcpsvd_full_usage \
+       "Creates TCP socket, binds it to ip:port and listens on it\n" \
+       "for incoming connections. For each connection it runs prog." \
+     "\n" \
      "\nip		IP to listen on. '0' = all" \
      "\nport		Port to listen on" \
      "\nprog [arg]	Program to run" \
@@ -4228,14 +3686,15 @@
      "\n		immediately. 'msg' is written to the peer before close" \
      "\n-h		Look up peer's hostname" \
      "\n-E		Do not set up environment variables" \
-     "\n-v		Verbose" \
+     "\n-v		Verbose"
 
 #define udpsvd_trivial_usage \
        "[-hEv] [-c n] [-u user] [-l name] ip port prog"
-#define udpsvd_full_usage "\n\n" \
-       "Create UDP socket, bind it to ip:port and wait\n" \
-       "for incoming packets. Run PROG for each packet,\n" \
-       "redirecting all further packets with same peer ip:port to it\n" \
+#define udpsvd_full_usage \
+       "Creates UDP socket, binds it to ip:port and listens on it\n" \
+       "for incoming packets. For each packet it runs prog\n" \
+       "(redirecting all further packets with same peer ip:port to it)." \
+     "\n" \
      "\nip		IP to listen on. '0' = all" \
      "\nport		Port to listen on" \
      "\nprog [arg]	Program to run" \
@@ -4244,62 +3703,45 @@
      "\n-c n		Handle up to n connections simultaneously" \
      "\n-h		Look up peer's hostname" \
      "\n-E		Do not set up environment variables" \
-     "\n-v		Verbose" \
+     "\n-v		Verbose"
 
 #define tftp_trivial_usage \
        "[OPTION]... HOST [PORT]"
-#define tftp_full_usage "\n\n" \
-       "Transfer a file from/to tftp server\n" \
-     "\nOptions:" \
-     "\n	-l FILE	Local FILE" \
-     "\n	-r FILE	Remote FILE" \
+#define tftp_full_usage \
+       "Transfer a file from/to tftp server using \"octet\" mode" \
+       "\n\nOptions:" \
+       "\n	-l FILE	Local FILE" \
+       "\n	-r FILE	Remote FILE" \
 	USE_FEATURE_TFTP_GET( \
-     "\n	-g	Get file" \
+       "\n	-g	Get file" \
 	) \
 	USE_FEATURE_TFTP_PUT( \
-     "\n	-p	Put file" \
+       "\n	-p	Put file" \
 	) \
 	USE_FEATURE_TFTP_BLOCKSIZE( \
-     "\n	-b SIZE	Transfer blocks of SIZE octets" \
+       "\n	-b SIZE	Transfer blocks of SIZE octets" \
 	)
-
-#define tftpd_trivial_usage \
-       "[-cr] [-u USER] [DIR]"
-#define tftpd_full_usage "\n\n" \
-       "Transfer a file on tftp client's request.\n" \
-       "\n" \
-       "tftpd should be used as an inetd service.\n" \
-       "tftpd's line for inetd.conf:\n" \
-       "	69 dgram udp nowait root tftpd tftpd /files/to/serve\n" \
-       "It also can be ran from udpsvd:\n" \
-       "	udpsvd -vE 0.0.0.0 69 tftpd /files/to/serve\n" \
-     "\nOptions:" \
-     "\n	-r	Prohibit upload" \
-     "\n	-c	Allow file creation via upload" \
-     "\n	-u	Access files as USER" \
-
 #define time_trivial_usage \
        "[OPTION]... COMMAND [ARGS...]"
-#define time_full_usage "\n\n" \
+#define time_full_usage \
        "Run the program COMMAND with arguments ARGS. When COMMAND finishes,\n" \
-       "COMMAND's resource usage information is displayed.\n" \
-     "\nOptions:" \
-     "\n	-v	Verbose" \
+       "COMMAND's resource usage information is displayed." \
+       "\n\nOptions:\n" \
+       "	-v	Verbose"
 
 #define top_trivial_usage \
-       "[-b] [-nCOUNT] [-dSECONDS]"
-#define top_full_usage "\n\n" \
+       "[-b] [-n count] [-d seconds]"
+#define top_full_usage \
        "Provide a view of process activity in real time.\n" \
-       "Read the status of all processes from /proc each SECONDS\n" \
-       "and show the status for however many processes will fit on the screen." \
+       "Read the status of all processes from /proc each <seconds>\n" \
+       "and show the status for however many processes will fit on the screen."
 
 #define touch_trivial_usage \
-       "[-c] FILE [FILE...]"
-#define touch_full_usage "\n\n" \
-       "Update the last-modified date on the given FILE[s]\n" \
-     "\nOptions:" \
-     "\n	-c	Do not create any files" \
-
+       "[-c] FILE [FILE ...]"
+#define touch_full_usage \
+       "Update the last-modified date on the given FILE[s]" \
+       "\n\nOptions:\n" \
+       "	-c	Do not create any files"
 #define touch_example_usage \
        "$ ls -l /tmp/foo\n" \
        "/bin/ls: /tmp/foo: No such file or directory\n" \
@@ -4309,14 +3751,13 @@
 
 #define tr_trivial_usage \
        "[-cds] STRING1 [STRING2]"
-#define tr_full_usage "\n\n" \
+#define tr_full_usage \
        "Translate, squeeze, and/or delete characters from\n" \
-       "standard input, writing to standard output\n" \
-     "\nOptions:" \
-     "\n	-c	Take complement of STRING1" \
-     "\n	-d	Delete input characters coded STRING1" \
-     "\n	-s	Squeeze multiple output characters of STRING2 into one character" \
-
+       "standard input, writing to standard output" \
+       "\n\nOptions:\n" \
+       "	-c	Take complement of STRING1\n" \
+       "	-d	Delete input characters coded STRING1\n" \
+       "	-s	Squeeze multiple output characters of STRING2 into one character"
 #define tr_example_usage \
        "$ echo \"gdkkn vnqkc\" | tr [a-y] [b-z]\n" \
        "hello world\n"
@@ -4324,30 +3765,30 @@
 #define traceroute_trivial_usage \
        "[-FIldnrv] [-f 1st_ttl] [-m max_ttl] [-p port#] [-q nqueries]\n" \
        "	[-s src_addr] [-t tos] [-w wait] [-g gateway] [-i iface]\n" \
-       "	[-z pausemsecs] HOST [data size]"
-#define traceroute_full_usage "\n\n" \
-       "Trace the route to HOST\n" \
-     "\nOptions:" \
-     "\n	-F	Set the don't fragment bit" \
-     "\n	-I	Use ICMP ECHO instead of UDP datagrams" \
-     "\n	-l	Display the ttl value of the returned packet" \
-     "\n	-d	Set SO_DEBUG options to socket" \
-     "\n	-n	Print hop addresses numerically rather than symbolically" \
-     "\n	-r	Bypass the normal routing tables and send directly to a host" \
-     "\n	-v	Verbose" \
-     "\n	-m max_ttl	Max time-to-live (max number of hops)" \
-     "\n	-p port#	Base UDP port number used in probes" \
-     "\n			(default is 33434)" \
-     "\n	-q nqueries	Number of probes per 'ttl' (default 3)" \
-     "\n	-s src_addr	IP address to use as the source address" \
-     "\n	-t tos		Type-of-service in probe packets (default 0)" \
-     "\n	-w wait		Time in seconds to wait for a response" \
-     "\n			(default 3 sec)" \
-     "\n	-g		Loose source route gateway (8 max)" \
+       "	[-z pausemsecs] host [data size]"
+#define traceroute_full_usage \
+       "Trace the route to \"host\"" \
+       "\n\nOptions:\n" \
+       "	-F	Set the don't fragment bit\n" \
+       "	-I	Use ICMP ECHO instead of UDP datagrams\n" \
+       "	-l	Display the ttl value of the returned packet\n" \
+       "	-d	Set SO_DEBUG options to socket\n" \
+       "	-n	Print hop addresses numerically rather than symbolically\n" \
+       "	-r	Bypass the normal routing tables and send directly to a host\n" \
+       "	-v	Verbose\n" \
+       "	-m max_ttl	Max time-to-live (max number of hops)\n" \
+       "	-p port#	Base UDP port number used in probes\n" \
+       "			(default is 33434)\n" \
+       "	-q nqueries	Number of probes per 'ttl' (default 3)\n" \
+       "	-s src_addr	IP address to use as the source address\n" \
+       "	-t tos		Type-of-service in probe packets (default 0)\n" \
+       "	-w wait		Time in seconds to wait for a response\n" \
+       "			(default 3 sec)\n" \
+       "	-g		Loose source route gateway (8 max)"
 
 #define true_trivial_usage \
        ""
-#define true_full_usage "\n\n" \
+#define true_full_usage \
        "Return an exit code of TRUE (0)"
 #define true_example_usage \
        "$ true\n" \
@@ -4356,19 +3797,18 @@
 
 #define tty_trivial_usage \
        ""
-#define tty_full_usage "\n\n" \
+#define tty_full_usage \
        "Print file name of standard input's terminal" \
-	USE_INCLUDE_SUSv2( "\n" \
-     "\nOptions:" \
-     "\n	-s	Print nothing, only return exit status" \
-	)
+	USE_INCLUDE_SUSv2( \
+       "\n\nOptions:\n" \
+       "	-s	Print nothing, only return exit status")
 #define tty_example_usage \
        "$ tty\n" \
        "/dev/tty2\n"
 
 #define ttysize_trivial_usage \
        "[w] [h]"
-#define ttysize_full_usage "\n\n" \
+#define ttysize_full_usage \
        "Print dimension(s) of standard input's terminal, on error return 80x25"
 
 #define tune2fs_trivial_usage \
@@ -4378,157 +3818,126 @@
        "[-r reserved-blocks-count] [-u user] [-C mount-count] " \
        "[-L volume-label] [-M last-mounted-dir] [-O [^]feature[,...]] " \
        "[-T last-check-time] [-U UUID] device"
-#define tune2fs_full_usage "\n\n" \
+#define tune2fs_full_usage \
        "Adjust filesystem options on ext[23] filesystems"
 
 #define udhcpc_trivial_usage \
-       "[-Cfbnqtvo] [-c CID] [-V VCLS] [-H HOSTNAME] [-i INTERFACE]\n" \
-       "	[-p pidfile] [-r IP] [-s script] [-O dhcp-option]..." USE_FEATURE_UDHCP_PORT(" [-P N]")
-#define udhcpc_full_usage "\n\n" \
+       "[-Cfbnqtv] [-c CID] [-V VCLS] [-H HOSTNAME] [-i INTERFACE]\n" \
+       "	[-p pidfile] [-r IP] [-s script]"
+#define udhcpc_full_usage \
 	USE_GETOPT_LONG( \
-       "	-V,--vendorclass=CLASSID	Vendor class identifier" \
-     "\n	-i,--interface=INTERFACE	Interface to use (default eth0)" \
-     "\n	-H,-h,--hostname=HOSTNAME	Client hostname" \
-     "\n	-c,--clientid=CLIENTID	Client identifier" \
-     "\n	-C,--clientid-none	Suppress default client identifier" \
-     "\n	-p,--pidfile=file	Create pidfile" \
-     "\n	-r,--request=IP		IP address to request" \
-     "\n	-s,--script=file	Run file at DHCP events (default "CONFIG_UDHCPC_DEFAULT_SCRIPT")" \
-     "\n	-t,--retries=N		Send up to N request packets" \
-     "\n	-T,--timeout=N		Try to get a lease for N seconds (default 3)" \
-     "\n	-A,--tryagain=N		Wait N seconds (default 20) after failure" \
-     "\n	-O,--request-option=OPT	Request DHCP option OPT (cumulative)" \
-     "\n	-o,--no-default-options	Do not request any options (unless -O is also given)" \
-     "\n	-f,--foreground	Run in foreground" \
-	USE_FOR_MMU( \
-     "\n	-b,--background	Background if lease is not immediately obtained" \
-	) \
-     "\n	-S,--syslog	Log to syslog too" \
-     "\n	-n,--now	Exit with failure if lease is not immediately obtained" \
-     "\n	-q,--quit	Quit after obtaining lease" \
-     "\n	-R,--release	Release IP on quit" \
-	USE_FEATURE_UDHCP_PORT( \
-     "\n	-P,--client-port N  Use port N instead of default 68" \
-	) \
-	USE_FEATURE_UDHCPC_ARPING( \
-     "\n	-a,--arping	Use arping to validate offered address" \
-	) \
+       "	-V,--vendorclass=CLASSID	Set vendor class identifier" \
+       "\n	-i,--interface=INTERFACE	Interface to use (default: eth0)" \
+       "\n	-H,-h,--hostname=HOSTNAME	Client hostname" \
+       "\n	-c,--clientid=CLIENTID	Set client identifier" \
+       "\n	-C,--clientid-none	Suppress default client identifier" \
+       "\n	-p,--pidfile=file	Store process ID of daemon in file" \
+       "\n	-r,--request=IP		IP address to request" \
+       "\n	-s,--script=file	Run file at dhcp events (default: /usr/share/udhcpc/default.script)" \
+       "\n	-t,--retries=N		Send up to N request packets"\
+       "\n	-f,--foreground	Run in foreground" \
+       "\n	-b,--background	Background if lease cannot be immediately negotiated" \
+       "\n	-S,--syslog	Log to syslog too" \
+       "\n	-n,--now	Exit with failure if lease cannot be immediately negotiated" \
+       "\n	-q,--quit	Quit after obtaining lease" \
+       "\n	-R,--release	Release IP on quit" \
+       "\n	-v,--version	Display version" \
 	) \
 	SKIP_GETOPT_LONG( \
-       "	-V CLASSID	Vendor class identifier" \
-     "\n	-i INTERFACE	Interface to use (default: eth0)" \
-     "\n	-H,-h HOSTNAME	Client hostname" \
-     "\n	-c CLIENTID	Client identifier" \
-     "\n	-C		Suppress default client identifier" \
-     "\n	-p file		Create pidfile" \
-     "\n	-r IP		IP address to request" \
-     "\n	-s file		Run file at DHCP events (default "CONFIG_UDHCPC_DEFAULT_SCRIPT")" \
-     "\n	-t N		Send up to N request packets" \
-     "\n	-T N		Try to get a lease for N seconds (default 3)" \
-     "\n	-A N		Wait N seconds (default 20) after failure" \
-     "\n	-O OPT		Request DHCP option OPT (cumulative)" \
-     "\n	-o		Do not request any options (unless -O is also given)" \
-     "\n	-f		Run in foreground" \
-	USE_FOR_MMU( \
-     "\n	-b		Background if lease is not immediately obtained" \
-	) \
-     "\n	-S		Log to syslog too" \
-     "\n	-n		Exit with failure if lease is not immediately obtained" \
-     "\n	-q		Quit after obtaining lease" \
-     "\n	-R		Release IP on quit" \
-	USE_FEATURE_UDHCP_PORT( \
-     "\n	-P N		Use port N instead of default 68" \
-	) \
-	USE_FEATURE_UDHCPC_ARPING( \
-     "\n	-a		Use arping to validate offered address" \
-	) \
+       "	-V CLASSID	Set vendor class identifier" \
+       "\n	-i INTERFACE	Interface to use (default: eth0)" \
+       "\n	-H,-h HOSTNAME	Client hostname" \
+       "\n	-c CLIENTID	Set client identifier" \
+       "\n	-C		Suppress default client identifier" \
+       "\n	-p file		Store process ID of daemon in file" \
+       "\n	-r IP		IP address to request" \
+       "\n	-s file		Run file at dhcp events (default: /usr/share/udhcpc/default.script)" \
+       "\n	-t N		Send up to N request packets"\
+       "\n	-f		Run in foreground" \
+       "\n	-b		Background if lease cannot be immediately negotiated" \
+       "\n	-S		Log to syslog too" \
+       "\n	-n		Exit with failure if lease cannot be immediately negotiated" \
+       "\n	-q		Quit after obtaining lease" \
+       "\n	-R		Release IP on quit" \
+       "\n	-v		Display version" \
 	)
 
 #define udhcpd_trivial_usage \
-       "[-fS]" USE_FEATURE_UDHCP_PORT(" [-P N]") " [configfile]" \
+       "[-fS] [configfile]" \
 
-#define udhcpd_full_usage "\n\n" \
-       "DHCP server\n" \
-     "\n	-f	Run in foreground" \
-     "\n	-S	Log to syslog too" \
-	USE_FEATURE_UDHCP_PORT( \
-     "\n	-P N	Use port N instead of default 67" \
-	)
+#define udhcpd_full_usage \
+       "DHCP server" \
+       "\n	-f	Run in foreground" \
+       "\n	-S	Log to syslog too"
 
 #define umount_trivial_usage \
        "[flags] FILESYSTEM|DIRECTORY"
-#define umount_full_usage "\n\n" \
-       "Unmount file systems\n" \
-     "\nOptions:" \
+#define umount_full_usage \
+       "Unmount file systems" \
+       "\n\nOptions:\n" \
 	USE_FEATURE_UMOUNT_ALL( \
-     "\n	-a	Unmount all file systems" USE_FEATURE_MTAB_SUPPORT(" in /etc/mtab") \
-	) \
+       "\n	-a	Unmount all file systems" USE_FEATURE_MTAB_SUPPORT(" in /etc/mtab")) \
 	USE_FEATURE_MTAB_SUPPORT( \
-     "\n	-n	Don't erase /etc/mtab entries" \
-	) \
-     "\n	-r	Try to remount devices as read-only if mount is busy" \
-     "\n	-l	Lazy umount (detach filesystem)" \
-     "\n	-f	Force umount (i.e., unreachable NFS server)" \
+       "\n	-n	Don't erase /etc/mtab entries") \
+       "\n	-r	Try to remount devices as read-only if mount is busy" \
+       "\n	-l	Lazy umount (detach filesystem)" \
+       "\n	-f	Force umount (i.e., unreachable NFS server)" \
 	USE_FEATURE_MOUNT_LOOP( \
-     "\n	-d	Free loop device if it has been used" \
-	)
-
+       "\n	-D	Do not free loop device (if a loop device has been used)")
 #define umount_example_usage \
        "$ umount /dev/hdc1\n"
 
 #define uname_trivial_usage \
-       "[-amnrspv]"
-#define uname_full_usage "\n\n" \
-       "Print system information.\n" \
-     "\nOptions:" \
-     "\n	-a	Print all" \
-     "\n	-m	The machine (hardware) type" \
-     "\n	-n	Hostname" \
-     "\n	-r	OS release" \
-     "\n	-s	OS name (default)" \
-     "\n	-p	Processor type" \
-     "\n	-v	OS version" \
-
+       "[OPTION]..."
+#define uname_full_usage \
+       "Print certain system information. With no OPTION, same as -s." \
+       "\n\nOptions:\n" \
+       "	-a	Print all information\n" \
+       "	-m	The machine (hardware) type\n" \
+       "	-n	Print machine's hostname\n" \
+       "	-r	Print OS release\n" \
+       "	-s	Print OS name\n" \
+       "	-p	Print host processor type\n" \
+       "	-v	Print OS version"
 #define uname_example_usage \
        "$ uname -a\n" \
        "Linux debian 2.4.23 #2 Tue Dec 23 17:09:10 MST 2003 i686 GNU/Linux\n"
 
 #define uncompress_trivial_usage \
        "[-c] [-f] [name...]"
-#define uncompress_full_usage "\n\n" \
-       "Uncompress .Z file[s]\n" \
-     "\nOptions:" \
-     "\n	-c	Extract to stdout" \
-     "\n	-f	Overwrite an existing file" \
+#define uncompress_full_usage \
+       "Uncompress .Z file[s]" \
+       "\n\nOptions:\n" \
+       "	-c	Extract to stdout\n" \
+       "	-f	Force overwrite an existing file"
 
 #define unexpand_trivial_usage \
        "[-f][-a][-t NUM] [FILE|-]"
-#define unexpand_full_usage "\n\n" \
-       "Convert spaces to tabs, writing to standard output.\n" \
-     "\nOptions:" \
+#define unexpand_full_usage \
+       "Convert spaces to tabs, writing to standard output." \
+       "\n\nOptions:" \
 	USE_FEATURE_UNEXPAND_LONG_OPTIONS( \
-     "\n	-a,--all	Convert all blanks" \
-     "\n	-f,--first-only	Convert only leading blanks" \
-     "\n	-t,--tabs=N	Tabstops every N chars" \
+       "\n	-a,--all	Convert all blanks" \
+       "\n	-f,--first-only	Convert only leading blanks" \
+       "\n	-t,--tabs=N	Tabstops every N chars" \
 	) \
 	SKIP_FEATURE_UNEXPAND_LONG_OPTIONS( \
-     "\n	-a	Convert all blanks" \
-     "\n	-f	Convert only leading blanks" \
-     "\n	-t N	Tabstops every N chars" \
+       "\n	-a	Convert all blanks" \
+       "\n	-f	Convert only leading blanks" \
+       "\n	-t N	Tabstops every N chars" \
 	)
 
 #define uniq_trivial_usage \
-       "[-fscduw]... [INPUT [OUTPUT]]"
-#define uniq_full_usage "\n\n" \
-       "Discard duplicate lines\n" \
-     "\nOptions:" \
-     "\n	-c	Prefix lines by the number of occurrences" \
-     "\n	-d	Only print duplicate lines" \
-     "\n	-u	Only print unique lines" \
-     "\n	-f N	Skip first N fields" \
-     "\n	-s N	Skip first N chars (after any skipped fields)" \
-     "\n	-w N	Compare N characters in line" \
-
+       "[-fscdu]... [INPUT [OUTPUT]]"
+#define uniq_full_usage \
+       "Discard all but one of successive identical lines from INPUT\n" \
+       "(or standard input), writing to OUTPUT (or standard output)" \
+       "\n\nOptions:\n" \
+       "	-c	Prefix lines by the number of occurrences\n" \
+       "	-d	Only print duplicate lines\n" \
+       "	-u	Only print unique lines\n" \
+       "	-f N	Skip the first N fields\n" \
+       "	-s N	Skip the first N chars (after any skipped fields)"
 #define uniq_example_usage \
        "$ echo -e \"a\\na\\nb\\nc\\nc\\na\" | sort | uniq\n" \
        "a\n" \
@@ -4537,50 +3946,48 @@
 
 #define unix2dos_trivial_usage \
        "[option] [FILE]"
-#define unix2dos_full_usage "\n\n" \
-       "Convert FILE from unix to dos format.\n" \
-       "When no file is given, use stdin/stdout.\n" \
-     "\nOptions:" \
-     "\n	-u	dos2unix" \
-     "\n	-d	unix2dos" \
+#define unix2dos_full_usage \
+       "Convert FILE from unix format to dos format. When no option\n" \
+       "is given, the input is converted to the opposite output format.\n" \
+       "When no file is given, use stdin/stdout." \
+       "\n\nOptions:\n" \
+       "	-u	Output will be in UNIX format\n" \
+       "	-d	Output will be in DOS format"
 
 #define unzip_trivial_usage \
        "[-opts[modifiers]] file[.zip] [list] [-x xlist] [-d exdir]"
-#define unzip_full_usage "\n\n" \
-       "Extract files from ZIP archives\n" \
-     "\nOptions:" \
-     "\n	-l	List archive contents (with -q for short form)" \
-     "\n	-n	Never overwrite existing files (default)" \
-     "\n	-o	Overwrite files without prompting" \
-     "\n	-p	Send output to stdout" \
-     "\n	-q	Quiet" \
-     "\n	-x	Exclude these files" \
-     "\n	-d	Extract files into this directory" \
+#define unzip_full_usage \
+       "Extract files from ZIP archives" \
+       "\n\nOptions:\n" \
+       "	-l	List archive contents (with -q for short form)\n" \
+       "	-n	Never overwrite existing files (default)\n" \
+       "	-o	Overwrite files without prompting\n" \
+       "	-p	Send output to stdout\n" \
+       "	-q	Quiet\n" \
+       "	-x	Exclude these files\n" \
+       "	-d	Extract files into this directory"
 
 #define uptime_trivial_usage \
        ""
-#define uptime_full_usage "\n\n" \
+#define uptime_full_usage \
        "Display the time since the last boot"
-
 #define uptime_example_usage \
        "$ uptime\n" \
        "  1:55pm  up  2:30, load average: 0.09, 0.04, 0.00\n"
 
 #define usleep_trivial_usage \
        "N"
-#define usleep_full_usage "\n\n" \
+#define usleep_full_usage \
        "Pause for N microseconds"
-
 #define usleep_example_usage \
        "$ usleep 1000000\n" \
        "[pauses for 1 second]\n"
 
 #define uudecode_trivial_usage \
        "[-o outfile] [infile]"
-#define uudecode_full_usage "\n\n" \
+#define uudecode_full_usage \
        "Uudecode a file\n" \
-       "Finds outfile name in uuencoded source unless -o is given"
-
+       "NB: finds outfile name in uuencoded source unless -o is given"
 #define uudecode_example_usage \
        "$ uudecode -o busybox busybox.uu\n" \
        "$ ls -l busybox\n" \
@@ -4588,11 +3995,10 @@
 
 #define uuencode_trivial_usage \
        "[-m] [infile] stored_filename"
-#define uuencode_full_usage "\n\n" \
-       "Uuencode a file to stdout\n" \
-     "\nOptions:" \
-     "\n	-m	Use base64 encoding per RFC1521" \
-
+#define uuencode_full_usage \
+       "Uuencode a file to stdout" \
+       "\n\nOptions:\n" \
+       "	-m	Use base64 encoding per RFC1521"
 #define uuencode_example_usage \
        "$ uuencode busybox busybox\n" \
        "begin 755 busybox\n" \
@@ -4601,43 +4007,38 @@
        "$\n"
 
 #define vconfig_trivial_usage \
-       "COMMAND [OPTIONS]..."
-#define vconfig_full_usage "\n\n" \
-       "Create and remove virtual ethernet devices\n" \
-     "\nOptions:" \
-     "\n	add		[interface-name] [vlan_id]" \
-     "\n	rem		[vlan-name]" \
-     "\n	set_flag	[interface-name] [flag-num] [0 | 1]" \
-     "\n	set_egress_map	[vlan-name] [skb_priority] [vlan_qos]" \
-     "\n	set_ingress_map	[vlan-name] [skb_priority] [vlan_qos]" \
-     "\n	set_name_type	[name-type]" \
+       "COMMAND [OPTIONS] ..."
+#define vconfig_full_usage \
+       "Create and remove virtual ethernet devices" \
+       "\n\nOptions:\n" \
+       "	add		[interface-name] [vlan_id]\n" \
+       "	rem		[vlan-name]\n" \
+       "	set_flag	[interface-name] [flag-num] [0 | 1]\n" \
+       "	set_egress_map	[vlan-name] [skb_priority] [vlan_qos]\n" \
+       "	set_ingress_map	[vlan-name] [skb_priority] [vlan_qos]\n" \
+       "	set_name_type	[name-type]"
 
 #define vi_trivial_usage \
        "[OPTION] [FILE]..."
-#define vi_full_usage "\n\n" \
-       "Edit FILE\n" \
-     "\nOptions:" \
-	USE_FEATURE_VI_COLON( \
-     "\n	-c	Initial command to run ($EXINIT also available)") \
-	USE_FEATURE_VI_READONLY( \
-     "\n	-R	Read-only - do not write to the file") \
-     "\n	-H	Short help regarding available features" \
+#define vi_full_usage \
+       "Edit FILE" \
+       "\n\nOptions:\n" \
+       "	-R	Read-only - do not write to the file"
 
 #define vlock_trivial_usage \
        "[OPTIONS]"
-#define vlock_full_usage "\n\n" \
-       "Lock a virtual terminal. A password is required to unlock.\n" \
-     "\nOptions:" \
-     "\n	-a	Lock all VTs" \
+#define vlock_full_usage \
+       "Lock a virtual terminal. A password is required to unlock." \
+       "\n\nOptions:\n" \
+       "	-a	Lock all VTs"
 
 #define watch_trivial_usage \
        "[-n seconds] [-t] COMMAND..."
-#define watch_full_usage "\n\n" \
-       "Execute a program periodically\n" \
-     "\nOptions:" \
-     "\n	-n	Loop period in seconds (default 2)" \
-     "\n	-t	Don't print header" \
-
+#define watch_full_usage \
+       "Execute a program periodically" \
+       "\n\nOptions:\n" \
+       "	-n	Loop period in seconds (default 2)\n" \
+       "	-t	Don't print header"
 #define watch_example_usage \
        "$ watch date\n" \
        "Mon Dec 17 10:31:40 GMT 2000\n" \
@@ -4645,113 +4046,102 @@
        "Mon Dec 17 10:31:44 GMT 2000"
 
 #define watchdog_trivial_usage \
-       "[-t N[ms]] [-T N[ms]] [-F] DEV"
-#define watchdog_full_usage "\n\n" \
-       "Periodically write to watchdog device DEV\n" \
-     "\nOptions:" \
-     "\n	-T N	Reboot after N seconds if not reset (default 60)" \
-     "\n	-t N	Reset every N seconds (default 30)" \
+       "[-t N[ms]] [-F] DEV"
+#define watchdog_full_usage \
+       "Periodically write to watchdog device DEV" \
+       "\n\nOptions:" \
+     "\n	-t N	Timer period (default 30)" \
      "\n	-F	Run in foreground" \
      "\n" \
-     "\nUse 500ms to specify period in milliseconds" \
+     "\nUse -t 500ms to specify period in milliseconds"
 
 #define wc_trivial_usage \
        "[OPTION]... [FILE]..."
-#define wc_full_usage "\n\n" \
+#define wc_full_usage \
        "Print line, word, and byte counts for each FILE, and a total line if\n" \
-       "more than one FILE is specified. With no FILE, read standard input.\n" \
-     "\nOptions:" \
-     "\n	-c	Print the byte counts" \
-     "\n	-l	Print the newline counts" \
-     "\n	-L	Print the length of the longest line" \
-     "\n	-w	Print the word counts" \
-
+       "more than one FILE is specified. With no FILE, read standard input." \
+       "\n\nOptions:\n" \
+       "	-c	Print the byte counts\n" \
+       "	-l	Print the newline counts\n" \
+       "	-L	Print the length of the longest line\n" \
+       "	-w	Print the word counts"
 #define wc_example_usage \
        "$ wc /etc/passwd\n" \
        "     31      46    1365 /etc/passwd\n"
 
 #define wget_trivial_usage \
-	USE_FEATURE_WGET_LONG_OPTIONS( \
+	USE_GETOPT_LONG( \
        "[-c|--continue] [-s|--spider] [-q|--quiet] [-O|--output-document file]\n" \
        "	[--header 'header: value'] [-Y|--proxy on/off] [-P DIR]\n" \
        "	[-U|--user-agent agent] url" \
 	) \
-	SKIP_FEATURE_WGET_LONG_OPTIONS( \
+	SKIP_GETOPT_LONG( \
        "[-csq] [-O file] [-Y on/off] [-P DIR] [-U agent] url" \
 	)
-#define wget_full_usage "\n\n" \
-       "Retrieve files via HTTP or FTP\n" \
-     "\nOptions:" \
-     "\n	-s	Spider mode - only check file existence" \
-     "\n	-c	Continue retrieval of aborted transfer" \
-     "\n	-q	Quiet" \
-     "\n	-P	Set directory prefix to DIR" \
-     "\n	-O	Save to filename ('-' for stdout)" \
-     "\n	-U	Adjust 'User-Agent' field" \
-     "\n	-Y	Use proxy ('on' or 'off')" \
+#define wget_full_usage \
+       "Retrieve files via HTTP or FTP" \
+       "\n\nOptions:\n" \
+       "	-s	Spider mode - only check file existence\n" \
+       "	-c	Continue retrieval of aborted transfer\n" \
+       "	-q	Quiet\n" \
+       "	-P	Set directory prefix to DIR\n" \
+       "	-O	Save to filename ('-' for stdout)\n" \
+       "	-U	Adjust 'User-Agent' field\n" \
+       "	-Y	Use proxy ('on' or 'off')"
 
 #define which_trivial_usage \
-       "[COMMAND...]"
-#define which_full_usage "\n\n" \
+       "[COMMAND ...]"
+#define which_full_usage \
        "Locate a COMMAND"
 #define which_example_usage \
        "$ which login\n" \
        "/bin/login\n"
 
 #define who_trivial_usage \
-       "[-a]"
-#define who_full_usage "\n\n" \
-       "Show who is logged on\n" \
-     "\nOptions:" \
-     "\n	-a	show all" \
+       " "
+#define who_full_usage \
+       "Print the current user names and related information"
 
 #define whoami_trivial_usage \
        ""
-#define whoami_full_usage "\n\n" \
+#define whoami_full_usage \
        "Print the user name associated with the current effective user id"
 
 #define xargs_trivial_usage \
        "[OPTIONS] [COMMAND] [ARGS...]"
-#define xargs_full_usage "\n\n" \
-       "Execute COMMAND on every item given by standard input\n" \
-     "\nOptions:" \
+#define xargs_full_usage \
+       "Execute COMMAND on every item given by standard input" \
+       "\n\nOptions:\n" \
 	USE_FEATURE_XARGS_SUPPORT_CONFIRMATION( \
-     "\n	-p	Ask user whether to run each command") \
-     "\n	-r	Do not run command if input is empty" \
-	USE_FEATURE_XARGS_SUPPORT_ZERO_TERM( \
-     "\n	-0	Input is separated by NUL characters") \
-     "\n	-t	Print the command on stderr before execution" \
-     "\n	-e[STR]	STR stops input processing" \
-     "\n	-n N	Pass no more than N args to COMMAND" \
-     "\n	-s N	Pass command line of no more than N bytes" \
+       "	-p	Prompt the user about whether to run each command\n") \
+       "	-r	Do not run command for empty read lines\n" \
 	USE_FEATURE_XARGS_SUPPORT_TERMOPT( \
-     "\n	-x	Exit if size is exceeded") \
-
+       "	-x	Exit if the size is exceeded\n") \
+	USE_FEATURE_XARGS_SUPPORT_ZERO_TERM( \
+       "	-0	Input filenames are terminated by a null character\n") \
+       "	-t	Print the command line on stderr before executing it"
 #define xargs_example_usage \
        "$ ls | xargs gzip\n" \
        "$ find . -name '*.c' -print | xargs rm\n"
 
 #define yes_trivial_usage \
        "[OPTION]... [STRING]..."
-#define yes_full_usage "\n\n" \
+#define yes_full_usage \
        "Repeatedly output a line with all specified STRING(s), or 'y'"
 
 #define zcat_trivial_usage \
        "FILE"
-#define zcat_full_usage "\n\n" \
+#define zcat_full_usage \
        "Uncompress to stdout"
 
 #define zcip_trivial_usage \
        "[OPTIONS] ifname script"
-#define zcip_full_usage "\n\n" \
-       "Manage a ZeroConf IPv4 link-local address\n" \
-     "\nOptions:" \
-     "\n	-f		Run in foreground" \
-     "\n	-q		Quit after obtaining address" \
-     "\n	-r 169.254.x.x	Request this address first" \
-     "\n	-v		Verbose" \
-     "\n" \
-     "\nWith no -q, runs continuously monitoring for ARP conflicts," \
-     "\nexits only on I/O errors (link down etc)" \
+#define zcip_full_usage \
+       "Manage a ZeroConf IPv4 link-local address" \
+       "\n\nOptions:\n" \
+       "	-f		Run in foreground\n" \
+       "	-q		Quit after address (no daemon)\n" \
+       "	-r 169.254.x.x	Request this address first\n" \
+       "	-v		Verbose"
 
 #endif /* __BB_USAGE_H__ */

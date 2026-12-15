@@ -150,7 +150,7 @@ Exit Codes
     is 99. sv exits 100 on error.
 */
 
-/* Busyboxed by Denys Vlasenko <vda.linux@googlemail.com> */
+/* Busyboxed by Denis Vlasenko <vda.linux@googlemail.com> */
 /* TODO: depends on runit_lib.c - review and reduce/eliminate */
 
 #include <sys/poll.h>
@@ -176,10 +176,10 @@ struct globals {
 #define INIT_G() do { } while (0)
 
 
-static void fatal_cannot(const char *m1) NORETURN;
+static void fatal_cannot(const char *m1) ATTRIBUTE_NORETURN;
 static void fatal_cannot(const char *m1)
 {
-	bb_perror_msg("fatal: can't %s", m1);
+	bb_perror_msg("fatal: cannot %s", m1);
 	_exit(151);
 }
 
@@ -293,7 +293,7 @@ static unsigned svstatus_print(const char *m)
 	return pid ? 1 : 2;
 }
 
-static int status(const char *unused UNUSED_PARAM)
+static int status(const char *unused)
 {
 	int r;
 
@@ -333,7 +333,8 @@ static int checkscript(void)
 		bb_perror_msg(WARN"cannot %s child %s/check", "run", *service);
 		return 0;
 	}
-	while (safe_waitpid(pid, &w, 0) == -1) {
+	while (wait_pid(&w, pid) == -1) {
+		if (errno == EINTR) continue;
 		bb_perror_msg(WARN"cannot %s child %s/check", "wait for", *service);
 		return 0;
 	}
@@ -417,12 +418,12 @@ int sv_main(int argc, char **argv)
 	unsigned i, want_exit;
 	char *x;
 	char *action;
-	const char *varservice = CONFIG_SV_DEFAULT_SERVICE_DIR;
+	const char *varservice = "/var/service/";
 	unsigned services;
 	char **servicex;
 	unsigned waitsec = 7;
 	smallint kll = 0;
-	int verbose = 0;
+	smallint verbose = 0;
 	int (*act)(const char*);
 	int (*cbk)(const char*);
 	int curdir;
@@ -436,8 +437,9 @@ int sv_main(int argc, char **argv)
 	x = getenv("SVWAIT");
 	if (x) waitsec = xatou(x);
 
-	opt_complementary = "w+:vv"; /* -w N, -v is a counter */
-	opt = getopt32(argv, "w:v", &waitsec, &verbose);
+	opt = getopt32(argv, "w:v", &x);
+	if (opt & 1) waitsec = xatou(x); // -w
+	if (opt & 2) verbose = 1; // -v
 	argc -= optind;
 	argv += optind;
 	action = *argv++;

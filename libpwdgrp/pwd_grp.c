@@ -396,7 +396,6 @@ struct spwd *getspnam(const char *name)
 }
 #endif
 
-#ifdef THIS_ONE_IS_UNUSED
 /* This one doesn't use static buffers */
 int getpw(uid_t uid, char *buf)
 {
@@ -420,7 +419,6 @@ int getpw(uid_t uid, char *buf)
 
 	return -1;
 }
-#endif
 
 /**********************************************************************/
 
@@ -466,7 +464,7 @@ int getpwent_r(struct passwd *__restrict resultbuf,
 	*result = NULL;				/* In case of error... */
 
 	if (!pwf) {
-		pwf = fopen_for_read(_PATH_PASSWD);
+		pwf = fopen(_PATH_PASSWD, "r");
 		if (!pwf) {
 			rv = errno;
 			goto ERR;
@@ -513,7 +511,7 @@ int getgrent_r(struct group *__restrict resultbuf,
 	*result = NULL;				/* In case of error... */
 
 	if (!grf) {
-		grf = fopen_for_read(_PATH_GROUP);
+		grf = fopen(_PATH_GROUP, "r");
 		if (!grf) {
 			rv = errno;
 			goto ERR;
@@ -560,7 +558,7 @@ int getspent_r(struct spwd *resultbuf, char *buffer,
 	*result = NULL;				/* In case of error... */
 
 	if (!spf) {
-		spf = fopen_for_read(_PATH_SHADOW);
+		spf = fopen(_PATH_SHADOW, "r");
 		if (!spf) {
 			rv = errno;
 			goto ERR;
@@ -622,63 +620,56 @@ struct spwd *sgetspent(const char *string)
 }
 #endif
 
-static gid_t *getgrouplist_internal(int *ngroups_ptr, const char *user, gid_t gid)
+int initgroups(const char *user, gid_t gid)
 {
 	FILE *grfile;
 	gid_t *group_list;
-	int ngroups;
+	int num_groups, rv;
+	char **m;
 	struct group group;
 	char buff[PWD_BUFFER_SIZE];
 
-	/* We alloc space for 8 gids at a time. */
-	group_list = xmalloc(8 * sizeof(group_list[0]));
-	group_list[0] = gid;
-	ngroups = 1;
+	rv = -1;
 
-	grfile = fopen_for_read(_PATH_GROUP);
-	if (grfile) {
+	/* We alloc space for 8 gids at a time. */
+	group_list = (gid_t *) malloc(8*sizeof(gid_t *));
+	if (group_list
+	 && ((grfile = fopen(_PATH_GROUP, "r")) != NULL)
+	) {
+		*group_list = gid;
+		num_groups = 1;
+
 		while (!bb__pgsreader(bb__parsegrent, &group, buff, sizeof(buff), grfile)) {
-			char **m;
 			assert(group.gr_mem); /* Must have at least a NULL terminator. */
-			if (group.gr_gid == gid)
-				continue;
-			for (m = group.gr_mem; *m; m++) {
-				if (strcmp(*m, user) != 0)
-					continue;
-				group_list = xrealloc_vector(group_list, 3, ngroups);
-				group_list[ngroups++] = group.gr_gid;
-				break;
+			if (group.gr_gid != gid) {
+				for (m = group.gr_mem; *m; m++) {
+					if (!strcmp(*m, user)) {
+						if (!(num_groups & 7)) {
+							gid_t *tmp = (gid_t *)
+								realloc(group_list,
+										(num_groups+8) * sizeof(gid_t *));
+							if (!tmp) {
+								rv = -1;
+								goto DO_CLOSE;
+							}
+							group_list = tmp;
+						}
+						group_list[num_groups++] = group.gr_gid;
+						break;
+					}
+				}
 			}
 		}
+
+		rv = setgroups(num_groups, group_list);
+	DO_CLOSE:
 		fclose(grfile);
 	}
-	*ngroups_ptr = ngroups;
-	return group_list;
-}
 
-int initgroups(const char *user, gid_t gid)
-{
-	int ngroups;
-	gid_t *group_list = getgrouplist_internal(&ngroups, user, gid);
-
-	ngroups = setgroups(ngroups, group_list);
+	/* group_list will be NULL if initial malloc failed, which may trigger
+	 * warnings from various malloc debuggers. */
 	free(group_list);
-	return ngroups;
-}
-
-int getgrouplist(const char *user, gid_t gid, gid_t *groups, int *ngroups)
-{
-	int ngroups_old = *ngroups;
-	gid_t *group_list = getgrouplist_internal(ngroups, user, gid);
-
-	if (*ngroups <= ngroups_old) {
-		ngroups_old = *ngroups;
-		memcpy(groups, group_list, ngroups_old * sizeof(groups[0]));
-	} else {
-		ngroups_old = -1;
-	}
-	free(group_list);
-	return ngroups_old;
+	return rv;
 }
 
 int putpwent(const struct passwd *__restrict p, FILE *__restrict f)
@@ -686,7 +677,7 @@ int putpwent(const struct passwd *__restrict p, FILE *__restrict f)
 	int rv = -1;
 
 	if (!p || !f) {
-		errno = EINVAL;
+		errno=EINVAL;
 	} else {
 		/* No extra thread locking is needed above what fprintf does. */
 		if (fprintf(f, "%s:%s:%lu:%lu:%s:%s:%s\n",
@@ -711,7 +702,7 @@ int putgrent(const struct group *__restrict p, FILE *__restrict f)
 	int rv = -1;
 
 	if (!p || !f) {				/* Sigh... glibc checks. */
-		errno = EINVAL;
+		errno=EINVAL;
 	} else {
 		if (fprintf(f, "%s:%s:%lu:",
 					p->gr_name, p->gr_passwd,

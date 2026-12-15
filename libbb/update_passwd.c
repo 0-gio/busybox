@@ -36,7 +36,7 @@ static void check_selinux_update_passwd(const char *username)
 #define check_selinux_update_passwd(username) ((void)0)
 #endif
 
-int FAST_FUNC update_passwd(const char *filename, const char *username,
+int update_passwd(const char *filename, const char *username,
 			const char *new_pw)
 {
 	struct stat sb;
@@ -51,10 +51,6 @@ int FAST_FUNC update_passwd(const char *filename, const char *username,
 	int i;
 	int cnt = 0;
 	int ret = -1; /* failure */
-
-	filename = xmalloc_follow_symlinks(filename);
-	if (filename == NULL)
-		return -1;
 
 	check_selinux_update_passwd(username);
 
@@ -147,7 +143,6 @@ int FAST_FUNC update_passwd(const char *filename, const char *username,
 
  free_mem:
 	free(fnamesfx);
-	free((char *)filename);
-	free((char *)username);
+	free((char*)username);
 	return ret;
 }

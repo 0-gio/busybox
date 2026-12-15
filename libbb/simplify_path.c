@@ -9,7 +9,7 @@
 
 #include "libbb.h"
 
-char* FAST_FUNC bb_simplify_path(const char *path)
+char *bb_simplify_path(const char *path)
 {
 	char *s, *start, *p;
 

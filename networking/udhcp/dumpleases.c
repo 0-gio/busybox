@@ -2,12 +2,13 @@
 /*
  * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
  */
+#include <getopt.h>
 
 #include "common.h"
 #include "dhcpd.h"
 
 int dumpleases_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int dumpleases_main(int argc UNUSED_PARAM, char **argv)
+int dumpleases_main(int argc, char **argv)
 {
 	int fd;
 	int i;

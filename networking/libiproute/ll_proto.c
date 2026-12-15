@@ -20,9 +20,7 @@
 #include <linux/if_ether.h>
 #endif
 
-#if !ENABLE_WERROR
-#warning de-bloat
-#endif
+#ifdef UNUSED
 /* Before re-enabling this, please (1) conditionalize exotic protocols
  * on CONFIG_something, and (2) decouple strings and numbers
  * (use llproto_ids[] = n,n,n..; and llproto_names[] = "loop\0" "pup\0" ...;)
@@ -100,9 +98,11 @@ __PF(ECONET,econet)
 
 const char *ll_proto_n2a(unsigned short id, char *buf, int len)
 {
-	unsigned i;
+	int i;
+
 	id = ntohs(id);
-	for (i = 0; i < ARRAY_SIZE(llproto_names); i++) {
+
+	for (i=0; i < ARRAY_SIZE(llproto_names); i++) {
 		 if (llproto_names[i].id == id)
 			return llproto_names[i].name;
 	}
@@ -112,8 +112,8 @@ const char *ll_proto_n2a(unsigned short id, char *buf, int len)
 
 int ll_proto_a2n(unsigned short *id, char *buf)
 {
-	unsigned i;
-	for (i = 0; i < ARRAY_SIZE(llproto_names); i++) {
+	int i;
+	for (i=0; i < ARRAY_SIZE(llproto_names); i++) {
 		 if (strcasecmp(llproto_names[i].name, buf) == 0) {
 			 *id = htons(llproto_names[i].id);
 			 return 0;
@@ -125,3 +125,4 @@ int ll_proto_a2n(unsigned short *id, char *buf)
 	return 0;
 }
 
+#endif /* UNUSED */

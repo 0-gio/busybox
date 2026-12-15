@@ -29,7 +29,8 @@
  * - use xfunc_error_retval
  */
 
-/* This is a NOEXEC applet. Be very careful! */
+#include <getopt.h> /* struct option */
+extern char **environ;
 
 #include "libbb.h"
 
@@ -41,7 +42,7 @@ static const char env_longopts[] ALIGN1 =
 #endif
 
 int env_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int env_main(int argc UNUSED_PARAM, char **argv)
+int env_main(int argc, char **argv)
 {
 	/* cleanenv was static - why? */
 	char *cleanenv[1];
@@ -64,7 +65,8 @@ int env_main(int argc UNUSED_PARAM, char **argv)
 		environ = cleanenv;
 	} else {
 		while (unset_env) {
-			unsetenv(llist_pop(&unset_env));
+			unsetenv(unset_env->data);
+			unset_env = unset_env->link;
 		}
 	}
 
@@ -86,7 +88,7 @@ int env_main(int argc UNUSED_PARAM, char **argv)
 		puts(*ep);
 	}
 
-	fflush_stdout_and_exit(EXIT_SUCCESS);
+	fflush_stdout_and_exit(0);
 }
 
 /*
@@ -121,3 +123,5 @@ int env_main(int argc UNUSED_PARAM, char **argv)
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+
+

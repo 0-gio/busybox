@@ -249,7 +249,7 @@ static int is_swap_device(const char *file)
 		file_dev = st_buf.st_rdev;
 #endif	/* __GNU__ */
 
-	if (!(f = fopen_for_read("/proc/swaps")))
+	if (!(f = fopen("/proc/swaps", "r")))
 		return 0;
 	/* Skip the first line */
 	fgets(buf, sizeof(buf), f);

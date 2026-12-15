@@ -13,6 +13,10 @@
  * Size reduction and improved error checking.
  */
 
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <dirent.h>
+#include <getopt.h> /* struct option */
 #include "libbb.h"
 #include "libcoreutils/coreutils.h"
 
@@ -26,13 +30,16 @@ static const char mv_longopts[] ALIGN1 =
 #define OPT_FILEUTILS_FORCE       1
 #define OPT_FILEUTILS_INTERACTIVE 2
 
+static const char fmt[] ALIGN1 =
+	"cannot overwrite %sdirectory with %sdirectory";
+
 int mv_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int mv_main(int argc, char **argv)
 {
 	struct stat dest_stat;
 	const char *last;
 	const char *dest;
-	unsigned flags;
+	unsigned long flags;
 	int dest_exists;
 	int status = 0;
 	int copy_flag = 0;
@@ -51,10 +58,10 @@ int mv_main(int argc, char **argv)
 	if (argc == 2) {
 		dest_exists = cp_mv_stat(last, &dest_stat);
 		if (dest_exists < 0) {
-			return EXIT_FAILURE;
+			return 1;
 		}
 
-		if (!(dest_exists & 2)) { /* last is not a directory */
+		if (!(dest_exists & 2)) {
 			dest = last;
 			goto DO_MOVE;
 		}
@@ -68,8 +75,7 @@ int mv_main(int argc, char **argv)
 		}
 
  DO_MOVE:
-		if (dest_exists
-		 && !(flags & OPT_FILEUTILS_FORCE)
+		if (dest_exists && !(flags & OPT_FILEUTILS_FORCE)
 		 && ((access(dest, W_OK) < 0 && isatty(0))
 		    || (flags & OPT_FILEUTILS_INTERACTIVE))
 		) {
@@ -85,13 +91,10 @@ int mv_main(int argc, char **argv)
 			int source_exists;
 
 			if (errno != EXDEV
-			 || (source_exists = cp_mv_stat2(*argv, &source_stat, lstat)) < 1
+			 || (source_exists = cp_mv_stat(*argv, &source_stat)) < 1
 			) {
 				bb_perror_msg("cannot rename '%s'", *argv);
 			} else {
-				static const char fmt[] ALIGN1 =
-					"cannot overwrite %sdirectory with %sdirectory";
-
 				if (dest_exists) {
 					if (dest_exists == 3) {
 						if (source_exists != 3) {
@@ -109,9 +112,6 @@ int mv_main(int argc, char **argv)
 						goto RET_1;
 					}
 				}
-				/* FILEUTILS_RECUR also prevents nasties like
-				 * "read from device and write contents to dst"
-				 * instead of "create same device node" */
 				copy_flag = FILEUTILS_RECUR | FILEUTILS_PRESERVE_STATUS;
 #if ENABLE_SELINUX
 				copy_flag |= FILEUTILS_PRESERVE_SECURITY_CONTEXT;

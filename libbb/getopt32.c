@@ -117,7 +117,7 @@ const char *opt_complementary
         if w is given once, GNU ps sets the width to 132,
         if w is given more than once, it is "unlimited"
 
-        int w_counter = 0; // must be initialized!
+        int w_counter = 0;
         opt_complementary = "ww";
         getopt32(argv, "w", &w_counter);
         if (w_counter)
@@ -137,7 +137,7 @@ const char *opt_complementary
         opt_complementary = "vv:b::b-c:c-b";
         f = getopt32(argv, "vb:c", &my_b, &verbose_level);
         if (f & 2)       // -c after -b unsets -b flag
-                while (my_b) dosomething_with(llist_pop(&my_b));
+                while (my_b) { dosomething_with(my_b->data); my_b = my_b->link; }
         if (my_b)        // but llist is stored if -b is specified
                 free_llist(my_b);
         if (verbose_level) printf("verbose level is %d\n", verbose_level);
@@ -155,19 +155,11 @@ Special characters:
         Allows any arguments to be given without a dash (./program w x)
         as well as with a dash (./program -x).
 
-	NB: getopt32() will leak a small amount of memory if you use
-	this option! Do not use it if there is a possibility of recursive
-	getopt32() calls.
-
  "--"   A double dash at the beginning of opt_complementary means the
         argv[1] string should always be treated as options, even if it isn't
         prefixed with a "-".  This is useful for special syntax in applets
         such as "ar" and "tar":
         tar xvf foo.tar
-
-	NB: getopt32() will leak a small amount of memory if you use
-	this option! Do not use it if there is a possibility of recursive
-	getopt32() calls.
 
  "-N"   A dash as the first char in a opt_complementary group followed
         by a single digit (0-9) means that at least N non-option
@@ -182,7 +174,7 @@ Special characters:
         on the command line.
 
  "V-"   An option with dash before colon or end-of-line results in
-        bb_show_usage() being called if this option is encountered.
+        bb_show_usage being called if this option is encountered.
         This is typically used to implement "print verbose usage message
         and exit" option.
 
@@ -228,14 +220,6 @@ Special characters:
  "x--x" Variation of the above, it means that -x option should occur
         at most once.
 
- "a+"   A plus after a char in opt_complementary means that the parameter
-        for this option is a nonnegative integer. It will be processed
-        with xatoi_u() - allowed range is 0..INT_MAX.
-
-        int param;  // "unsigned param;" will also work
-        opt_complementary = "p+";
-        getopt32(argv, "p:", &param);
-
  "a::"  A double colon after a char in opt_complementary means that the
         option can occur multiple times. Each occurrence will be saved as
         a llist_t element instead of char*.
@@ -263,7 +247,7 @@ Special characters:
         For example from "id" applet:
 
         // Don't allow -n -r -rn -ug -rug -nug -rnug
-        opt_complementary = "r?ug:n?ug:u--g:g--u";
+        opt_complementary = "r?ug:n?ug:?u--g:g--u";
         flags = getopt32(argv, "rnug");
 
         This example allowed only:
@@ -289,24 +273,16 @@ Special characters:
 
 /* Code here assumes that 'unsigned' is at least 32 bits wide */
 
-const char *const bb_argv_dash[] = { "-", NULL };
-
 const char *opt_complementary;
 
-enum {
-	PARAM_STRING,
-	PARAM_LIST,
-	PARAM_INT,
-};
-
 typedef struct {
-	unsigned char opt_char;
-	smallint param_type;
+	int opt;
+	int list_flg;
 	unsigned switch_on;
 	unsigned switch_off;
 	unsigned incongruously;
 	unsigned requires;
-	void **optarg;  /* char**, llist_t** or int *. */
+	void **optarg;               /* char **optarg or llist_t **optarg */
 	int *counter;
 } t_complementary;
 
@@ -320,13 +296,13 @@ const char *applet_long_options;
 
 uint32_t option_mask32;
 
-uint32_t FAST_FUNC
+uint32_t
 getopt32(char **argv, const char *applet_opts, ...)
 {
 	int argc;
 	unsigned flags = 0;
 	unsigned requires = 0;
-	t_complementary complementary[33]; /* last stays zero-filled */
+	t_complementary complementary[33];
 	int c;
 	const unsigned char *s;
 	t_complementary *on_off;
@@ -336,18 +312,17 @@ getopt32(char **argv, const char *applet_opts, ...)
 	struct option *long_options = (struct option *) &bb_null_long_options;
 #endif
 	unsigned trigger;
-	char **pargv;
+	char **pargv = NULL;
 	int min_arg = 0;
 	int max_arg = -1;
 
 #define SHOW_USAGE_IF_ERROR     1
 #define ALL_ARGV_IS_OPTS        2
 #define FIRST_ARGV_IS_OPT       4
-
+#define FREE_FIRST_ARGV_IS_OPT  8
 	int spec_flgs = 0;
 
-	/* skip 0: some applets cheat: they do not actually HAVE argv[0] */
-	argc = 1;
+	argc = 0;
 	while (argv[argc])
 		argc++;
 
@@ -362,14 +337,12 @@ getopt32(char **argv, const char *applet_opts, ...)
 	if (*s == '+' || *s == '-')
 		s++;
 	while (*s) {
-		if (c >= 32)
-			break;
-		on_off->opt_char = *s;
+		if (c >= 32) break;
+		on_off->opt = *s;
 		on_off->switch_on = (1 << c);
 		if (*++s == ':') {
 			on_off->optarg = va_arg(p, void **);
-			while (*++s == ':')
-				continue;
+			while (*++s == ':') /* skip */;
 		}
 		on_off++;
 		c++;
@@ -402,12 +375,11 @@ getopt32(char **argv, const char *applet_opts, ...)
 		for (l_o = long_options; l_o->name; l_o++) {
 			if (l_o->flag)
 				continue;
-			for (on_off = complementary; on_off->opt_char; on_off++)
-				if (on_off->opt_char == l_o->val)
+			for (on_off = complementary; on_off->opt != 0; on_off++)
+				if (on_off->opt == l_o->val)
 					goto next_long;
-			if (c >= 32)
-				break;
-			on_off->opt_char = l_o->val;
+			if (c >= 32) break;
+			on_off->opt = l_o->val;
 			on_off->switch_on = (1 << c);
 			if (l_o->has_arg != no_argument)
 				on_off->optarg = va_arg(p, void **);
@@ -450,15 +422,11 @@ getopt32(char **argv, const char *applet_opts, ...)
 			s++;
 			continue;
 		}
-		for (on_off = complementary; on_off->opt_char; on_off++)
-			if (on_off->opt_char == *s)
+		for (on_off = complementary; on_off->opt; on_off++)
+			if (on_off->opt == *s)
 				break;
 		if (c == ':' && s[2] == ':') {
-			on_off->param_type = PARAM_LIST;
-			continue;
-		}
-		if (c == '+' && (s[2] == ':' || s[2] == '\0')) {
-			on_off->param_type = PARAM_INT;
+			on_off->list_flg++;
 			continue;
 		}
 		if (c == ':' || c == '\0') {
@@ -486,8 +454,8 @@ getopt32(char **argv, const char *applet_opts, ...)
 				else
 					pair_switch = &(pair->switch_off);
 			} else {
-				for (on_off = complementary; on_off->opt_char; on_off++)
-					if (on_off->opt_char == *s) {
+				for (on_off = complementary; on_off->opt; on_off++)
+					if (on_off->opt == *s) {
 						*pair_switch |= on_off->switch_on;
 						break;
 					}
@@ -497,40 +465,19 @@ getopt32(char **argv, const char *applet_opts, ...)
 	}
 	va_end(p);
 
-	if (spec_flgs & (FIRST_ARGV_IS_OPT | ALL_ARGV_IS_OPTS)) {
-		pargv = argv + 1;
-		while (*pargv) {
-			if (pargv[0][0] != '-' && pargv[0][0] != '\0') {
-				/* Can't use alloca: opts with params will
-				 * return pointers to stack!
-				 * NB: we leak these allocations... */
-				char *pp = xmalloc(strlen(*pargv) + 2);
-				*pp = '-';
-				strcpy(pp + 1, *pargv);
-				*pargv = pp;
-			}
-			if (!(spec_flgs & ALL_ARGV_IS_OPTS))
-				break;
-			pargv++;
+	if (spec_flgs & FIRST_ARGV_IS_OPT) {
+		if (argv[1] && argv[1][0] != '-' && argv[1][0] != '\0') {
+			argv[1] = xasprintf("-%s", argv[1]);
+			if (ENABLE_FEATURE_CLEAN_UP)
+				spec_flgs |= FREE_FIRST_ARGV_IS_OPT;
 		}
 	}
 
-	/* In case getopt32 was already called:
-	 * reset the libc getopt() function, which keeps internal state.
-	 * run_nofork_applet_prime() does this, but we might end up here
-	 * also via gunzip_main() -> gzip_main(). Play safe.
-	 */
-#ifdef __GLIBC__
-	optind = 0;
-#else /* BSD style */
+	/* In case getopt32 was already called, reinit some state */
 	optind = 1;
-	/* optreset = 1; */
-#endif
-	/* optarg = NULL; opterr = 0; optopt = 0; - do we need this?? */
+	/* optarg = NULL; opterr = 0; optopt = 0; ?? */
 
-	pargv = NULL;
-
-	/* Note: just "getopt() <= 0" will not work well for
+	/* Note: just "getopt() <= 0" will not work good for
 	 * "fake" short options, like this one:
 	 * wget $'-\203' "Test: test" http://kernel.org/
 	 * (supposed to act as --header, but doesn't) */
@@ -540,17 +487,12 @@ getopt32(char **argv, const char *applet_opts, ...)
 #else
 	while ((c = getopt(argc, argv, applet_opts)) != -1) {
 #endif
-		/* getopt prints "option requires an argument -- X"
-		 * and returns '?' if an option has no arg, but one is reqd */
-		c &= 0xff; /* fight libc's sign extension */
-		for (on_off = complementary; on_off->opt_char != c; on_off++) {
-			/* c can be NUL if long opt has non-NULL ->flag,
-			 * but we construct long opts so that flag
-			 * is always NULL (see above) */
-			if (on_off->opt_char == '\0' /* && c != '\0' */) {
-				/* c is probably '?' - "bad option" */
+		c &= 0xff; /* fight libc's sign extends */
+ loop_arg_is_opt:
+		for (on_off = complementary; on_off->opt != c; on_off++) {
+			/* c==0 if long opt have non NULL flag */
+			if (on_off->opt == 0 && c != 0)
 				bb_show_usage();
-			}
 		}
 		if (flags & on_off->incongruously)
 			bb_show_usage();
@@ -560,23 +502,36 @@ getopt32(char **argv, const char *applet_opts, ...)
 		flags ^= trigger;
 		if (on_off->counter)
 			(*(on_off->counter))++;
-		if (on_off->param_type == PARAM_LIST) {
-			if (optarg)
-				llist_add_to_end((llist_t **)(on_off->optarg), optarg);
-		} else if (on_off->param_type == PARAM_INT) {
-			if (optarg)
-//TODO: xatoi_u indirectly pulls in printf machinery
-				*(unsigned*)(on_off->optarg) = xatoi_u(optarg);
+		if (on_off->list_flg) {
+			llist_add_to_end((llist_t **)(on_off->optarg), optarg);
 		} else if (on_off->optarg) {
-			if (optarg)
-				*(char **)(on_off->optarg) = optarg;
+			*(char **)(on_off->optarg) = optarg;
 		}
 		if (pargv != NULL)
 			break;
 	}
 
+	if (spec_flgs & ALL_ARGV_IS_OPTS) {
+		/* process argv is option, for example "ps" applet */
+		if (pargv == NULL)
+			pargv = argv + optind;
+		while (*pargv) {
+			c = **pargv;
+			if (c == '\0') {
+				pargv++;
+			} else {
+				(*pargv)++;
+				goto loop_arg_is_opt;
+			}
+		}
+	}
+
+#if (ENABLE_AR || ENABLE_TAR) && ENABLE_FEATURE_CLEAN_UP
+	if (spec_flgs & FREE_FIRST_ARGV_IS_OPT)
+		free(argv[1]);
+#endif
 	/* check depending requires for given options */
-	for (on_off = complementary; on_off->opt_char; on_off++) {
+	for (on_off = complementary; on_off->opt; on_off++) {
 		if (on_off->requires && (flags & on_off->switch_on) &&
 					(flags & on_off->requires) == 0)
 			bb_show_usage();

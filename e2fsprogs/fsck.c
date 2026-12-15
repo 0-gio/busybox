@@ -39,11 +39,6 @@
 
 #include "libbb.h"
 
-/* "progress indicator" code is somewhat buggy and ext[23] specific.
- * We should be filesystem agnostic. IOW: there should be a well-defined
- * API for fsck.something, NOT ad-hoc hacks in generic fsck. */
-#define DO_PROGRESS_INDICATOR 0
-
 #define EXIT_OK          0
 #define EXIT_NONDESTRUCT 1
 #define EXIT_DESTRUCT    2
@@ -62,6 +57,7 @@ struct fs_info {
 	char	*mountpt;
 	char	*type;
 	char	*opts;
+	int	freq;
 	int	passno;
 	int	flags;
 };
@@ -75,10 +71,10 @@ struct fsck_instance {
 	struct fsck_instance *next;
 	int	pid;
 	int	flags;
-#if DO_PROGRESS_INDICATOR
+	int	exit_status;
 	time_t	start_time;
-#endif
 	char	*prog;
+	char	*type;
 	char	*device;
 	char	*base_device; /* /dev/hda for /dev/hdaN etc */
 };
@@ -129,6 +125,10 @@ static smallint notitle;
 static smallint parallel_root;
 static smallint force_all_parallel;
 
+/* "progress indicator" code is somewhat buggy and ext[23] specific.
+ * We should be filesystem agnostic. IOW: there should be a well-defined
+ * API for fsck.something, NOT ad-hoc hacks in generic fsck. */
+#define DO_PROGRESS_INDICATOR 0
 #if DO_PROGRESS_INDICATOR
 static smallint progress;
 static int progress_fd;
@@ -273,18 +273,17 @@ static void free_instance(struct fsck_instance *p)
 
 static struct fs_info *create_fs_device(const char *device, const char *mntpnt,
 					const char *type, const char *opts,
-					int passno)
+					int freq, int passno)
 {
 	struct fs_info *fs;
 
 	fs = xzalloc(sizeof(*fs));
 	fs->device = xstrdup(device);
 	fs->mountpt = xstrdup(mntpnt);
-	if (strchr(type, ','))
-		type = (char *)"auto";
 	fs->type = xstrdup(type);
 	fs->opts = xstrdup(opts ? opts : "");
-	fs->passno = passno < 0 ? 1 : passno;
+	fs->freq = freq;
+	fs->passno = passno;
 	/*fs->flags = 0; */
 	/*fs->next = NULL; */
 
@@ -297,29 +296,134 @@ static struct fs_info *create_fs_device(const char *device, const char *mntpnt,
 	return fs;
 }
 
+static void strip_line(char *line)
+{
+	char *p = line + strlen(line) - 1;
+
+	while (*line) {
+		if (*p != '\n' && *p != '\r')
+			break;
+		*p-- = '\0';
+	}
+}
+
+static char *parse_word(char **buf)
+{
+	char *word, *next;
+
+	word = *buf;
+	if (*word == '\0')
+		return NULL;
+
+	word = skip_whitespace(word);
+	next = skip_non_whitespace(word);
+	if (*next)
+		*next++ = '\0';
+	*buf = next;
+	return word;
+}
+
+static void parse_escape(char *word)
+{
+	char *q, c;
+	const char *p;
+
+	if (!word)
+		return;
+
+	for (p = q = word; *p; q++) {
+		c = *p++;
+		if (c != '\\') {
+			*q = c;
+		} else {
+			*q = bb_process_escape_sequence(&p);
+		}
+	}
+	*q = '\0';
+}
+
+static int parse_fstab_line(char *line, struct fs_info **ret_fs)
+{
+	char *device, *mntpnt, *type, *opts, *freq, *passno, *cp;
+	struct fs_info *fs;
+
+	*ret_fs = 0;
+	strip_line(line);
+	cp = strchr(line, '#');
+	if (cp)
+		*cp = '\0'; /* Ignore everything after the comment char */
+	cp = line;
+
+	device = parse_word(&cp);
+	if (!device) return 0; /* Allow blank lines */
+	mntpnt = parse_word(&cp);
+	type = parse_word(&cp);
+	opts = parse_word(&cp);
+	freq = parse_word(&cp);
+	passno = parse_word(&cp);
+
+	if (!mntpnt || !type)
+		return -1;
+
+	parse_escape(device);
+	parse_escape(mntpnt);
+	parse_escape(type);
+	parse_escape(opts);
+	parse_escape(freq);
+	parse_escape(passno);
+
+	if (strchr(type, ','))
+		type = NULL;
+
+	fs = create_fs_device(device, mntpnt, type ? type : "auto", opts,
+			    freq ? atoi(freq) : -1,
+			    passno ? atoi(passno) : -1);
+	*ret_fs = fs;
+	return 0;
+}
+
 /* Load the filesystem database from /etc/fstab */
 static void load_fs_info(const char *filename)
 {
-	FILE *fstab;
-	struct mntent mte;
+	FILE *f;
+	int lineno = 0;
+	int old_fstab = 1;
 	struct fs_info *fs;
 
-	fstab = setmntent(filename, "r");
-	if (!fstab) {
-		bb_perror_msg("cannot read %s", filename);
+	f = fopen_or_warn(filename, "r");
+	if (f == NULL) {
 		return;
 	}
-
-	// Loop through entries
-	while (getmntent_r(fstab, &mte, bb_common_bufsiz1, COMMON_BUFSIZE)) {
-		//bb_info_msg("CREATE[%s][%s][%s][%s][%d]", mte.mnt_fsname, mte.mnt_dir,
-		//	mte.mnt_type, mte.mnt_opts,
-		//	mte.mnt_passno);
-		fs = create_fs_device(mte.mnt_fsname, mte.mnt_dir,
-			mte.mnt_type, mte.mnt_opts,
-			mte.mnt_passno);
+	while (1) {
+		int r;
+		char *buf = xmalloc_getline(f);
+		if (!buf) break;
+		r = parse_fstab_line(buf, &fs);
+		free(buf);
+		lineno++;
+		if (r < 0) {
+			bb_error_msg("WARNING: bad format "
+				"on line %d of %s", lineno, filename);
+			continue;
+		}
+		if (!fs)
+			continue;
+		if (fs->passno < 0)
+			fs->passno = 0;
+		else
+			old_fstab = 0;
 	}
-	endmntent(fstab);
+	fclose(f);
+
+	if (old_fstab) {
+		fputs("\007"
+"WARNING: Your /etc/fstab does not contain the fsck passno field.\n"
+"I will kludge around things for you, but you should fix\n"
+"your /etc/fstab file as soon as you can.\n\n", stderr);
+		for (fs = filesys_info; fs; fs = fs->next) {
+			fs->passno = 1;
+		}
+	}
 }
 
 /* Lookup filesys in /etc/fstab and return the corresponding entry. */
@@ -375,10 +479,9 @@ static void kill_all_if_cancel_requested(void)
 
 /*
  * Wait for one child process to exit; when it does, unlink it from
- * the list of executing child processes, free, and return its exit status.
- * If there is no exited child, return -1.
+ * the list of executing child processes, and return it.
  */
-static int wait_one(int flags)
+static struct fsck_instance *wait_one(int flags)
 {
 	int status;
 	int sig;
@@ -386,34 +489,46 @@ static int wait_one(int flags)
 	pid_t pid;
 
 	if (!instance_list)
-		return -1;
-	/* if (noexecute) { already returned -1; } */
+		return NULL;
 
-	while (1) {
+	if (noexecute) {
+		inst = instance_list;
+		prev = NULL;
+#ifdef RANDOM_DEBUG
+		while (inst->next && (random() & 1)) {
+			prev = inst;
+			inst = inst->next;
+		}
+#endif
+		inst->exit_status = 0;
+		goto ret_inst;
+	}
+
+	inst = prev = NULL; /* for gcc */
+	do {
 		pid = waitpid(-1, &status, flags);
 		kill_all_if_cancel_requested();
-		if (pid == 0) /* flags == WNOHANG and no children exited */
-			return -1;
+		if (pid == 0 && (flags & WNOHANG))
+			return NULL;
 		if (pid < 0) {
-			if (errno == EINTR)
+			if (errno == EINTR || errno == EAGAIN)
 				continue;
-			if (errno == ECHILD) { /* paranoia */
-				bb_error_msg("wait: no more children");
-				return -1;
+			if (errno == ECHILD) {
+				bb_error_msg("wait: no more child process?!?");
+				return NULL;
 			}
 			bb_perror_msg("wait");
 			continue;
 		}
 		prev = NULL;
 		inst = instance_list;
-		do {
+		while (inst) {
 			if (inst->pid == pid)
-				goto child_died;
+				break;
 			prev = inst;
 			inst = inst->next;
-		} while (inst);
-	}
- child_died:
+		}
+	} while (!inst);
 
 	if (WIFEXITED(status))
 		status = WEXITSTATUS(status);
@@ -421,8 +536,8 @@ static int wait_one(int flags)
 		sig = WTERMSIG(status);
 		status = EXIT_UNCORRECTED;
 		if (sig != SIGINT) {
-			printf("Warning: %s %s terminated "
-				"by signal %d\n",
+			printf("Warning... %s %s exited "
+				"with signal %d\n",
 				inst->prog, inst->device, sig);
 			status = EXIT_ERROR;
 		}
@@ -431,6 +546,7 @@ static int wait_one(int flags)
 			inst->prog, inst->device, status);
 		status = EXIT_ERROR;
 	}
+	inst->exit_status = status;
 
 #if DO_PROGRESS_INDICATOR
 	if (progress && (inst->flags & FLAG_PROGRESS) && !progress_active()) {
@@ -459,34 +575,39 @@ static int wait_one(int flags)
 	}
 #endif
 
+ ret_inst:
 	if (prev)
 		prev->next = inst->next;
 	else
 		instance_list = inst->next;
 	if (verbose > 1)
 		printf("Finished with %s (exit status %d)\n",
-		       inst->device, status);
+		       inst->device, inst->exit_status);
 	num_running--;
-	free_instance(inst);
-
-	return status;
+	return inst;
 }
 
+#define FLAG_WAIT_ALL           0
+#define FLAG_WAIT_ATLEAST_ONE   1
 /*
  * Wait until all executing child processes have exited; return the
  * logical OR of all of their exit code values.
  */
-#define FLAG_WAIT_ALL           0
-#define FLAG_WAIT_ATLEAST_ONE   WNOHANG
 static int wait_many(int flags)
 {
-	int exit_status;
+	struct fsck_instance *inst;
 	int global_status = 0;
 	int wait_flags = 0;
 
-	while ((exit_status = wait_one(wait_flags)) != -1) {
-		global_status |= exit_status;
-		wait_flags |= flags;
+	while ((inst = wait_one(wait_flags))) {
+		global_status |= inst->exit_status;
+		free_instance(inst);
+#ifdef RANDOM_DEBUG
+		if (noexecute && (flags & WNOHANG) && !(random() % 3))
+			break;
+#endif
+		if (flags & FLAG_WAIT_ATLEAST_ONE)
+			wait_flags = WNOHANG;
 	}
 	return global_status;
 }
@@ -495,14 +616,16 @@ static int wait_many(int flags)
  * Execute a particular fsck program, and link it into the list of
  * child processes we are waiting for.
  */
-static void execute(const char *type, const char *device,
-		const char *mntpt /*, int interactive */)
+static void execute(const char *type, const char *device, const char *mntpt,
+		int interactive)
 {
 	char *argv[num_args + 4]; /* see count below: */
 	int argc;
 	int i;
 	struct fsck_instance *inst;
 	pid_t pid;
+
+	inst = xzalloc(sizeof(*inst));
 
 	argv[0] = xasprintf("fsck.%s", type); /* 1 */
 	for (i = 0; i < num_args; i++)
@@ -520,7 +643,7 @@ static void execute(const char *type, const char *device,
 	}
 #endif
 
-	argv[argc++] = (char*)device; /* 1 */
+	argv[argc++] = xstrdup(device); /* 1 */
 	argv[argc] = NULL; /* 1 */
 
 	if (verbose || noexecute) {
@@ -539,24 +662,15 @@ static void execute(const char *type, const char *device,
 			bb_simple_perror_msg(argv[0]);
 	}
 
-#if DO_PROGRESS_INDICATOR
-	free(argv[num_args + 1]);
-#endif
+	for (i = num_args+1; i < argc; i++)
+		free(argv[i]);
 
-	/* No child, so don't record an instance */
-	if (pid <= 0) {
-		free(argv[0]);
-		return;
-	}
-
-	inst = xzalloc(sizeof(*inst));
 	inst->pid = pid;
 	inst->prog = argv[0];
+	inst->type = xstrdup(type);
 	inst->device = xstrdup(device);
 	inst->base_device = base_device(device);
-#if DO_PROGRESS_INDICATOR
 	inst->start_time = time(NULL);
-#endif
 
 	/* Add to the list of running fsck's.
 	 * (was adding to the end, but adding to the front is simpler...) */
@@ -574,7 +688,7 @@ static void execute(const char *type, const char *device,
  * If the type isn't specified by the user, then use either the type
  * specified in /etc/fstab, or "auto".
  */
-static void fsck_device(struct fs_info *fs /*, int interactive */)
+static void fsck_device(struct fs_info *fs, int interactive)
 {
 	const char *type;
 
@@ -601,7 +715,7 @@ static void fsck_device(struct fs_info *fs /*, int interactive */)
 	}
 
 	num_running++;
-	execute(type, fs->device, fs->mountpt /*, interactive */);
+	execute(type, fs->device, fs->mountpt, interactive);
 }
 
 /*
@@ -753,31 +867,32 @@ static int check_all(void)
 	 * which should be ignored as done, and resolve any "auto"
 	 * filesystem types (done as a side-effect of calling ignore()).
 	 */
-	for (fs = filesys_info; fs; fs = fs->next)
+	for (fs = filesys_info; fs; fs = fs->next) {
 		if (ignore(fs))
 			fs->flags |= FLAG_DONE;
+	}
 
 	/*
 	 * Find and check the root filesystem.
 	 */
 	if (!parallel_root) {
 		for (fs = filesys_info; fs; fs = fs->next) {
-			if (LONE_CHAR(fs->mountpt, '/')) {
-				if (!skip_root && !ignore(fs)) {
-					fsck_device(fs /*, 1*/);
-					status |= wait_many(FLAG_WAIT_ALL);
-					if (status > EXIT_NONDESTRUCT)
-						return status;
-				}
-				fs->flags |= FLAG_DONE;
+			if (LONE_CHAR(fs->mountpt, '/'))
 				break;
+		}
+		if (fs) {
+			if (!skip_root && !ignore(fs)) {
+				fsck_device(fs, 1);
+				status |= wait_many(FLAG_WAIT_ALL);
+				if (status > EXIT_NONDESTRUCT)
+					return status;
 			}
+			fs->flags |= FLAG_DONE;
 		}
 	}
 	/*
-	 * This is for the bone-headed user who has root
-	 * filesystem listed twice.
-	 * "Skip root" will skip _all_ root entries.
+	 * This is for the bone-headed user who enters the root
+	 * filesystem twice.  Skip root will skip all root entries.
 	 */
 	if (skip_root)
 		for (fs = filesys_info; fs; fs = fs->next)
@@ -797,7 +912,7 @@ static int check_all(void)
 				continue;
 			/*
 			 * If the filesystem's pass number is higher
-			 * than the current pass number, then we didn't
+			 * than the current pass number, then we don't
 			 * do it yet.
 			 */
 			if (fs->passno > passno) {
@@ -816,7 +931,7 @@ static int check_all(void)
 			/*
 			 * Spawn off the fsck process
 			 */
-			fsck_device(fs /*, serialize*/);
+			fsck_device(fs, serialize);
 			fs->flags |= FLAG_DONE;
 
 			/*
@@ -860,15 +975,20 @@ static void compile_fs_type(char *fs_type)
 	int num = 2;
 	smallint negate;
 
-	s = fs_type;
-	while ((s = strchr(s, ','))) {
-		num++;
-		s++;
+	if (fs_type) {
+		s = fs_type;
+		while ((s = strchr(s, ','))) {
+			num++;
+			s++;
+		}
 	}
 
 	fs_type_list = xzalloc(num * sizeof(fs_type_list[0]));
 	fs_type_flag = xzalloc(num * sizeof(fs_type_flag[0]));
 	fs_type_negated = -1; /* not yet known is it negated or not */
+
+	if (!fs_type)
+		return;
 
 	num = 0;
 	s = fs_type;
@@ -907,12 +1027,12 @@ static void compile_fs_type(char *fs_type)
 	}
 }
 
-static void parse_args(char **argv)
+static void parse_args(int argc, char **argv)
 {
 	int i, j;
 	char *arg, *tmp;
-	char *options;
-	int optpos;
+	char *options = NULL;
+	int optpos = 0;
 	int opts_for_fsck = 0;
 
 	/* in bss, so already zeroed
@@ -921,7 +1041,8 @@ static void parse_args(char **argv)
 	instance_list = NULL;
 	*/
 
-	for (i = 1; argv[i]; i++) {
+/* TODO: getopt32 */
+	for (i = 1; i < argc; i++) {
 		arg = argv[i];
 
 		/* "/dev/blk" or "/path" or "UUID=xxx" or "LABEL=xxx" */
@@ -929,25 +1050,25 @@ static void parse_args(char **argv)
 // FIXME: must check that arg is a blkdev, or resolve
 // "/path", "UUID=xxx" or "LABEL=xxx" into block device name
 // ("UUID=xxx"/"LABEL=xxx" can probably shifted to fsck.auto duties)
-			devices = xrealloc_vector(devices, 2, num_devices);
+			devices = xrealloc(devices, (num_devices+1) * sizeof(devices[0]));
 			devices[num_devices++] = xstrdup(arg);
 			continue;
 		}
 
 		if (arg[0] != '-' || opts_for_fsck) {
-			args = xrealloc_vector(args, 2, num_args);
+			args = xrealloc(args, (num_args+1) * sizeof(args[0]));
 			args[num_args++] = xstrdup(arg);
 			continue;
 		}
 
-		if (LONE_CHAR(arg + 1, '-')) { /* "--" ? */
-			opts_for_fsck = 1;
-			continue;
-		}
-
-		optpos = 0;
-		options = NULL;
 		for (j = 1; arg[j]; j++) {
+			if (opts_for_fsck) {
+				optpos++;
+				/* one extra for '\0' */
+				options = xrealloc(options, optpos + 2);
+				options[optpos] = arg[j];
+				continue;
+			}
 			switch (arg[j]) {
 			case 'A':
 				doall = 1;
@@ -960,8 +1081,7 @@ static void parse_args(char **argv)
 					goto next_arg;
 				}
 				/* -C n */
-				if (!argv[++i]) bb_show_usage();
-				progress_fd = xatoi_u(argv[i]);
+				progress_fd = xatoi_u(argv[++i]);
 				goto next_arg;
 #endif
 			case 'V':
@@ -990,13 +1110,16 @@ static void parse_args(char **argv)
 					bb_show_usage();
 				if (arg[++j])
 					tmp = &arg[j];
-				else if (argv[++i])
+				else if (++i < argc)
 					tmp = argv[i];
 				else
 					bb_show_usage();
 				fstype = xstrdup(tmp);
 				compile_fs_type(fstype);
 				goto next_arg;
+			case '-':
+				opts_for_fsck++;
+				break;
 			case '?':
 				bb_show_usage();
 				break;
@@ -1012,8 +1135,10 @@ static void parse_args(char **argv)
 		if (optpos) {
 			options[0] = '-';
 			options[optpos + 1] = '\0';
-			args = xrealloc_vector(args, 2, num_args);
+			args = xrealloc(args, (num_args+1) * sizeof(args[0]));
 			args[num_args++] = options;
+			optpos = 0;
+			options = NULL;
 		}
 	}
 	if (getenv("FSCK_FORCE_ALL_PARALLEL"))
@@ -1023,26 +1148,28 @@ static void parse_args(char **argv)
 		max_running = xatoi(tmp);
 }
 
-static void signal_cancel(int sig UNUSED_PARAM)
+static void signal_cancel(int sig ATTRIBUTE_UNUSED)
 {
 	cancel_requested = 1;
 }
 
 int fsck_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int fsck_main(int argc UNUSED_PARAM, char **argv)
+int fsck_main(int argc, char **argv)
 {
-	int i, status;
-	/*int interactive;*/
+	int i, status = 0;
+	int interactive;
 	const char *fstab;
 	struct fs_info *fs;
+	struct sigaction sa;
 
-	/* we want wait() to be interruptible */
-	signal_no_SA_RESTART_empty_mask(SIGINT, signal_cancel);
-	signal_no_SA_RESTART_empty_mask(SIGTERM, signal_cancel);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = signal_cancel;
+	sigaction(SIGINT, &sa, 0);
+	sigaction(SIGTERM, &sa, 0);
 
 	setbuf(stdout, NULL);
 
-	parse_args(argv);
+	parse_args(argc, argv);
 
 	if (!notitle)
 		puts("fsck (busybox "BB_VER", "BB_BT")");
@@ -1054,14 +1181,18 @@ int fsck_main(int argc UNUSED_PARAM, char **argv)
 		fstab = "/etc/fstab";
 	load_fs_info(fstab);
 
-	/*interactive = (num_devices == 1) | serialize;*/
+	interactive = (num_devices == 1) | serialize;
 
-	if (num_devices == 0)
-		/*interactive =*/ serialize = doall = 1;
+	/* If -A was specified ("check all"), do that! */
 	if (doall)
 		return check_all();
 
-	status = 0;
+	if (num_devices == 0) {
+		serialize = 1;
+		interactive = 1;
+		return check_all();
+	}
+
 	for (i = 0; i < num_devices; i++) {
 		if (cancel_requested) {
 			kill_all_if_cancel_requested();
@@ -1070,15 +1201,19 @@ int fsck_main(int argc UNUSED_PARAM, char **argv)
 
 		fs = lookup(devices[i]);
 		if (!fs)
-			fs = create_fs_device(devices[i], "", "auto", NULL, -1);
-		fsck_device(fs /*, interactive */);
+			fs = create_fs_device(devices[i], 0, "auto", 0, -1, -1);
+		fsck_device(fs, interactive);
 
 		if (serialize
 		 || (max_running && (num_running >= max_running))
 		) {
-			int exit_status = wait_one(0);
-			if (exit_status >= 0)
-				status |= exit_status;
+			struct fsck_instance *inst;
+
+			inst = wait_one(0);
+			if (inst) {
+				status |= inst->exit_status;
+				free_instance(inst);
+			}
 			if (verbose > 1)
 				puts("----------------------------------");
 		}

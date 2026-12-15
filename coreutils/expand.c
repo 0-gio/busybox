@@ -41,7 +41,7 @@ static void expand(FILE *file, unsigned tab_size, unsigned opt)
 	char *line;
 	char *ptr;
 	int convert;
-	unsigned pos;
+	int pos;
 
 	/* Increment tab_size by 1 locally.*/
 	tab_size++;
@@ -80,7 +80,7 @@ static void unexpand(FILE *file, unsigned int tab_size, unsigned opt)
 	int convert;
 	int pos;
 	int i = 0;
-	unsigned column = 0;
+	int column = 0;
 
 	while ((line = xmalloc_fgets(file)) != NULL) {
 		convert = 1;
@@ -126,7 +126,7 @@ static void unexpand(FILE *file, unsigned int tab_size, unsigned opt)
 #endif
 
 int expand_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int expand_main(int argc UNUSED_PARAM, char **argv)
+int expand_main(int argc, char **argv)
 {
 	/* Default 8 spaces for 1 tab */
 	const char *opt_t = "8";
@@ -154,7 +154,7 @@ int expand_main(int argc UNUSED_PARAM, char **argv)
 	if (ENABLE_EXPAND && (!ENABLE_UNEXPAND || applet_name[0] == 'e')) {
 		USE_FEATURE_EXPAND_LONG_OPTIONS(applet_long_options = expand_longopts);
 		opt = getopt32(argv, "it:", &opt_t);
-	} else {
+	} else if (ENABLE_UNEXPAND) {
 		USE_FEATURE_UNEXPAND_LONG_OPTIONS(applet_long_options = unexpand_longopts);
 		/* -t NUM sets also -a */
 		opt_complementary = "ta";
@@ -166,23 +166,32 @@ int expand_main(int argc UNUSED_PARAM, char **argv)
 
 	argv += optind;
 
+	/* If no args are given, read from stdin */
 	if (!*argv) {
 		*--argv = (char*)bb_msg_standard_input;
+		goto use_stdin;
 	}
+
 	do {
-		file = fopen_or_warn_stdin(*argv);
-		if (!file) {
-			exit_status = EXIT_FAILURE;
-			continue;
+		if (NOT_LONE_CHAR(*argv, '-')) {
+			file = fopen_or_warn(*argv, "r");
+			if (!file) {
+				exit_status = EXIT_FAILURE;
+				continue;
+			}
+		} else {
+ use_stdin:
+			file = stdin;
 		}
 
 		if (ENABLE_EXPAND && (!ENABLE_UNEXPAND || applet_name[0] == 'e'))
 			USE_EXPAND(expand(file, tab_size, opt));
-		else
+		else if (ENABLE_UNEXPAND)
 			USE_UNEXPAND(unexpand(file, tab_size, opt));
 
 		/* Check and close the file */
-		if (fclose_if_not_stdin(file)) {
+		/* We do want all of them to execute, thus | instead of || */
+		if (ferror(file) | fclose_if_not_stdin(file)) {
 			bb_simple_perror_msg(*argv);
 			exit_status = EXIT_FAILURE;
 		}

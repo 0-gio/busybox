@@ -21,7 +21,6 @@
  */
 
 #include "common.h"
-#include "dhcpc.h"
 #include "dhcpd.h"
 #include "options.h"
 
@@ -31,7 +30,7 @@ static int send_packet_to_relay(struct dhcpMessage *payload)
 {
 	DEBUG("Forwarding packet to relay");
 
-	return udhcp_send_kernel_packet(payload, server_config.server, SERVER_PORT,
+	return udhcp_kernel_packet(payload, server_config.server, SERVER_PORT,
 			payload->giaddr, SERVER_PORT);
 }
 
@@ -50,7 +49,7 @@ static int send_packet_to_client(struct dhcpMessage *payload, int force_broadcas
 		DEBUG("unicasting packet to client ciaddr");
 		ciaddr = payload->ciaddr;
 		chaddr = payload->chaddr;
-	} else if (payload->flags & htons(BROADCAST_FLAG)) {
+	} else if (ntohs(payload->flags) & BROADCAST_FLAG) {
 		DEBUG("broadcasting packet to client (requested)");
 		ciaddr = INADDR_BROADCAST;
 		chaddr = MAC_BCAST_ADDR;
@@ -59,19 +58,20 @@ static int send_packet_to_client(struct dhcpMessage *payload, int force_broadcas
 		ciaddr = payload->yiaddr;
 		chaddr = payload->chaddr;
 	}
-	return udhcp_send_raw_packet(payload,
-		/*src*/ server_config.server, SERVER_PORT,
-		/*dst*/ ciaddr, CLIENT_PORT, chaddr,
-		server_config.ifindex);
+	return udhcp_raw_packet(payload, server_config.server, SERVER_PORT,
+			ciaddr, CLIENT_PORT, chaddr, server_config.ifindex);
 }
 
 
 /* send a dhcp packet, if force broadcast is set, the packet will be broadcast to the client */
 static int send_packet(struct dhcpMessage *payload, int force_broadcast)
 {
+	int ret;
+
 	if (payload->giaddr)
-		return send_packet_to_relay(payload);
-	return send_packet_to_client(payload, force_broadcast);
+		ret = send_packet_to_relay(payload);
+	else ret = send_packet_to_client(payload, force_broadcast);
+	return ret;
 }
 
 
@@ -99,7 +99,7 @@ static void add_bootp_options(struct dhcpMessage *packet)
 
 
 /* send a DHCP OFFER to a DHCP DISCOVER */
-int FAST_FUNC send_offer(struct dhcpMessage *oldpacket)
+int sendOffer(struct dhcpMessage *oldpacket)
 {
 	struct dhcpMessage packet;
 	struct dhcpOfferedAddr *lease = NULL;
@@ -187,7 +187,7 @@ int FAST_FUNC send_offer(struct dhcpMessage *oldpacket)
 }
 
 
-int FAST_FUNC send_NAK(struct dhcpMessage *oldpacket)
+int sendNAK(struct dhcpMessage *oldpacket)
 {
 	struct dhcpMessage packet;
 
@@ -198,7 +198,7 @@ int FAST_FUNC send_NAK(struct dhcpMessage *oldpacket)
 }
 
 
-int FAST_FUNC send_ACK(struct dhcpMessage *oldpacket, uint32_t yiaddr)
+int sendACK(struct dhcpMessage *oldpacket, uint32_t yiaddr)
 {
 	struct dhcpMessage packet;
 	struct option_set *curr;
@@ -246,7 +246,7 @@ int FAST_FUNC send_ACK(struct dhcpMessage *oldpacket, uint32_t yiaddr)
 }
 
 
-int FAST_FUNC send_inform(struct dhcpMessage *oldpacket)
+int send_inform(struct dhcpMessage *oldpacket)
 {
 	struct dhcpMessage packet;
 	struct option_set *curr;

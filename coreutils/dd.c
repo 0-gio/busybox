@@ -14,11 +14,6 @@
 /* This is a NOEXEC applet. Be very careful! */
 
 
-enum {
-	ifd = STDIN_FILENO,
-	ofd = STDOUT_FILENO,
-};
-
 static const struct suffix_mult dd_suffixes[] = {
 	{ "c", 1 },
 	{ "w", 2 },
@@ -41,7 +36,7 @@ struct globals {
 #define INIT_G() memset(&G, 0, sizeof(G))
 
 
-static void dd_output_status(int UNUSED_PARAM cur_signal)
+static void dd_output_status(int ATTRIBUTE_UNUSED cur_signal)
 {
 	/* Deliberately using %u, not %d */
 	fprintf(stderr, "%"OFF_FMT"u+%"OFF_FMT"u records in\n"
@@ -50,22 +45,22 @@ static void dd_output_status(int UNUSED_PARAM cur_signal)
 			G.out_full, G.out_part);
 }
 
-static ssize_t full_write_or_warn(const void *buf, size_t len,
+static ssize_t full_write_or_warn(int fd, const void *buf, size_t len,
 	const char *const filename)
 {
-	ssize_t n = full_write(ofd, buf, len);
+	ssize_t n = full_write(fd, buf, len);
 	if (n < 0)
 		bb_perror_msg("writing '%s'", filename);
 	return n;
 }
 
-static bool write_and_stats(const void *buf, size_t len, size_t obs,
+static bool write_and_stats(int fd, const void *buf, size_t len, size_t obs,
 	const char *filename)
 {
-	ssize_t n = full_write_or_warn(buf, len, filename);
+	ssize_t n = full_write_or_warn(fd, buf, len, filename);
 	if (n < 0)
 		return 1;
-	if ((size_t)n == obs)
+	if (n == obs)
 		G.out_full++;
 	else if (n) /* > 0 */
 		G.out_part++;
@@ -79,31 +74,23 @@ static bool write_and_stats(const void *buf, size_t len, size_t obs,
 #endif
 
 int dd_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int dd_main(int argc UNUSED_PARAM, char **argv)
+int dd_main(int argc, char **argv)
 {
 	enum {
-		/* Must be in the same order as OP_conv_XXX! */
-		/* (see "flags |= (1 << what)" below) */
-		FLAG_NOTRUNC = 1 << 0,
-		FLAG_SYNC    = 1 << 1,
-		FLAG_NOERROR = 1 << 2,
-		FLAG_FSYNC   = 1 << 3,
-		/* end of conv flags */
-		FLAG_TWOBUFS = 1 << 4,
-		FLAG_COUNT   = 1 << 5,
+		FLAG_SYNC    = 1 << 0,
+		FLAG_NOERROR = 1 << 1,
+		FLAG_NOTRUNC = 1 << 2,
+		FLAG_TWOBUFS = 1 << 3,
+		FLAG_COUNT   = 1 << 4,
 	};
 	static const char keywords[] ALIGN1 =
-		"bs\0""count\0""seek\0""skip\0""if\0""of\0"
+		"bs=\0""count=\0""seek=\0""skip=\0""if=\0""of=\0"
 #if ENABLE_FEATURE_DD_IBS_OBS
-		"ibs\0""obs\0""conv\0"
+		"ibs=\0""obs=\0""conv=\0""notrunc\0""sync\0""noerror\0"
 #endif
 		;
-#if ENABLE_FEATURE_DD_IBS_OBS
-	static const char conv_words[] ALIGN1 =
-		"notrunc\0""sync\0""noerror\0""fsync\0";
-#endif
 	enum {
-		OP_bs = 0,
+		OP_bs = 1,
 		OP_count,
 		OP_seek,
 		OP_skip,
@@ -113,132 +100,126 @@ int dd_main(int argc UNUSED_PARAM, char **argv)
 		OP_ibs,
 		OP_obs,
 		OP_conv,
-		/* Must be in the same order as FLAG_XXX! */
-		OP_conv_notrunc = 0,
+		OP_conv_notrunc,
 		OP_conv_sync,
 		OP_conv_noerror,
-		OP_conv_fsync,
-	/* Unimplemented conv=XXX: */
-	//nocreat       do not create the output file
-	//excl          fail if the output file already exists
-	//fdatasync     physically write output file data before finishing
-	//swab          swap every pair of input bytes
-	//lcase         change upper case to lower case
-	//ucase         change lower case to upper case
-	//block         pad newline-terminated records with spaces to cbs-size
-	//unblock       replace trailing spaces in cbs-size records with newline
-	//ascii         from EBCDIC to ASCII
-	//ebcdic        from ASCII to EBCDIC
-	//ibm           from ASCII to alternate EBCDIC
 #endif
 	};
-	int exitcode = EXIT_FAILURE;
 	size_t ibs = 512, obs = 512;
 	ssize_t n, w;
 	char *ibuf, *obuf;
 	/* And these are all zeroed at once! */
 	struct {
 		int flags;
+		int ifd, ofd;
 		size_t oc;
 		off_t count;
 		off_t seek, skip;
 		const char *infile, *outfile;
+#if ENABLE_FEATURE_DD_SIGNAL_HANDLING
+		struct sigaction sigact;
+#endif
 	} Z;
 #define flags   (Z.flags  )
+#define ifd     (Z.ifd    )
+#define ofd     (Z.ofd    )
 #define oc      (Z.oc     )
 #define count   (Z.count  )
 #define seek    (Z.seek   )
 #define skip    (Z.skip   )
 #define infile  (Z.infile )
 #define outfile (Z.outfile)
+#define sigact  (Z.sigact )
 
 	memset(&Z, 0, sizeof(Z));
 	INIT_G();
-	//fflush(NULL); - is this needed because of NOEXEC?
 
 #if ENABLE_FEATURE_DD_SIGNAL_HANDLING
-	signal_SA_RESTART_empty_mask(SIGUSR1, dd_output_status);
+	sigact.sa_handler = dd_output_status;
+	sigact.sa_flags = SA_RESTART;
+	sigemptyset(&sigact.sa_mask);
+	sigaction(SIGUSR1, &sigact, NULL);
 #endif
 
-	for (n = 1; argv[n]; n++) {
-		int what;
-		char *val;
+	for (n = 1; n < argc; n++) {
+		smalluint key_len;
+		smalluint what;
+		char *key;
 		char *arg = argv[n];
 
-#if ENABLE_DESKTOP
-		/* "dd --". NB: coreutils 6.9 will complain if they see
-		 * more than one of them. We wouldn't. */
-		if (arg[0] == '-' && arg[1] == '-' && arg[2] == '\0')
-			continue;
-#endif
-		val = strchr(arg, '=');
-		if (val == NULL)
+//XXX:FIXME: we reject plain "dd --" This would cost ~20 bytes, so..
+//if (*arg == '-' && *++arg == '-' && !*++arg) continue;
+		key = strstr(arg, "=");
+		if (key == NULL)
 			bb_show_usage();
-		*val = '\0';
-		what = index_in_strings(keywords, arg);
-		if (what < 0)
+		key_len = key - arg + 1;
+		key = xstrndup(arg, key_len);
+		what = index_in_strings(keywords, key) + 1;
+		if (ENABLE_FEATURE_CLEAN_UP)
+			free(key);
+		if (what == 0)
 			bb_show_usage();
-		/* *val = '='; - to preserve ps listing? */
-		val++;
+		arg += key_len;
+		/* Must fit into positive ssize_t */
 #if ENABLE_FEATURE_DD_IBS_OBS
-		if (what == OP_ibs) {
-			/* Must fit into positive ssize_t */
-			ibs = xatoul_range_sfx(val, 1, ((size_t)-1L)/2, dd_suffixes);
-			/*continue;*/
-		}
-		if (what == OP_obs) {
-			obs = xatoul_range_sfx(val, 1, ((size_t)-1L)/2, dd_suffixes);
-			/*continue;*/
-		}
-		if (what == OP_conv) {
-			while (1) {
-				/* find ',', replace them with NUL so we can use val for
-				 * index_in_strings() without copying.
-				 * We rely on val being non-null, else strchr would fault.
-				 */
-				arg = strchr(val, ',');
-				if (arg)
-					*arg = '\0';
-				what = index_in_strings(conv_words, val);
-				if (what < 0)
-					bb_error_msg_and_die(bb_msg_invalid_arg, val, "conv");
-				flags |= (1 << what);
-				if (!arg) /* no ',' left, so this was the last specifier */
-					break;
-				/* *arg = ','; - to preserve ps listing? */
-				val = arg + 1; /* skip this keyword and ',' */
+			if (what == OP_ibs) {
+				ibs = xatoul_range_sfx(arg, 1, ((size_t)-1L)/2, dd_suffixes);
+				continue;
 			}
-			continue; /* we trashed 'what', can't fall through */
-		}
+			if (what == OP_obs) {
+				obs = xatoul_range_sfx(arg, 1, ((size_t)-1L)/2, dd_suffixes);
+				continue;
+			}
+			if (what == OP_conv) {
+				while (1) {
+					/* find ',', replace them with nil so we can use arg for
+					 * index_in_strings() without copying.
+					 * We rely on arg being non-null, else strchr would fault.
+					 */
+					key = strchr(arg, ',');
+					if (key)
+						*key = '\0';
+					what = index_in_strings(keywords, arg) + 1;
+					if (what < OP_conv_notrunc)
+						bb_error_msg_and_die(bb_msg_invalid_arg, arg, "conv");
+					if (what == OP_conv_notrunc)
+						flags |= FLAG_NOTRUNC;
+					if (what == OP_conv_sync)
+						flags |= FLAG_SYNC;
+					if (what == OP_conv_noerror)
+						flags |= FLAG_NOERROR;
+					if (!key) /* no ',' left, so this was the last specifier */
+						break;
+					arg = key + 1; /* skip this keyword and ',' */
+				}
+				continue;
+			}
 #endif
 		if (what == OP_bs) {
-			ibs = obs = xatoul_range_sfx(val, 1, ((size_t)-1L)/2, dd_suffixes);
-			/*continue;*/
+			ibs = obs = xatoul_range_sfx(arg, 1, ((size_t)-1L)/2, dd_suffixes);
+			continue;
 		}
 		/* These can be large: */
 		if (what == OP_count) {
 			flags |= FLAG_COUNT;
-			count = XATOU_SFX(val, dd_suffixes);
-			/*continue;*/
+			count = XATOU_SFX(arg, dd_suffixes);
+			continue;
 		}
 		if (what == OP_seek) {
-			seek = XATOU_SFX(val, dd_suffixes);
-			/*continue;*/
+			seek = XATOU_SFX(arg, dd_suffixes);
+			continue;
 		}
 		if (what == OP_skip) {
-			skip = XATOU_SFX(val, dd_suffixes);
-			/*continue;*/
+			skip = XATOU_SFX(arg, dd_suffixes);
+			continue;
 		}
 		if (what == OP_if) {
-			infile = val;
-			/*continue;*/
+			infile = arg;
+			continue;
 		}
-		if (what == OP_of) {
-			outfile = val;
-			/*continue;*/
-		}
-	} /* end of "for (argv[n])" */
-
+		if (what == OP_of)
+			outfile = arg;
+	}
 //XXX:FIXME for huge ibs or obs, malloc'ing them isn't the brightest idea ever
 	ibuf = obuf = xmalloc(ibs);
 	if (ibs != obs) {
@@ -246,8 +227,9 @@ int dd_main(int argc UNUSED_PARAM, char **argv)
 		obuf = xmalloc(obs);
 	}
 	if (infile != NULL)
-		xmove_fd(xopen(infile, O_RDONLY), ifd);
+		ifd = xopen(infile, O_RDONLY);
 	else {
+		/* ifd = STDIN_FILENO; - it's zero and it's already there */
 		infile = bb_msg_standard_input;
 	}
 	if (outfile != NULL) {
@@ -256,7 +238,7 @@ int dd_main(int argc UNUSED_PARAM, char **argv)
 		if (!seek && !(flags & FLAG_NOTRUNC))
 			oflag |= O_TRUNC;
 
-		xmove_fd(xopen(outfile, oflag), ofd);
+		ofd = xopen(outfile, oflag);
 
 		if (seek && !(flags & FLAG_NOTRUNC)) {
 			if (ftruncate(ofd, seek * obs) < 0) {
@@ -268,6 +250,7 @@ int dd_main(int argc UNUSED_PARAM, char **argv)
 			}
 		}
 	} else {
+		ofd = STDOUT_FILENO;
 		outfile = bb_msg_standard_output;
 	}
 	if (skip) {
@@ -293,10 +276,11 @@ int dd_main(int argc UNUSED_PARAM, char **argv)
 		if (n == 0)
 			break;
 		if (n < 0) {
-			if (!(flags & FLAG_NOERROR))
+			if (flags & FLAG_NOERROR) {
+				n = ibs;
+				bb_simple_perror_msg(infile);
+			} else
 				goto die_infile;
-			n = ibs;
-			bb_simple_perror_msg(infile);
 		}
 		if ((size_t)n == ibs)
 			G.in_full++;
@@ -312,31 +296,27 @@ int dd_main(int argc UNUSED_PARAM, char **argv)
 			while (n) {
 				size_t d = obs - oc;
 
-				if (d > (size_t)n)
+				if (d > n)
 					d = n;
 				memcpy(obuf + oc, tmp, d);
 				n -= d;
 				tmp += d;
 				oc += d;
 				if (oc == obs) {
-					if (write_and_stats(obuf, obs, obs, outfile))
+					if (write_and_stats(ofd, obuf, obs, obs, outfile))
 						goto out_status;
 					oc = 0;
 				}
 			}
-		} else if (write_and_stats(ibuf, n, obs, outfile))
+		} else if (write_and_stats(ofd, ibuf, n, obs, outfile))
 			goto out_status;
-
-		if (flags & FLAG_FSYNC) {
-			if (fsync(ofd) < 0)
-				goto die_outfile;
-		}
 	}
 
 	if (ENABLE_FEATURE_DD_IBS_OBS && oc) {
-		w = full_write_or_warn(obuf, oc, outfile);
+		w = full_write_or_warn(ofd, obuf, oc, outfile);
 		if (w < 0) goto out_status;
-		if (w > 0) G.out_part++;
+		if (w > 0)
+			G.out_part++;
 	}
 	if (close(ifd) < 0) {
  die_infile:
@@ -347,10 +327,8 @@ int dd_main(int argc UNUSED_PARAM, char **argv)
  die_outfile:
 		bb_simple_perror_msg_and_die(outfile);
 	}
-
-	exitcode = EXIT_SUCCESS;
  out_status:
 	dd_output_status(0);
 
-	return exitcode;
+	return EXIT_SUCCESS;
 }

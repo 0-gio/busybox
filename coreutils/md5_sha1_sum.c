@@ -21,7 +21,7 @@ static unsigned char *hash_bin_to_hex(unsigned char *hash_value,
 	/* xzalloc zero-terminates */
 	char *hex_value = xzalloc((hash_length * 2) + 1);
 	bin2hex(hex_value, (char*)hash_value, hash_length);
-	return (unsigned char *)hex_value;
+	return hex_value;
 }
 
 static uint8_t *hash_file(const char *filename, hash_algo_t hash_algo)
@@ -33,24 +33,27 @@ static uint8_t *hash_file(const char *filename, hash_algo_t hash_algo)
 	} context;
 	uint8_t *hash_value = NULL;
 	RESERVE_CONFIG_UBUFFER(in_buf, 4096);
-	void FAST_FUNC (*update)(const void*, size_t, void*);
-	void FAST_FUNC (*final)(void*, void*);
+	void (*update)(const void*, size_t, void*);
+	void (*final)(void*, void*);
 
-	src_fd = open_or_warn_stdin(filename);
-	if (src_fd < 0) {
-		return NULL;
+	src_fd = STDIN_FILENO;
+	if (NOT_LONE_DASH(filename)) {
+		src_fd = open_or_warn(filename, O_RDONLY);
+		if (src_fd < 0) {
+			return NULL;
+		}
 	}
 
 	/* figure specific hash algorithims */
 	if (ENABLE_MD5SUM && hash_algo==HASH_MD5) {
 		md5_begin(&context.md5);
-		update = (void*)md5_hash;
-		final = (void*)md5_end;
+		update = (void (*)(const void*, size_t, void*))md5_hash;
+		final = (void (*)(void*, void*))md5_end;
 		hash_len = 16;
 	} else if (ENABLE_SHA1SUM && hash_algo==HASH_SHA1) {
 		sha1_begin(&context.sha1);
-		update = (void*)sha1_hash;
-		final = (void*)sha1_end;
+		update = (void (*)(const void*, size_t, void*))sha1_hash;
+		final = (void (*)(void*, void*))sha1_end;
 		hash_len = 20;
 	} else {
 		bb_error_msg_and_die("algorithm not supported");
@@ -75,7 +78,7 @@ static uint8_t *hash_file(const char *filename, hash_algo_t hash_algo)
 }
 
 int md5_sha1_sum_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int md5_sha1_sum_main(int argc UNUSED_PARAM, char **argv)
+int md5_sha1_sum_main(int argc, char **argv)
 {
 	int return_value = EXIT_SUCCESS;
 	uint8_t *hash_value;
@@ -87,10 +90,6 @@ int md5_sha1_sum_main(int argc UNUSED_PARAM, char **argv)
 	if (ENABLE_FEATURE_MD5_SHA1_SUM_CHECK)
 		flags = getopt32(argv, "scw");
 	else optind = 1;
-	argv += optind;
-	//argc -= optind;
-	if (!*argv)
-		*--argv = (char*)"-";
 
 	if (ENABLE_FEATURE_MD5_SHA1_SUM_CHECK && !(flags & FLAG_CHECK)) {
 		if (flags & FLAG_SILENT) {
@@ -102,20 +101,28 @@ int md5_sha1_sum_main(int argc UNUSED_PARAM, char **argv)
 		}
 	}
 
+	if (argc == optind) {
+		argv[argc++] = (char*)"-";
+	}
+
 	if (ENABLE_FEATURE_MD5_SHA1_SUM_CHECK && (flags & FLAG_CHECK)) {
 		FILE *pre_computed_stream;
 		int count_total = 0;
 		int count_failed = 0;
+		char *file_ptr = argv[optind];
 		char *line;
 
-		if (argv[1]) {
+		if (optind + 1 != argc) {
 			bb_error_msg_and_die
 				("only one argument may be specified when using -c");
 		}
 
-		pre_computed_stream = xfopen_stdin(argv[0]);
+		pre_computed_stream = stdin;
+		if (NOT_LONE_DASH(file_ptr)) {
+			pre_computed_stream = xfopen(file_ptr, "r");
+		}
 
-		while ((line = xmalloc_fgetline(pre_computed_stream)) != NULL) {
+		while ((line = xmalloc_getline(pre_computed_stream)) != NULL) {
 			char *filename_ptr;
 
 			count_total++;
@@ -161,15 +168,17 @@ int md5_sha1_sum_main(int argc UNUSED_PARAM, char **argv)
 		}
 		*/
 	} else {
-		do {
-			hash_value = hash_file(*argv, hash_algo);
+		while (optind < argc) {
+			char *file_ptr = argv[optind++];
+
+			hash_value = hash_file(file_ptr, hash_algo);
 			if (hash_value == NULL) {
 				return_value = EXIT_FAILURE;
 			} else {
-				printf("%s  %s\n", hash_value, *argv);
+				printf("%s  %s\n", hash_value, file_ptr);
 				free(hash_value);
 			}
-		} while (*++argv);
+		}
 	}
 	return return_value;
 }

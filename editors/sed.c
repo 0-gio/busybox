@@ -23,7 +23,7 @@
   resulting sed_cmd_t structures are appended to a linked list
   (G.sed_cmd_head/G.sed_cmd_tail).
 
-  add_input_file() adds a FILE* to the list of input files.  We need to
+  add_input_file() adds a FILE * to the list of input files.  We need to
   know all input sources ahead of time to find the last line for the $ match.
 
   process_files() does actual sedding, reading data lines from each input FILE *
@@ -76,7 +76,7 @@ typedef struct sed_cmd_s {
 	FILE *sw_file;          /* File (sw) command writes to, -1 for none. */
 	char *string;           /* Data string for (saicytb) commands. */
 
-	unsigned which_match;   /* (s) Which match to replace (0 for all) */
+	unsigned short which_match; /* (s) Which match to replace (0 for all) */
 
 	/* Bitfields (gcc won't group them if we don't) */
 	unsigned invert:1;      /* the '!' after the address */
@@ -173,7 +173,7 @@ static void cleanup_outname(void)
 	if (G.outname) unlink(G.outname);
 }
 
-/* strcpy, replacing "\from" with 'to'. If to is NUL, replacing "\any" with 'any' */
+/* strdup, replacing "\n" with '\n', and "\delimiter" with 'delimiter' */
 
 static void parse_escapes(char *dest, const char *string, int len, char from, char to)
 {
@@ -188,10 +188,9 @@ static void parse_escapes(char *dest, const char *string, int len, char from, ch
 			}
 			*dest++ = string[i++];
 		}
-		/* TODO: is it safe wrt a string with trailing '\\' ? */
 		*dest++ = string[i++];
 	}
-	*dest = '\0';
+	*dest = 0;
 }
 
 static char *copy_parsing_escapes(const char *string, int len)
@@ -199,8 +198,6 @@ static char *copy_parsing_escapes(const char *string, int len)
 	char *dest = xmalloc(len + 1);
 
 	parse_escapes(dest, string, len, 'n', '\n');
-	/* GNU sed also recognizes \t */
-	parse_escapes(dest, dest, strlen(dest), 't', '\t');
 	return dest;
 }
 
@@ -208,7 +205,7 @@ static char *copy_parsing_escapes(const char *string, int len)
 /*
  * index_of_next_unescaped_regexp_delim - walks left to right through a string
  * beginning at a specified index and returns the index of the next regular
- * expression delimiter (typically a forward slash ('/')) not preceded by
+ * expression delimiter (typically a forward * slash ('/')) not preceded by
  * a backslash ('\').  A negative delimiter disables square bracket checking.
  */
 static int index_of_next_unescaped_regexp_delim(int delimiter, const char *str)
@@ -301,7 +298,7 @@ static int get_address(const char *my_str, int *linenum, regex_t ** regex)
 }
 
 /* Grab a filename.  Whitespace at start is skipped, then goes to EOL. */
-static int parse_file_cmd(/*sed_cmd_t *sed_cmd,*/ const char *filecmdstr, char **retval)
+static int parse_file_cmd(sed_cmd_t *sed_cmd, const char *filecmdstr, char **retval)
 {
 	int start = 0, idx, hack = 0;
 
@@ -353,7 +350,7 @@ static int parse_subst_cmd(sed_cmd_t *sed_cmd, const char *substr)
 				/* Match 0 treated as all, multiple matches we take the last one. */
 				const char *pos = substr + idx;
 /* FIXME: error check? */
-				sed_cmd->which_match = (unsigned)strtol(substr+idx, (char**) &pos, 10);
+				sed_cmd->which_match = (unsigned short)strtol(substr+idx, (char**) &pos, 10);
 				idx = pos - substr;
 			}
 			continue;
@@ -364,8 +361,7 @@ static int parse_subst_cmd(sed_cmd_t *sed_cmd, const char *substr)
 		switch (substr[idx]) {
 		/* Replace all occurrences */
 		case 'g':
-			if (match[0] != '^')
-				sed_cmd->which_match = 0;
+			if (match[0] != '^') sed_cmd->which_match = 0;
 			break;
 		/* Print pattern space */
 		case 'p':
@@ -375,7 +371,7 @@ static int parse_subst_cmd(sed_cmd_t *sed_cmd, const char *substr)
 		case 'w':
 		{
 			char *temp;
-			idx += parse_file_cmd(/*sed_cmd,*/ substr+idx, &temp);
+			idx += parse_file_cmd(sed_cmd, substr+idx, &temp);
 			break;
 		}
 		/* Ignore case (gnu exension) */
@@ -429,16 +425,15 @@ static const char *parse_cmd_args(sed_cmd_t *sed_cmd, const char *cmdstr)
 				break;
 		}
 		sed_cmd->string = xstrdup(cmdstr);
-		/* "\anychar" -> "anychar" */
-		parse_escapes(sed_cmd->string, sed_cmd->string, strlen(cmdstr), '\0', '\0');
+		parse_escapes(sed_cmd->string, sed_cmd->string, strlen(cmdstr), 0, 0);
 		cmdstr += strlen(cmdstr);
 	/* handle file cmds: (r)ead */
 	} else if (strchr("rw", sed_cmd->cmd)) {
 		if (sed_cmd->end_line || sed_cmd->end_match)
 			bb_error_msg_and_die("command only uses one address");
-		cmdstr += parse_file_cmd(/*sed_cmd,*/ cmdstr, &sed_cmd->string);
+		cmdstr += parse_file_cmd(sed_cmd, cmdstr, &sed_cmd->string);
 		if (sed_cmd->cmd == 'w') {
-			sed_cmd->sw_file = xfopen_for_write(sed_cmd->string);
+			sed_cmd->sw_file = xfopen(sed_cmd->string, "w");
 			sed_cmd->sw_last_char = '\n';
 		}
 	/* handle branch commands */
@@ -628,7 +623,7 @@ static int do_subst_command(sed_cmd_t *sed_cmd, char **line)
 {
 	char *oldline = *line;
 	int altered = 0;
-	unsigned match_count = 0;
+	int match_count = 0;
 	regex_t *current_regex;
 
 	/* Handle empty regex. */
@@ -665,9 +660,7 @@ static int do_subst_command(sed_cmd_t *sed_cmd, char **line)
 
 		/* If we aren't interested in this match, output old line to
 		   end of match and continue */
-		if (sed_cmd->which_match
-		 && (sed_cmd->which_match != match_count)
-		) {
+		if (sed_cmd->which_match && sed_cmd->which_match != match_count) {
 			for (i = 0; i < G.regmatch[0].rm_eo; i++)
 				pipe_putc(*oldline++);
 			continue;
@@ -686,8 +679,7 @@ static int do_subst_command(sed_cmd_t *sed_cmd, char **line)
 		altered++;
 
 		/* if we're not doing this globally, get out now */
-		if (sed_cmd->which_match)
-			break;
+		if (sed_cmd->which_match) break;
 	} while (*oldline && (regexec(current_regex, oldline, 10, G.regmatch, 0) != REG_NOMATCH));
 
 	/* Copy rest of string into output pipeline */
@@ -732,7 +724,8 @@ static void flush_append(void)
 
 static void add_input_file(FILE *file)
 {
-	G.input_file_list = xrealloc_vector(G.input_file_list, 2, G.input_file_count);
+	G.input_file_list = xrealloc(G.input_file_list,
+			(G.input_file_count + 1) * sizeof(FILE *));
 	G.input_file_list[G.input_file_count++] = file;
 }
 
@@ -866,7 +859,7 @@ static void process_files(void)
 	next_line = get_next_line(&next_gets_char);
 
 	/* go through every line in each file */
- again:
+again:
 	substituted = 0;
 
 	/* Advance to next line.  Stop if out of lines. */
@@ -878,7 +871,7 @@ static void process_files(void)
 	 * the '$' address */
 	next_line = get_next_line(&next_gets_char);
 	linenum++;
- restart:
+restart:
 	/* for every line, go through all the commands */
 	for (sed_cmd = G.sed_cmd_head.next; sed_cmd; sed_cmd = sed_cmd->next) {
 		int old_matched, matched;
@@ -1025,11 +1018,11 @@ static void process_files(void)
 			{
 				FILE *rfile;
 
-				rfile = fopen_for_read(sed_cmd->string);
+				rfile = fopen(sed_cmd->string, "r");
 				if (rfile) {
 					char *line;
 
-					while ((line = xmalloc_fgetline(rfile))
+					while ((line = xmalloc_getline(rfile))
 							!= NULL)
 						append(line);
 					xprint_and_close_file(rfile);
@@ -1054,7 +1047,6 @@ static void process_files(void)
 					pattern_space = next_line;
 					last_gets_char = next_gets_char;
 					next_line = get_next_line(&next_gets_char);
-					substituted = 0;
 					linenum++;
 					break;
 				}
@@ -1219,7 +1211,7 @@ static void add_cmd_block(char *cmdstr)
 				slashes++;
 			/* Odd number of preceding slashes - newline is escaped */
 			if (slashes & 1) {
-				overlapping_strcpy(eol - 1, eol);
+				strcpy(eol-1, eol);
 				eol = strchr(eol, '\n');
 				goto next;
 			}
@@ -1232,7 +1224,7 @@ static void add_cmd_block(char *cmdstr)
 }
 
 int sed_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int sed_main(int argc UNUSED_PARAM, char **argv)
+int sed_main(int argc, char **argv)
 {
 	enum {
 		OPT_in_place = 1 << 0,
@@ -1247,7 +1239,7 @@ int sed_main(int argc UNUSED_PARAM, char **argv)
 	if (ENABLE_FEATURE_CLEAN_UP) atexit(sed_free_and_close_stuff);
 
 	/* Lie to autoconf when it starts asking stupid questions. */
-	if (argv[1] && !strcmp(argv[1], "--version")) {
+	if (argc == 2 && !strcmp(argv[1], "--version")) {
 		puts("This is not GNU sed version 4.0");
 		return 0;
 	}
@@ -1258,7 +1250,7 @@ int sed_main(int argc UNUSED_PARAM, char **argv)
 	                    "nn"; /* count -n */
 	opt = getopt32(argv, "irne:f:", &opt_e, &opt_f,
 			    &G.be_quiet); /* counter for -n */
-	//argc -= optind;
+	argc -= optind;
 	argv += optind;
 	if (opt & OPT_in_place) { // -i
 		atexit(cleanup_outname);
@@ -1266,23 +1258,28 @@ int sed_main(int argc UNUSED_PARAM, char **argv)
 	if (opt & 0x2) G.regex_type |= REG_EXTENDED; // -r
 	//if (opt & 0x4) G.be_quiet++; // -n
 	while (opt_e) { // -e
-		add_cmd_block(llist_pop(&opt_e));
+		add_cmd_block(opt_e->data);
+		opt_e = opt_e->link;
+		/* we leak opt_e here... */
 	}
 	while (opt_f) { // -f
 		char *line;
 		FILE *cmdfile;
-		cmdfile = xfopen_for_read(llist_pop(&opt_f));
-		while ((line = xmalloc_fgetline(cmdfile)) != NULL) {
+		cmdfile = xfopen(opt_f->data, "r");
+		while ((line = xmalloc_getline(cmdfile)) != NULL) {
 			add_cmd(line);
 			free(line);
 		}
 		fclose(cmdfile);
+		opt_f = opt_f->link;
+		/* we leak opt_f here... */
 	}
 	/* if we didn't get a pattern from -e or -f, use argv[0] */
 	if (!(opt & 0x18)) {
-		if (!*argv)
+		if (!argc)
 			bb_show_usage();
 		add_cmd_block(*argv++);
+		argc--;
 	}
 	/* Flush any unfinished commands. */
 	add_cmd("");
@@ -1302,7 +1299,7 @@ int sed_main(int argc UNUSED_PARAM, char **argv)
 		int i;
 		FILE *file;
 
-		for (i = 0; argv[i]; i++) {
+		for (i = 0; i < argc; i++) {
 			struct stat statbuf;
 			int nonstdoutfd;
 
@@ -1337,9 +1334,10 @@ int sed_main(int argc UNUSED_PARAM, char **argv)
 
 			G.nonstdout = stdout;
 			/* unlink(argv[i]); */
-			xrename(G.outname, argv[i]);
+			// FIXME: error check / message?
+			rename(G.outname, argv[i]);
 			free(G.outname);
-			G.outname = NULL;
+			G.outname = 0;
 		}
 		if (G.input_file_count > G.current_input_file)
 			process_files();

@@ -19,6 +19,7 @@
 
 #include <sys/utsname.h>
 #include <fnmatch.h>
+#include <getopt.h>
 
 #include "libbb.h"
 
@@ -133,15 +134,13 @@ static char *get_var(const char *id, size_t idlen, struct interface_defn_t *ifd)
 	int i;
 
 	if (strncmpz(id, "iface", idlen) == 0) {
-		static char *label_buf;
-		//char *result;
-
-		free(label_buf);
-		label_buf = xstrdup(ifd->iface);
-		// Remove virtual iface suffix - why?
-		// ubuntu's ifup doesn't do this
-		//result = strchrnul(label_buf, ':');
-		//*result = '\0';
+		char *result;
+		static char label_buf[20];
+		safe_strncpy(label_buf, ifd->iface, sizeof(label_buf));
+		result = strchr(label_buf, ':');
+		if (result) {
+			*result = '\0';
+		}
 		return label_buf;
 	}
 	if (strncmpz(id, "label", idlen) == 0) {
@@ -249,14 +248,6 @@ static char *parse(const char *command, struct interface_defn_t *ifd)
 				varvalue = get_var(command, nextpercent - command, ifd);
 
 				if (varvalue) {
-#if ENABLE_FEATURE_IFUPDOWN_IP
-					/* "hwaddress <class> <address>":
-					 * unlike ifconfig, ip doesnt want <class>
-					 * (usually "ether" keyword). Skip it. */
-					if (strncmp(command, "hwaddress", 9) == 0) {
-						varvalue = skip_whitespace(skip_non_whitespace(varvalue));
-					}
-#endif
 					addstr(&result, varvalue, strlen(varvalue));
 				} else {
 #if ENABLE_FEATURE_IFUPDOWN_IP
@@ -349,7 +340,7 @@ static int static_up6(struct interface_defn_t *ifd, execfn *exec)
 	int result;
 #if ENABLE_FEATURE_IFUPDOWN_IP
 	result = execute("ip addr add %address%/%netmask% dev %iface%[[ label %label%]]", ifd, exec);
-	result += execute("ip link set[[ mtu %mtu%]][[ addr %hwaddress%]] %iface% up", ifd, exec);
+	result += execute("ip link set[[ mtu %mtu%]][[ address %hwaddress%]] %iface% up", ifd, exec);
 	/* Was: "[[ ip ....%gateway% ]]". Removed extra spaces w/o checking */
 	result += execute("[[ip route add ::/0 via %gateway%]]", ifd, exec);
 #else
@@ -433,7 +424,7 @@ static int static_up(struct interface_defn_t *ifd, execfn *exec)
 #if ENABLE_FEATURE_IFUPDOWN_IP
 	result = execute("ip addr add %address%/%bnmask%[[ broadcast %broadcast%]] "
 			"dev %iface%[[ peer %pointopoint%]][[ label %label%]]", ifd, exec);
-	result += execute("ip link set[[ mtu %mtu%]][[ addr %hwaddress%]] %iface% up", ifd, exec);
+	result += execute("ip link set[[ mtu %mtu%]][[ address %hwaddress%]] %iface% up", ifd, exec);
 	result += execute("[[ip route add default via %gateway% dev %iface%]]", ifd, exec);
 	return ((result == 3) ? 3 : 0);
 #else
@@ -456,10 +447,7 @@ static int static_down(struct interface_defn_t *ifd, execfn *exec)
 	result = execute("ip addr flush dev %iface%", ifd, exec);
 	result += execute("ip link set %iface% down", ifd, exec);
 #else
-	/* result = execute("[[route del default gw %gateway% %iface%]]", ifd, exec); */
-	/* Bringing the interface down deletes the routes in itself.
-	   Otherwise this fails if we reference 'gateway' when using this from dhcp_down */
-	result = 1;
+	result = execute("[[route del default gw %gateway% %iface%]]", ifd, exec);
 	result += execute("ifconfig %iface% down", ifd, exec);
 #endif
 	return ((result == 2) ? 2 : 0);
@@ -487,24 +475,19 @@ static const struct dhcp_client_t ext_dhcp_clients[] = {
 		"pump -i %iface% -k",
 	},
 	{ "udhcpc",
-		"udhcpc -R -n -p /var/run/udhcpc.%iface%.pid -i %iface%[[ -H %hostname%]][[ -c %clientid%]]"
-				"[[ -s %script%]][[ %udhcpc_opts%]]",
+		"udhcpc -R -n -p /var/run/udhcpc.%iface%.pid -i %iface%[[ -H %hostname%]][[ -c %clientid%]][[ -s %script%]]",
 		"kill `cat /var/run/udhcpc.%iface%.pid` 2>/dev/null",
 	},
 };
 #endif /* ENABLE_FEATURE_IFUPDOWN_EXTERNAL_DHCPC */
 
-#if ENABLE_FEATURE_IFUPDOWN_EXTERNAL_DHCP
 static int dhcp_up(struct interface_defn_t *ifd, execfn *exec)
 {
-	unsigned i;
+#if ENABLE_FEATURE_IFUPDOWN_EXTERNAL_DHCP
+	int i;
 #if ENABLE_FEATURE_IFUPDOWN_IP
 	/* ip doesn't up iface when it configures it (unlike ifconfig) */
-	if (!execute("ip link set[[ addr %hwaddress%]] %iface% up", ifd, exec))
-		return 0;
-#else
-	/* needed if we have hwaddress on dhcp iface */
-	if (!execute("ifconfig %iface%[[ hw %hwaddress%]] up", ifd, exec))
+	if (!execute("ip link set %iface% up", ifd, exec))
 		return 0;
 #endif
 	for (i = 0; i < ARRAY_SIZE(ext_dhcp_clients); i++) {
@@ -513,78 +496,39 @@ static int dhcp_up(struct interface_defn_t *ifd, execfn *exec)
 	}
 	bb_error_msg("no dhcp clients found");
 	return 0;
-}
 #elif ENABLE_APP_UDHCPC
-static int dhcp_up(struct interface_defn_t *ifd, execfn *exec)
-{
 #if ENABLE_FEATURE_IFUPDOWN_IP
 	/* ip doesn't up iface when it configures it (unlike ifconfig) */
-	if (!execute("ip link set[[ addr %hwaddress%]] %iface% up", ifd, exec))
-		return 0;
-#else
-	/* needed if we have hwaddress on dhcp iface */
-	if (!execute("ifconfig %iface%[[ hw %hwaddress%]] up", ifd, exec))
+	if (!execute("ip link set %iface% up", ifd, exec))
 		return 0;
 #endif
 	return execute("udhcpc -R -n -p /var/run/udhcpc.%iface%.pid "
-			"-i %iface%[[ -H %hostname%]][[ -c %clientid%]][[ -s %script%]][[ %udhcpc_opts%]]",
+			"-i %iface%[[ -H %hostname%]][[ -c %clientid%]][[ -s %script%]]",
 			ifd, exec);
-}
 #else
-static int dhcp_up(struct interface_defn_t *ifd UNUSED_PARAM,
-		execfn *exec UNUSED_PARAM)
-{
 	return 0; /* no dhcp support */
-}
 #endif
+}
 
+static int dhcp_down(struct interface_defn_t *ifd, execfn *exec)
+{
 #if ENABLE_FEATURE_IFUPDOWN_EXTERNAL_DHCP
-static int dhcp_down(struct interface_defn_t *ifd, execfn *exec)
-{
-	int result = 0;
-	unsigned i;
-
+	int i;
 	for (i = 0; i < ARRAY_SIZE(ext_dhcp_clients); i++) {
-		if (exists_execable(ext_dhcp_clients[i].name)) {
-			result += execute(ext_dhcp_clients[i].stopcmd, ifd, exec);
-			if (result)
-				break;
-		}
+		if (exists_execable(ext_dhcp_clients[i].name))
+			return execute(ext_dhcp_clients[i].stopcmd, ifd, exec);
 	}
-
-	if (!result)
-		bb_error_msg("warning: no dhcp clients found and stopped");
-
-	/* Sleep a bit, otherwise static_down tries to bring down interface too soon,
-	   and it may come back up because udhcpc is still shutting down */
-	usleep(100000);
-	result += static_down(ifd, exec);
-	return ((result == 3) ? 3 : 0);
-}
+	bb_error_msg("no dhcp clients found, using static interface shutdown");
+	return static_down(ifd, exec);
 #elif ENABLE_APP_UDHCPC
-static int dhcp_down(struct interface_defn_t *ifd, execfn *exec)
-{
-	int result;
-	result = execute("kill "
+	return execute("kill "
 	               "`cat /var/run/udhcpc.%iface%.pid` 2>/dev/null", ifd, exec);
-	/* Also bring the hardware interface down since
-	   killing the dhcp client alone doesn't do it.
-	   This enables consecutive ifup->ifdown->ifup */
-	/* Sleep a bit, otherwise static_down tries to bring down interface too soon,
-	   and it may come back up because udhcpc is still shutting down */
-	usleep(100000);
-	result += static_down(ifd, exec);
-	return ((result == 3) ? 3 : 0);
-}
 #else
-static int dhcp_down(struct interface_defn_t *ifd UNUSED_PARAM,
-		execfn *exec UNUSED_PARAM)
-{
 	return 0; /* no dhcp support */
-}
 #endif
+}
 
-static int manual_up_down(struct interface_defn_t *ifd UNUSED_PARAM, execfn *exec UNUSED_PARAM)
+static int manual_up_down(struct interface_defn_t *ifd, execfn *exec)
 {
 	return 1;
 }
@@ -638,24 +582,32 @@ static const struct address_family_t addr_inet = {
 
 static char *next_word(char **buf)
 {
-	unsigned length;
+	unsigned short length;
 	char *word;
+
+	if (!buf || !*buf || !**buf) {
+		return NULL;
+	}
 
 	/* Skip over leading whitespace */
 	word = skip_whitespace(*buf);
 
-	/* Stop on EOL */
-	if (*word == '\0')
+	/* Skip over comments */
+	if (*word == '#') {
 		return NULL;
+	}
 
-	/* Find the length of this word (can't be 0) */
+	/* Find the length of this word */
 	length = strcspn(word, " \t\n");
-
-	/* Unless we are already at NUL, store NUL and advance */
-	if (word[length] != '\0')
-		word[length++] = '\0';
-
+	if (length == 0) {
+		return NULL;
+	}
 	*buf = word + length;
+	/*DBU:[dave@cray.com] if we are already at EOL dont't increment beyond it */
+	if (**buf) {
+		**buf = '\0';
+		(*buf)++;
+	}
 
 	return word;
 }
@@ -706,80 +658,58 @@ static const llist_t *find_list_string(const llist_t *list, const char *string)
 
 static struct interfaces_file_t *read_interfaces(const char *filename)
 {
-	/* Let's try to be compatible.
-	 *
-	 * "man 5 interfaces" says:
-	 * Lines starting with "#" are ignored. Note that end-of-line
-	 * comments are NOT supported, comments must be on a line of their own.
-	 * A line may be extended across multiple lines by making
-	 * the last character a backslash.
-	 *
-	 * Seen elsewhere in example config file:
-	 * A first non-blank "#" character makes the rest of the line
-	 * be ignored. Blank lines are ignored. Lines may be indented freely.
-	 * A "\" character at the very end of the line indicates the next line
-	 * should be treated as a continuation of the current one.
-	 */
 #if ENABLE_FEATURE_IFUPDOWN_MAPPING
 	struct mapping_defn_t *currmap = NULL;
 #endif
 	struct interface_defn_t *currif = NULL;
 	struct interfaces_file_t *defn;
 	FILE *f;
+	char *firstword;
 	char *buf;
-	char *first_word;
-	char *rest_of_line;
+
 	enum { NONE, IFACE, MAPPING } currently_processing = NONE;
 
-	defn = xzalloc(sizeof(*defn));
-	f = xfopen_for_read(filename);
+	defn = xzalloc(sizeof(struct interfaces_file_t));
 
-	while ((buf = xmalloc_fgetline(f)) != NULL) {
-#if ENABLE_DESKTOP
-		/* Trailing "\" concatenates lines */
-		char *p;
-		while ((p = last_char_is(buf, '\\')) != NULL) {
-			*p = '\0';
-			rest_of_line = xmalloc_fgetline(f);
-			if (!rest_of_line)
-				break;
-			p = xasprintf("%s%s", buf, rest_of_line);
+	f = xfopen(filename, "r");
+
+	while ((buf = xmalloc_getline(f)) != NULL) {
+		char *buf_ptr = buf;
+
+		firstword = next_word(&buf_ptr);
+		if (firstword == NULL) {
 			free(buf);
-			free(rest_of_line);
-			buf = p;
-		}
-#endif
-		rest_of_line = buf;
-		first_word = next_word(&rest_of_line);
-		if (!first_word || *first_word == '#') {
-			free(buf);
-			continue; /* blank/comment line */
+			continue;	/* blank line */
 		}
 
-		if (strcmp(first_word, "mapping") == 0) {
+		if (strcmp(firstword, "mapping") == 0) {
 #if ENABLE_FEATURE_IFUPDOWN_MAPPING
-			currmap = xzalloc(sizeof(*currmap));
+			currmap = xzalloc(sizeof(struct mapping_defn_t));
 
-			while ((first_word = next_word(&rest_of_line)) != NULL) {
-				currmap->match = xrealloc_vector(currmap->match, 4, currmap->n_matches);
-				currmap->match[currmap->n_matches++] = xstrdup(first_word);
+			while ((firstword = next_word(&buf_ptr)) != NULL) {
+				if (currmap->max_matches == currmap->n_matches) {
+					currmap->max_matches = currmap->max_matches * 2 + 1;
+					currmap->match = xrealloc(currmap->match, sizeof(currmap->match) * currmap->max_matches);
+				}
+
+				currmap->match[currmap->n_matches++] = xstrdup(firstword);
 			}
-			/*currmap->max_mappings = 0; - done by xzalloc */
-			/*currmap->n_mappings = 0;*/
-			/*currmap->mapping = NULL;*/
-			/*currmap->script = NULL;*/
+			currmap->max_mappings = 0;
+			currmap->n_mappings = 0;
+			currmap->mapping = NULL;
+			currmap->script = NULL;
 			{
 				struct mapping_defn_t **where = &defn->mappings;
 				while (*where != NULL) {
 					where = &(*where)->next;
 				}
 				*where = currmap;
-				/*currmap->next = NULL;*/
+				currmap->next = NULL;
 			}
 			debug_noise("Added mapping\n");
 #endif
 			currently_processing = MAPPING;
-		} else if (strcmp(first_word, "iface") == 0) {
+		} else if (strcmp(firstword, "iface") == 0) {
 			static const struct address_family_t *const addr_fams[] = {
 #if ENABLE_FEATURE_IFUPDOWN_IPV4
 				&addr_inet,
@@ -789,114 +719,143 @@ static struct interfaces_file_t *read_interfaces(const char *filename)
 #endif
 				NULL
 			};
+
 			char *iface_name;
 			char *address_family_name;
 			char *method_name;
 			llist_t *iface_list;
 
-			currif = xzalloc(sizeof(*currif));
-			iface_name = next_word(&rest_of_line);
-			address_family_name = next_word(&rest_of_line);
-			method_name = next_word(&rest_of_line);
+			currif = xzalloc(sizeof(struct interface_defn_t));
+			iface_name = next_word(&buf_ptr);
+			address_family_name = next_word(&buf_ptr);
+			method_name = next_word(&buf_ptr);
 
-			if (method_name == NULL)
-				bb_error_msg_and_die("too few parameters for line \"%s\"", buf);
+			if (buf_ptr == NULL) {
+				bb_error_msg("too few parameters for line \"%s\"", buf);
+				return NULL;
+			}
 
 			/* ship any trailing whitespace */
-			rest_of_line = skip_whitespace(rest_of_line);
+			buf_ptr = skip_whitespace(buf_ptr);
 
-			if (rest_of_line[0] != '\0' /* && rest_of_line[0] != '#' */)
-				bb_error_msg_and_die("too many parameters \"%s\"", buf);
+			if (buf_ptr[0] != '\0') {
+				bb_error_msg("too many parameters \"%s\"", buf);
+				return NULL;
+			}
 
 			currif->iface = xstrdup(iface_name);
 
 			currif->address_family = get_address_family(addr_fams, address_family_name);
-			if (!currif->address_family)
-				bb_error_msg_and_die("unknown address type \"%s\"", address_family_name);
+			if (!currif->address_family) {
+				bb_error_msg("unknown address type \"%s\"", address_family_name);
+				return NULL;
+			}
 
 			currif->method = get_method(currif->address_family, method_name);
-			if (!currif->method)
-				bb_error_msg_and_die("unknown method \"%s\"", method_name);
+			if (!currif->method) {
+				bb_error_msg("unknown method \"%s\"", method_name);
+				return NULL;
+			}
 
 			for (iface_list = defn->ifaces; iface_list; iface_list = iface_list->link) {
 				struct interface_defn_t *tmp = (struct interface_defn_t *) iface_list->data;
-				if ((strcmp(tmp->iface, currif->iface) == 0)
-				 && (tmp->address_family == currif->address_family)
-				) {
-					bb_error_msg_and_die("duplicate interface \"%s\"", tmp->iface);
+				if ((strcmp(tmp->iface, currif->iface) == 0) &&
+					(tmp->address_family == currif->address_family)) {
+					bb_error_msg("duplicate interface \"%s\"", tmp->iface);
+					return NULL;
 				}
 			}
 			llist_add_to_end(&(defn->ifaces), (char*)currif);
 
 			debug_noise("iface %s %s %s\n", currif->iface, address_family_name, method_name);
 			currently_processing = IFACE;
-		} else if (strcmp(first_word, "auto") == 0) {
-			while ((first_word = next_word(&rest_of_line)) != NULL) {
+		} else if (strcmp(firstword, "auto") == 0) {
+			while ((firstword = next_word(&buf_ptr)) != NULL) {
 
 				/* Check the interface isnt already listed */
-				if (find_list_string(defn->autointerfaces, first_word)) {
+				if (find_list_string(defn->autointerfaces, firstword)) {
 					bb_perror_msg_and_die("interface declared auto twice \"%s\"", buf);
 				}
 
 				/* Add the interface to the list */
-				llist_add_to_end(&(defn->autointerfaces), xstrdup(first_word));
-				debug_noise("\nauto %s\n", first_word);
+				llist_add_to_end(&(defn->autointerfaces), xstrdup(firstword));
+				debug_noise("\nauto %s\n", firstword);
 			}
 			currently_processing = NONE;
 		} else {
 			switch (currently_processing) {
 			case IFACE:
-				if (rest_of_line[0] == '\0')
-					bb_error_msg_and_die("option with empty value \"%s\"", buf);
-
-				if (strcmp(first_word, "up") != 0
-				 && strcmp(first_word, "down") != 0
-				 && strcmp(first_word, "pre-up") != 0
-				 && strcmp(first_word, "post-down") != 0
-				) {
+				{
 					int i;
-					for (i = 0; i < currif->n_options; i++) {
-						if (strcmp(currif->option[i].name, first_word) == 0)
-							bb_error_msg_and_die("duplicate option \"%s\"", buf);
+
+					if (strlen(buf_ptr) == 0) {
+						bb_error_msg("option with empty value \"%s\"", buf);
+						return NULL;
+					}
+
+					if (strcmp(firstword, "up") != 0
+							&& strcmp(firstword, "down") != 0
+							&& strcmp(firstword, "pre-up") != 0
+							&& strcmp(firstword, "post-down") != 0) {
+						for (i = 0; i < currif->n_options; i++) {
+							if (strcmp(currif->option[i].name, firstword) == 0) {
+								bb_error_msg("duplicate option \"%s\"", buf);
+								return NULL;
+							}
+						}
 					}
 				}
 				if (currif->n_options >= currif->max_options) {
-					currif->max_options += 10;
-					currif->option = xrealloc(currif->option,
-						sizeof(*currif->option) * currif->max_options);
+					struct variable_t *opt;
+
+					currif->max_options = currif->max_options + 10;
+					opt = xrealloc(currif->option, sizeof(*opt) * currif->max_options);
+					currif->option = opt;
 				}
-				debug_noise("\t%s=%s\n", first_word, rest_of_line);
-				currif->option[currif->n_options].name = xstrdup(first_word);
-				currif->option[currif->n_options].value = xstrdup(rest_of_line);
+				currif->option[currif->n_options].name = xstrdup(firstword);
+				currif->option[currif->n_options].value = xstrdup(buf_ptr);
+				if (!currif->option[currif->n_options].name) {
+					perror(filename);
+					return NULL;
+				}
+				if (!currif->option[currif->n_options].value) {
+					perror(filename);
+					return NULL;
+				}
+				debug_noise("\t%s=%s\n", currif->option[currif->n_options].name,
+						currif->option[currif->n_options].value);
 				currif->n_options++;
 				break;
 			case MAPPING:
 #if ENABLE_FEATURE_IFUPDOWN_MAPPING
-				if (strcmp(first_word, "script") == 0) {
-					if (currmap->script != NULL)
-						bb_error_msg_and_die("duplicate script in mapping \"%s\"", buf);
-					currmap->script = xstrdup(next_word(&rest_of_line));
-				} else if (strcmp(first_word, "map") == 0) {
-					if (currmap->n_mappings >= currmap->max_mappings) {
-						currmap->max_mappings = currmap->max_mappings * 2 + 1;
-						currmap->mapping = xrealloc(currmap->mapping,
-							sizeof(char *) * currmap->max_mappings);
+				if (strcmp(firstword, "script") == 0) {
+					if (currmap->script != NULL) {
+						bb_error_msg("duplicate script in mapping \"%s\"", buf);
+						return NULL;
+					} else {
+						currmap->script = xstrdup(next_word(&buf_ptr));
 					}
-					currmap->mapping[currmap->n_mappings] = xstrdup(next_word(&rest_of_line));
+				} else if (strcmp(firstword, "map") == 0) {
+					if (currmap->max_mappings == currmap->n_mappings) {
+						currmap->max_mappings = currmap->max_mappings * 2 + 1;
+						currmap->mapping = xrealloc(currmap->mapping, sizeof(char *) * currmap->max_mappings);
+					}
+					currmap->mapping[currmap->n_mappings] = xstrdup(next_word(&buf_ptr));
 					currmap->n_mappings++;
 				} else {
-					bb_error_msg_and_die("misplaced option \"%s\"", buf);
+					bb_error_msg("misplaced option \"%s\"", buf);
+					return NULL;
 				}
 #endif
 				break;
 			case NONE:
 			default:
-				bb_error_msg_and_die("misplaced option \"%s\"", buf);
+				bb_error_msg("misplaced option \"%s\"", buf);
+				return NULL;
 			}
 		}
 		free(buf);
-	} /* while (fgets) */
-
+	}
 	if (ferror(f) != 0) {
 		/* ferror does NOT set errno! */
 		bb_error_msg_and_die("%s: I/O error", filename);
@@ -975,15 +934,15 @@ static int doit(char *str)
 		int status;
 
 		fflush(NULL);
-		child = vfork();
+		child = fork();
 		switch (child) {
 		case -1: /* failure */
 			return 0;
 		case 0: /* child */
 			execle(DEFAULT_SHELL, DEFAULT_SHELL, "-c", str, NULL, my_environ);
-			_exit(127);
+			exit(127);
 		}
-		safe_waitpid(child, &status, 0);
+		waitpid(child, &status, 0);
 		if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
 			return 0;
 		}
@@ -1034,39 +993,60 @@ static int iface_down(struct interface_defn_t *iface)
 }
 
 #if ENABLE_FEATURE_IFUPDOWN_MAPPING
-static int popen2(FILE **in, FILE **out, char *command, char *param)
+static int popen2(FILE **in, FILE **out, char *command, ...)
 {
-	char *argv[3] = { command, param, NULL };
-	struct fd_pair infd, outfd;
+	va_list ap;
+	char *argv[11] = { command };
+	int argc;
+	int infd[2], outfd[2];
 	pid_t pid;
 
-	xpiped_pair(infd);
-	xpiped_pair(outfd);
+	argc = 1;
+	va_start(ap, command);
+	while ((argc < 10) && (argv[argc] = va_arg(ap, char *))) {
+		argc++;
+	}
+	argv[argc] = NULL;	/* make sure */
+	va_end(ap);
+
+	if (pipe(infd) != 0) {
+		return 0;
+	}
+
+	if (pipe(outfd) != 0) {
+		close(infd[0]);
+		close(infd[1]);
+		return 0;
+	}
 
 	fflush(NULL);
-	pid = vfork();
-
-	switch (pid) {
-	case -1:  /* failure */
-		bb_perror_msg_and_die("vfork");
-	case 0:  /* child */
-		/* NB: close _first_, then move fds! */
-		close(infd.wr);
-		close(outfd.rd);
-		xmove_fd(infd.rd, 0);
-		xmove_fd(outfd.wr, 1);
+	switch (pid = fork()) {
+	case -1:			/* failure */
+		close(infd[0]);
+		close(infd[1]);
+		close(outfd[0]);
+		close(outfd[1]);
+		return 0;
+	case 0:			/* child */
+		dup2(infd[0], 0);
+		dup2(outfd[1], 1);
+		close(infd[0]);
+		close(infd[1]);
+		close(outfd[0]);
+		close(outfd[1]);
 		BB_EXECVP(command, argv);
-		_exit(127);
+		exit(127);
+	default:			/* parent */
+		*in = fdopen(infd[1], "w");
+		*out = fdopen(outfd[0], "r");
+		close(infd[0]);
+		close(outfd[1]);
+		return pid;
 	}
-	/* parent */
-	close(infd.rd);
-	close(outfd.wr);
-	*in = fdopen(infd.wr, "w");
-	*out = fdopen(outfd.rd, "r");
-	return pid;
+	/* unreached */
 }
 
-static char *run_mapping(char *physical, struct mapping_defn_t *map)
+static char *run_mapping(char *physical, struct mapping_defn_t * map)
 {
 	FILE *in, *out;
 	int i, status;
@@ -1074,23 +1054,27 @@ static char *run_mapping(char *physical, struct mapping_defn_t *map)
 
 	char *logical = xstrdup(physical);
 
-	/* Run the mapping script. Never fails. */
-	pid = popen2(&in, &out, map->script, physical);
+	/* Run the mapping script. */
+	pid = popen2(&in, &out, map->script, physical, NULL);
+
+	/* popen2() returns 0 on failure. */
+	if (pid == 0)
+		return logical;
 
 	/* Write mappings to stdin of mapping script. */
 	for (i = 0; i < map->n_mappings; i++) {
 		fprintf(in, "%s\n", map->mapping[i]);
 	}
 	fclose(in);
-	safe_waitpid(pid, &status, 0);
+	waitpid(pid, &status, 0);
 
 	if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
 		/* If the mapping script exited successfully, try to
 		 * grab a line of output and use that as the name of the
 		 * logical interface. */
-		char *new_logical = xmalloc_fgetline(out);
+		char *new_logical = xmalloc(MAX_INTERFACE_LENGTH);
 
-		if (new_logical) {
+		if (fgets(new_logical, MAX_INTERFACE_LENGTH, out)) {
 			/* If we are able to read a line of output from the script,
 			 * remove any trailing whitespace and use this value
 			 * as the name of the logical interface. */
@@ -1101,6 +1085,10 @@ static char *run_mapping(char *physical, struct mapping_defn_t *map)
 
 			free(logical);
 			logical = new_logical;
+		} else {
+			/* If we are UNABLE to read a line of output, discard our
+			 * freshly allocated memory. */
+			free(new_logical);
 		}
 	}
 
@@ -1112,13 +1100,12 @@ static char *run_mapping(char *physical, struct mapping_defn_t *map)
 
 static llist_t *find_iface_state(llist_t *state_list, const char *iface)
 {
-	unsigned iface_len = strlen(iface);
+	unsigned short iface_len = strlen(iface);
 	llist_t *search = state_list;
 
 	while (search) {
 		if ((strncmp(search->data, iface, iface_len) == 0)
-		 && (search->data[iface_len] == '=')
-		) {
+		 && (search->data[iface_len] == '=')) {
 			return search;
 		}
 		search = search->link;
@@ -1130,7 +1117,7 @@ static llist_t *find_iface_state(llist_t *state_list, const char *iface)
 static llist_t *read_iface_state(void)
 {
 	llist_t *state_list = NULL;
-	FILE *state_fp = fopen_for_read(CONFIG_IFUPDOWN_IFSTATE_PATH);
+	FILE *state_fp = fopen(CONFIG_IFUPDOWN_IFSTATE_PATH, "r");
 
 	if (state_fp) {
 		char *start, *end_ptr;
@@ -1149,7 +1136,7 @@ static llist_t *read_iface_state(void)
 int ifupdown_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int ifupdown_main(int argc, char **argv)
 {
-	int (*cmds)(struct interface_defn_t *);
+	int (*cmds)(struct interface_defn_t *) = NULL;
 	struct interfaces_file_t *defn;
 	llist_t *target_list = NULL;
 	const char *interfaces = "/etc/network/interfaces";
@@ -1172,6 +1159,10 @@ int ifupdown_main(int argc, char **argv)
 	defn = read_interfaces(interfaces);
 	debug_noise("\ndone reading %s\n\n", interfaces);
 
+	if (!defn) {
+		return EXIT_FAILURE;
+	}
+
 	startup_PATH = getenv("PATH");
 	if (!startup_PATH) startup_PATH = "";
 
@@ -1190,7 +1181,7 @@ int ifupdown_main(int argc, char **argv)
 		char *liface;
 		char *pch;
 		bool okay = 0;
-		int cmds_ret;
+		unsigned cmds_ret;
 
 		iface = xstrdup(target_list->data);
 		target_list = target_list->link;
@@ -1296,7 +1287,7 @@ int ifupdown_main(int argc, char **argv)
 			}
 
 			/* Actually write the new state */
-			state_fp = xfopen_for_write(CONFIG_IFUPDOWN_IFSTATE_PATH);
+			state_fp = xfopen(CONFIG_IFUPDOWN_IFSTATE_PATH, "w");
 			state = state_list;
 			while (state) {
 				if (state->data) {

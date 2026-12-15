@@ -35,5 +35,5 @@ char	**argv;
 	}
 
 	putchar('\n');
-	exit(EXIT_SUCCESS);
+	exit(0);
 }

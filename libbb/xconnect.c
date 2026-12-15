@@ -7,33 +7,18 @@
  */
 
 #include <netinet/in.h>
-#include <net/if.h>
 #include "libbb.h"
 
-void FAST_FUNC setsockopt_reuseaddr(int fd)
+void setsockopt_reuseaddr(int fd)
 {
 	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &const_int_1, sizeof(const_int_1));
 }
-int FAST_FUNC setsockopt_broadcast(int fd)
+int setsockopt_broadcast(int fd)
 {
 	return setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &const_int_1, sizeof(const_int_1));
 }
-int FAST_FUNC setsockopt_bindtodevice(int fd, const char *iface)
-{
-	int r;
-	struct ifreq ifr;
-	strncpy(ifr.ifr_name, iface, IFNAMSIZ);
-	/* Actually, ifr_name is at offset 0, and in practice
-	 * just giving char[IFNAMSIZ] instead of struct ifreq works too.
-	 * But just in case it's not true on some obscure arch... */
-	r = setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, &ifr, sizeof(ifr));
-	if (r)
-		bb_perror_msg("can't bind to interface %s", iface);
-	return r;
-}
 
-
-void FAST_FUNC xconnect(int s, const struct sockaddr *s_addr, socklen_t addrlen)
+void xconnect(int s, const struct sockaddr *s_addr, socklen_t addrlen)
 {
 	if (connect(s, s_addr, addrlen) < 0) {
 		if (ENABLE_FEATURE_CLEAN_UP)
@@ -50,7 +35,7 @@ void FAST_FUNC xconnect(int s, const struct sockaddr *s_addr, socklen_t addrlen)
  * If "port" is a number use it as the port.
  * If "port" is a name it is looked up in /etc/services, if it isnt found return
  * default_port */
-unsigned FAST_FUNC bb_lookup_port(const char *port, const char *protocol, unsigned default_port)
+unsigned bb_lookup_port(const char *port, const char *protocol, unsigned default_port)
 {
 	unsigned port_nr = default_port;
 	if (port) {
@@ -75,7 +60,7 @@ unsigned FAST_FUNC bb_lookup_port(const char *port, const char *protocol, unsign
 /* "Old" networking API - only IPv4 */
 
 /*
-void FAST_FUNC bb_lookup_host(struct sockaddr_in *s_in, const char *host)
+void bb_lookup_host(struct sockaddr_in *s_in, const char *host)
 {
 	struct hostent *he;
 
@@ -86,7 +71,7 @@ void FAST_FUNC bb_lookup_host(struct sockaddr_in *s_in, const char *host)
 }
 
 
-int FAST_FUNC xconnect_tcp_v4(struct sockaddr_in *s_addr)
+int xconnect_tcp_v4(struct sockaddr_in *s_addr)
 {
 	int s = xsocket(AF_INET, SOCK_STREAM, 0);
 	xconnect(s, (struct sockaddr*) s_addr, sizeof(*s_addr));
@@ -97,7 +82,7 @@ int FAST_FUNC xconnect_tcp_v4(struct sockaddr_in *s_addr)
 /* "New" networking API */
 
 
-int FAST_FUNC get_nport(const struct sockaddr *sa)
+int get_nport(const struct sockaddr *sa)
 {
 #if ENABLE_FEATURE_IPV6
 	if (sa->sa_family == AF_INET6) {
@@ -111,16 +96,16 @@ int FAST_FUNC get_nport(const struct sockaddr *sa)
 	return -1;
 }
 
-void FAST_FUNC set_nport(len_and_sockaddr *lsa, unsigned port)
+void set_nport(len_and_sockaddr *lsa, unsigned port)
 {
 #if ENABLE_FEATURE_IPV6
-	if (lsa->u.sa.sa_family == AF_INET6) {
-		lsa->u.sin6.sin6_port = port;
+	if (lsa->sa.sa_family == AF_INET6) {
+		lsa->sin6.sin6_port = port;
 		return;
 	}
 #endif
-	if (lsa->u.sa.sa_family == AF_INET) {
-		lsa->u.sin.sin_port = port;
+	if (lsa->sa.sa_family == AF_INET) {
+		lsa->sin.sin_port = port;
 		return;
 	}
 	/* What? UNIX socket? IPX?? :) */
@@ -140,22 +125,17 @@ USE_FEATURE_IPV6(sa_family_t af,)
 	int rc;
 	len_and_sockaddr *r = NULL;
 	struct addrinfo *result = NULL;
-	struct addrinfo *used_res;
 	const char *org_host = host; /* only for error msg */
 	const char *cp;
 	struct addrinfo hint;
 
 	/* Ugly parsing of host:addr */
 	if (ENABLE_FEATURE_IPV6 && host[0] == '[') {
-		/* Even uglier parsing of [xx]:nn */
 		host++;
 		cp = strchr(host, ']');
-		if (!cp || cp[1] != ':') { /* Malformed: must have [xx]:nn */
-			bb_error_msg("bad address '%s'", org_host);
-			if (ai_flags & DIE_ON_ERROR)
-				xfunc_die();
-			return NULL;
-		}
+		if (!cp || cp[1] != ':') /* Malformed: must have [xx]:nn */
+			bb_error_msg_and_die("bad address '%s'", org_host);
+			//return r; /* return NULL */
 	} else {
 		cp = strrchr(host, ':');
 		if (ENABLE_FEATURE_IPV6 && cp && strchr(host, ':') != cp) {
@@ -163,19 +143,13 @@ USE_FEATURE_IPV6(sa_family_t af,)
 			cp = NULL; /* it's not a port spec */
 		}
 	}
-	if (cp) { /* points to ":" or "]:" */
+	if (cp) {
 		int sz = cp - host + 1;
 		host = safe_strncpy(alloca(sz), host, sz);
 		if (ENABLE_FEATURE_IPV6 && *cp != ':')
 			cp++; /* skip ']' */
 		cp++; /* skip ':' */
-		port = bb_strtou(cp, NULL, 10);
-		if (errno || (unsigned)port > 0xffff) {
-			bb_error_msg("bad port spec '%s'", org_host);
-			if (ai_flags & DIE_ON_ERROR)
-				xfunc_die();
-			return NULL;
-		}
+		port = xatou16(cp);
 	}
 
 	memset(&hint, 0 , sizeof(hint));
@@ -195,21 +169,9 @@ USE_FEATURE_IPV6(sa_family_t af,)
 			xfunc_die();
 		goto ret;
 	}
-	used_res = result;
-#if ENABLE_FEATURE_PREFER_IPV4_ADDRESS
-	while (1) {
-		if (used_res->ai_family == AF_INET)
-			break;
-		used_res = used_res->ai_next;
-		if (!used_res) {
-			used_res = result;
-			break;
-		}
-	}
-#endif
-	r = xmalloc(offsetof(len_and_sockaddr, u.sa) + used_res->ai_addrlen);
-	r->len = used_res->ai_addrlen;
-	memcpy(&r->u.sa, used_res->ai_addr, used_res->ai_addrlen);
+	r = xmalloc(offsetof(len_and_sockaddr, sa) + result->ai_addrlen);
+	r->len = result->ai_addrlen;
+	memcpy(&r->sa, result->ai_addr, result->ai_addrlen);
 	set_nport(r, htons(port));
  ret:
 	freeaddrinfo(result);
@@ -220,34 +182,33 @@ USE_FEATURE_IPV6(sa_family_t af,)
 #endif
 
 #if ENABLE_FEATURE_IPV6
-len_and_sockaddr* FAST_FUNC host_and_af2sockaddr(const char *host, int port, sa_family_t af)
+len_and_sockaddr* host_and_af2sockaddr(const char *host, int port, sa_family_t af)
 {
 	return str2sockaddr(host, port, af, 0);
 }
 
-len_and_sockaddr* FAST_FUNC xhost_and_af2sockaddr(const char *host, int port, sa_family_t af)
+len_and_sockaddr* xhost_and_af2sockaddr(const char *host, int port, sa_family_t af)
 {
 	return str2sockaddr(host, port, af, DIE_ON_ERROR);
 }
 #endif
 
-len_and_sockaddr* FAST_FUNC host2sockaddr(const char *host, int port)
+len_and_sockaddr* host2sockaddr(const char *host, int port)
 {
 	return str2sockaddr(host, port, AF_UNSPEC, 0);
 }
 
-len_and_sockaddr* FAST_FUNC xhost2sockaddr(const char *host, int port)
+len_and_sockaddr* xhost2sockaddr(const char *host, int port)
 {
 	return str2sockaddr(host, port, AF_UNSPEC, DIE_ON_ERROR);
 }
 
-len_and_sockaddr* FAST_FUNC xdotted2sockaddr(const char *host, int port)
+len_and_sockaddr* xdotted2sockaddr(const char *host, int port)
 {
 	return str2sockaddr(host, port, AF_UNSPEC, AI_NUMERICHOST | DIE_ON_ERROR);
 }
 
-#undef xsocket_type
-int FAST_FUNC xsocket_type(len_and_sockaddr **lsap, USE_FEATURE_IPV6(int family,) int sock_type)
+int xsocket_type(len_and_sockaddr **lsap, USE_FEATURE_IPV6(int family,) int sock_type)
 {
 	SKIP_FEATURE_IPV6(enum { family = AF_INET };)
 	len_and_sockaddr *lsa;
@@ -272,14 +233,14 @@ int FAST_FUNC xsocket_type(len_and_sockaddr **lsap, USE_FEATURE_IPV6(int family,
 		len = sizeof(struct sockaddr_in6);
 	}
 #endif
-	lsa = xzalloc(offsetof(len_and_sockaddr, u.sa) + len);
+	lsa = xzalloc(offsetof(len_and_sockaddr, sa) + len);
 	lsa->len = len;
-	lsa->u.sa.sa_family = family;
+	lsa->sa.sa_family = family;
 	*lsap = lsa;
 	return fd;
 }
 
-int FAST_FUNC xsocket_stream(len_and_sockaddr **lsap)
+int xsocket_stream(len_and_sockaddr **lsap)
 {
 	return xsocket_type(lsap, USE_FEATURE_IPV6(AF_UNSPEC,) SOCK_STREAM);
 }
@@ -292,52 +253,52 @@ static int create_and_bind_or_die(const char *bindaddr, int port, int sock_type)
 	if (bindaddr && bindaddr[0]) {
 		lsa = xdotted2sockaddr(bindaddr, port);
 		/* user specified bind addr dictates family */
-		fd = xsocket(lsa->u.sa.sa_family, sock_type, 0);
+		fd = xsocket(lsa->sa.sa_family, sock_type, 0);
 	} else {
 		fd = xsocket_type(&lsa, USE_FEATURE_IPV6(AF_UNSPEC,) sock_type);
 		set_nport(lsa, htons(port));
 	}
 	setsockopt_reuseaddr(fd);
-	xbind(fd, &lsa->u.sa, lsa->len);
+	xbind(fd, &lsa->sa, lsa->len);
 	free(lsa);
 	return fd;
 }
 
-int FAST_FUNC create_and_bind_stream_or_die(const char *bindaddr, int port)
+int create_and_bind_stream_or_die(const char *bindaddr, int port)
 {
 	return create_and_bind_or_die(bindaddr, port, SOCK_STREAM);
 }
 
-int FAST_FUNC create_and_bind_dgram_or_die(const char *bindaddr, int port)
+int create_and_bind_dgram_or_die(const char *bindaddr, int port)
 {
 	return create_and_bind_or_die(bindaddr, port, SOCK_DGRAM);
 }
 
 
-int FAST_FUNC create_and_connect_stream_or_die(const char *peer, int port)
+int create_and_connect_stream_or_die(const char *peer, int port)
 {
 	int fd;
 	len_and_sockaddr *lsa;
 
 	lsa = xhost2sockaddr(peer, port);
-	fd = xsocket(lsa->u.sa.sa_family, SOCK_STREAM, 0);
+	fd = xsocket(lsa->sa.sa_family, SOCK_STREAM, 0);
 	setsockopt_reuseaddr(fd);
-	xconnect(fd, &lsa->u.sa, lsa->len);
+	xconnect(fd, &lsa->sa, lsa->len);
 	free(lsa);
 	return fd;
 }
 
-int FAST_FUNC xconnect_stream(const len_and_sockaddr *lsa)
+int xconnect_stream(const len_and_sockaddr *lsa)
 {
-	int fd = xsocket(lsa->u.sa.sa_family, SOCK_STREAM, 0);
-	xconnect(fd, &lsa->u.sa, lsa->len);
+	int fd = xsocket(lsa->sa.sa_family, SOCK_STREAM, 0);
+	xconnect(fd, &lsa->sa, lsa->len);
 	return fd;
 }
 
 /* We hijack this constant to mean something else */
 /* It doesn't hurt because we will add this bit anyway */
 #define IGNORE_PORT NI_NUMERICSERV
-static char* FAST_FUNC sockaddr2str(const struct sockaddr *sa, int flags)
+static char* sockaddr2str(const struct sockaddr *sa, int flags)
 {
 	char host[128];
 	char serv[16];
@@ -376,26 +337,26 @@ static char* FAST_FUNC sockaddr2str(const struct sockaddr *sa, int flags)
 	/*return xstrdup(host);*/
 }
 
-char* FAST_FUNC xmalloc_sockaddr2host(const struct sockaddr *sa)
+char* xmalloc_sockaddr2host(const struct sockaddr *sa)
 {
 	return sockaddr2str(sa, 0);
 }
 
-char* FAST_FUNC xmalloc_sockaddr2host_noport(const struct sockaddr *sa)
+char* xmalloc_sockaddr2host_noport(const struct sockaddr *sa)
 {
 	return sockaddr2str(sa, IGNORE_PORT);
 }
 
-char* FAST_FUNC xmalloc_sockaddr2hostonly_noport(const struct sockaddr *sa)
+char* xmalloc_sockaddr2hostonly_noport(const struct sockaddr *sa)
 {
 	return sockaddr2str(sa, NI_NAMEREQD | IGNORE_PORT);
 }
-char* FAST_FUNC xmalloc_sockaddr2dotted(const struct sockaddr *sa)
+char* xmalloc_sockaddr2dotted(const struct sockaddr *sa)
 {
 	return sockaddr2str(sa, NI_NUMERICHOST);
 }
 
-char* FAST_FUNC xmalloc_sockaddr2dotted_noport(const struct sockaddr *sa)
+char* xmalloc_sockaddr2dotted_noport(const struct sockaddr *sa)
 {
 	return sockaddr2str(sa, NI_NUMERICHOST | IGNORE_PORT);
 }

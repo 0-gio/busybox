@@ -45,7 +45,7 @@ static char* bb_getug(char *buffer, int bufsize, char *idname, long id, char pre
  * bb_getXXXid(NULL, -1, id) - return user/group name or exit
  */
 /* gets a username given a uid */
-char* FAST_FUNC bb_getpwuid(char *name, int bufsize, long uid)
+char* bb_getpwuid(char *name, int bufsize, long uid)
 {
 	struct passwd *myuser = getpwuid(uid);
 
@@ -54,7 +54,7 @@ char* FAST_FUNC bb_getpwuid(char *name, int bufsize, long uid)
 			uid, 'u');
 }
 /* gets a groupname given a gid */
-char* FAST_FUNC bb_getgrgid(char *group, int bufsize, long gid)
+char* bb_getgrgid(char *group, int bufsize, long gid)
 {
 	struct group *mygroup = getgrgid(gid);
 
@@ -64,7 +64,7 @@ char* FAST_FUNC bb_getgrgid(char *group, int bufsize, long gid)
 }
 
 /* returns a gid given a group name */
-long FAST_FUNC xgroup2gid(const char *name)
+long xgroup2gid(const char *name)
 {
 	struct group *mygroup;
 
@@ -76,19 +76,19 @@ long FAST_FUNC xgroup2gid(const char *name)
 }
 
 /* returns a uid given a username */
-long FAST_FUNC xuname2uid(const char *name)
+long xuname2uid(const char *name)
 {
 	struct passwd *myuser;
 
 	myuser = getpwnam(name);
 	if (myuser == NULL)
-		bb_error_msg_and_die("unknown user %s", name);
+		bb_error_msg_and_die("unknown user name: %s", name);
 
 	return myuser->pw_uid;
 }
 
-unsigned long FAST_FUNC get_ug_id(const char *s,
-		long FAST_FUNC (*xname2id)(const char *))
+unsigned long get_ug_id(const char *s,
+		long (*xname2id)(const char *))
 {
 	unsigned long r;
 

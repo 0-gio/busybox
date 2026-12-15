@@ -14,7 +14,7 @@
    If argument is not NULL (previous usage allocate memory), call free()
 */
 
-char* FAST_FUNC
+char *
 xrealloc_getcwd_or_warn(char *cwd)
 {
 #define PATH_INCR 64

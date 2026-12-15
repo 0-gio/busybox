@@ -9,12 +9,13 @@
  */
 
 #include "libbb.h"
+extern char **environ;
 
 int printenv_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int printenv_main(int argc UNUSED_PARAM, char **argv)
+int printenv_main(int argc, char **argv)
 {
 	/* no variables specified, show whole env */
-	if (!argv[1]) {
+	if (argc == 1) {
 		int e = 0;
 		while (environ[e])
 			puts(environ[e++]);
@@ -29,5 +30,5 @@ int printenv_main(int argc UNUSED_PARAM, char **argv)
 		}
 	}
 
-	fflush_stdout_and_exit(EXIT_SUCCESS);
+	fflush_stdout_and_exit(0);
 }

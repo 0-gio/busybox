@@ -18,116 +18,100 @@
  */
 
 #include "libbb.h"
-#include <syslog.h>
+#include <sys/syslog.h>
 #include <sys/klog.h>
 
-static void klogd_signal(int sig)
+static void klogd_signal(int sig ATTRIBUTE_UNUSED)
 {
-	/* FYI: cmd 7 is equivalent to setting console_loglevel to 7
-	 * via klogctl(8, NULL, 7). */
-	klogctl(7, NULL, 0); /* "7 -- Enable printk's to console" */
-	klogctl(0, NULL, 0); /* "0 -- Close the log. Currently a NOP" */
-	syslog(LOG_NOTICE, "klogd: exiting");
-	kill_myself_with_sig(sig);
+	klogctl(7, NULL, 0);
+	klogctl(0, 0, 0);
+	syslog(LOG_NOTICE, "Kernel log daemon exiting");
+	exit(EXIT_SUCCESS);
 }
 
+#define OPT_LEVEL        1
+#define OPT_FOREGROUND   2
+
+#define KLOGD_LOGBUF_SIZE BUFSIZ
 #define log_buffer bb_common_bufsiz1
-enum {
-	KLOGD_LOGBUF_SIZE = sizeof(log_buffer),
-	OPT_LEVEL      = (1 << 0),
-	OPT_FOREGROUND = (1 << 1),
-};
 
 int klogd_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int klogd_main(int argc UNUSED_PARAM, char **argv)
+int klogd_main(int argc, char **argv)
 {
-	int i = 0;
+	int i = i; /* silence gcc */
 	char *start;
-	int opt;
-	int used = 0;
 
-	opt = getopt32(argv, "c:n", &start);
-	if (opt & OPT_LEVEL) {
+	/* do normal option parsing */
+	getopt32(argv, "c:n", &start);
+
+	if (option_mask32 & OPT_LEVEL) {
 		/* Valid levels are between 1 and 8 */
-		i = xatou_range(start, 1, 8);
+		i = xatoul_range(start, 1, 8);
 	}
-	if (!(opt & OPT_FOREGROUND)) {
+
+	if (!(option_mask32 & OPT_FOREGROUND)) {
 		bb_daemonize_or_rexec(DAEMON_CHDIR_ROOT, argv);
 	}
 
 	openlog("kernel", 0, LOG_KERN);
 
-	bb_signals(0
-		+ (1 << SIGINT)
-		+ (1 << SIGTERM)
-		, klogd_signal);
+	/* Set up sig handlers */
+	signal(SIGINT, klogd_signal);
+	signal(SIGKILL, klogd_signal);
+	signal(SIGTERM, klogd_signal);
 	signal(SIGHUP, SIG_IGN);
 
-	/* "Open the log. Currently a NOP" */
+	/* "Open the log. Currently a NOP." */
 	klogctl(1, NULL, 0);
 
-	/* "printk() prints a message on the console only if it has a loglevel
-	 * less than console_loglevel". Here we set console_loglevel = i. */
-	if (i)
+	/* Set level of kernel console messaging. */
+	if (option_mask32 & OPT_LEVEL)
 		klogctl(8, NULL, i);
 
 	syslog(LOG_NOTICE, "klogd started: %s", bb_banner);
 
+	/* Note: this code does not detect incomplete messages
+	 * (messages not ending with '\n' or just when kernel
+	 * generates too many messages for us to keep up)
+	 * and will split them in two separate lines */
 	while (1) {
 		int n;
 		int priority;
 
-		/* "2 -- Read from the log." */
-		n = klogctl(2, log_buffer + used, KLOGD_LOGBUF_SIZE-1 - used);
+		n = klogctl(2, log_buffer, KLOGD_LOGBUF_SIZE - 1);
 		if (n < 0) {
 			if (errno == EINTR)
 				continue;
-			syslog(LOG_ERR, "klogd: error %d in klogctl(2): %m",
+			syslog(LOG_ERR, "klogd: error from klogctl(2): %d - %m",
 					errno);
 			break;
 		}
-		log_buffer[used + n] = '\0';
-
-		/* klogctl buffer parsing modelled after code in dmesg.c */
-		start = &log_buffer[0];
-
-		/* Process each newline-terminated line in the buffer */
-		while (1) {
-			char *newline = strchr(start, '\n');
-
-			if (!newline) {
-				/* This line is incomplete... */
-				if (start != log_buffer) {
-					/* move it to the front of the buffer */
-					overlapping_strcpy(log_buffer, start);
-					/* don't log it yet */
-					used = strlen(log_buffer);
-					break;
-				}
-				/* ...but buffer is full, so log it anyway */
-				used = 0;
-			} else {
-				*newline++ = '\0';
-			}
-
-			/* Extract the priority */
+		log_buffer[n] = '\n';
+		i = 0;
+		while (i < n) {
 			priority = LOG_INFO;
-			if (*start == '<') {
-				start++;
-				if (*start) {
-					/* kernel never generates multi-digit prios */
-					priority = (*start - '0');
-					start++;
+			start = &log_buffer[i];
+			if (log_buffer[i] == '<') {
+				i++;
+				// kernel never ganerates multi-digit prios
+				//priority = 0;
+				//while (log_buffer[i] >= '0' && log_buffer[i] <= '9') {
+				//	priority = priority * 10 + (log_buffer[i] - '0');
+				//	i++;
+				//}
+				if (isdigit(log_buffer[i])) {
+					priority = (log_buffer[i] - '0');
+					i++;
 				}
-				if (*start == '>') {
-					start++;
-				}
+				if (log_buffer[i] == '>')
+					i++;
+				start = &log_buffer[i];
 			}
-			if (*start)
-				syslog(priority, "%s", start);
-			if (!newline)
-				break;
-			start = newline;
+			while (log_buffer[i] != '\n')
+				i++;
+			log_buffer[i] = '\0';
+			syslog(priority, "%s", start);
+			i++;
 		}
 	}
 

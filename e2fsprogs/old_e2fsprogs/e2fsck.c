@@ -192,10 +192,10 @@ struct buffer_head {
 #define K_DEV_FS        1
 #define K_DEV_JOURNAL   2
 
-#define lock_buffer(bh) do {} while (0)
-#define unlock_buffer(bh) do {} while (0)
+#define lock_buffer(bh) do {} while(0)
+#define unlock_buffer(bh) do {} while(0)
 #define buffer_req(bh) 1
-#define do_readahead(journal, start) do {} while (0)
+#define do_readahead(journal, start) do {} while(0)
 
 static e2fsck_t e2fsck_global_ctx;  /* Try your very best not to use this! */
 
@@ -10014,7 +10014,7 @@ static int do_one_pass(journal_t *journal,
 		 * all of the sequence number checks.  What are we going
 		 * to do with it?  That depends on the pass... */
 
-		switch (blocktype) {
+		switch(blocktype) {
 		case JFS_DESCRIPTOR_BLOCK:
 			/* If it is a valid descriptor block, replay it
 			 * in pass REPLAY; otherwise, just skip over the
@@ -11158,7 +11158,7 @@ int journal_init_revoke(journal_t *journal, int hash_size)
 
 	shift = 0;
 	tmp = hash_size;
-	while ((tmp >>= 1UL) != 0UL)
+	while((tmp >>= 1UL) != 0UL)
 		shift++;
 	journal->j_revoke->hash_shift = shift;
 
@@ -12251,7 +12251,7 @@ static int read_a_char(void)
 	int     r;
 	int     fail = 0;
 
-	while (1) {
+	while(1) {
 		if (e2fsck_global_ctx &&
 		    (e2fsck_global_ctx->flags & E2F_FLAG_CANCEL)) {
 			return 3;
@@ -12281,7 +12281,7 @@ static int ask_yn(const char * string, int def)
 	tmp.c_lflag &= ~(ICANON | ECHO);
 	tmp.c_cc[VMIN] = 1;
 	tmp.c_cc[VTIME] = 0;
-	tcsetattr_stdin_TCSANOW(&tmp);
+	tcsetattr (0, TCSANOW, &tmp);
 #endif
 
 	if (def == 1)
@@ -12297,7 +12297,7 @@ static int ask_yn(const char * string, int def)
 			break;
 		if (c == 3) {
 #ifdef HAVE_TERMIOS_H
-			tcsetattr_stdin_TCSANOW(&termios);
+			tcsetattr (0, TCSANOW, &termios);
 #endif
 			if (e2fsck_global_ctx &&
 			    e2fsck_global_ctx->flags & E2F_FLAG_SETJMP_OK) {
@@ -12323,7 +12323,7 @@ static int ask_yn(const char * string, int def)
 	else
 		puts ("no\n");
 #ifdef HAVE_TERMIOS_H
-	tcsetattr_stdin_TCSANOW(&termios);
+	tcsetattr (0, TCSANOW, &termios);
 #endif
 	return def;
 }
@@ -12672,7 +12672,7 @@ static int is_on_batt(void)
 	unsigned int    acflag;
 	struct dirent*  de;
 
-	f = fopen_for_read("/proc/apm");
+	f = fopen("/proc/apm", "r");
 	if (f) {
 		if (fscanf(f, "%s %s %s %x", tmp, tmp, tmp, &acflag) != 4)
 			acflag = 1;
@@ -12686,7 +12686,7 @@ static int is_on_batt(void)
 				continue;
 			snprintf(fname, 80, "/proc/acpi/ac_adapter/%s/state",
 				 de->d_name);
-			f = fopen_for_read(fname);
+			f = fopen(fname, "r");
 			if (!f)
 				continue;
 			if (fscanf(f, "%s %s", tmp2, tmp) != 2)

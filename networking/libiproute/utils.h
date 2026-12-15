@@ -6,11 +6,7 @@
 #include "ll_map.h"
 #include "rtm_map.h"
 
-#if __GNUC_PREREQ(4,1)
-# pragma GCC visibility push(hidden)
-#endif
-
-extern family_t preferred_family;
+extern int preferred_family;
 extern smallint show_stats;    /* UNUSED */
 extern smallint show_details;  /* UNUSED */
 extern smallint show_raw;      /* UNUSED */
@@ -28,18 +24,17 @@ extern char _SL_;
 #define SPRINT_BSIZE 64
 #define SPRINT_BUF(x)	char x[SPRINT_BSIZE]
 
-extern void incomplete_command(void) NORETURN;
+extern void incomplete_command(void) ATTRIBUTE_NORETURN;
 
-#define NEXT_ARG() do { if (!*++argv) incomplete_command(); } while (0)
+#define NEXT_ARG() do { argv++; if (--argc <= 0) incomplete_command(); } while (0)
 
-typedef struct {
+typedef struct
+{
 	uint8_t family;
 	uint8_t bytelen;
 	int16_t bitlen;
 	uint32_t data[4];
 } inet_prefix;
-
-#define PREFIXLEN_SPECIFIED 1
 
 #define DN_MAXADDL 20
 #ifndef AF_DECnet
@@ -47,8 +42,8 @@ typedef struct {
 #endif
 
 struct dn_naddr {
-	unsigned short a_len;
-	unsigned char  a_addr[DN_MAXADDL];
+	unsigned short          a_len;
+	unsigned char a_addr[DN_MAXADDL];
 };
 
 #define IPX_NODE_LEN 6
@@ -78,9 +73,9 @@ extern int get_s8(int8_t *val, char *arg, int base);
 extern const char *format_host(int af, int len, void *addr, char *buf, int buflen);
 extern const char *rt_addr_n2a(int af, int len, void *addr, char *buf, int buflen);
 
-void invarg(const char *, const char *) NORETURN;
-void duparg(const char *, const char *) NORETURN;
-void duparg2(const char *, const char *) NORETURN;
+void invarg(const char *, const char *) ATTRIBUTE_NORETURN;
+void duparg(const char *, const char *) ATTRIBUTE_NORETURN;
+void duparg2(const char *, const char *) ATTRIBUTE_NORETURN;
 int inet_addr_match(inet_prefix *a, inet_prefix *b, int bits);
 
 const char *dnet_ntop(int af, const void *addr, char *str, size_t len);
@@ -88,9 +83,5 @@ int dnet_pton(int af, const char *src, void *addr);
 
 const char *ipx_ntop(int af, const void *addr, char *str, size_t len);
 int ipx_pton(int af, const char *src, void *addr);
-
-#if __GNUC_PREREQ(4,1)
-# pragma GCC visibility pop
-#endif
 
 #endif /* __UTILS_H__ */

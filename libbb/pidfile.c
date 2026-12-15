@@ -13,7 +13,7 @@
 
 smallint wrote_pidfile;
 
-void FAST_FUNC write_pidfile(const char *path)
+void write_pidfile(const char *path)
 {
 	int pid_fd;
 	char *end;

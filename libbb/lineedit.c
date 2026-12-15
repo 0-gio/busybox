@@ -15,23 +15,17 @@
  */
 
 /*
- * Usage and known bugs:
- * Terminal key codes are not extensive, and more will probably
- * need to be added. This version was created on Debian GNU/Linux 2.x.
- * Delete, Backspace, Home, End, and the arrow keys were tested
- * to work in an Xterm and console. Ctrl-A also works as Home.
- * Ctrl-E also works as End.
- *
- * lineedit does not know that the terminal escape sequences do not
- * take up space on the screen. The redisplay code assumes, unless
- * told otherwise, that each character in the prompt is a printable
- * character that takes up one character position on the screen.
- * You need to tell lineedit that some sequences of characters
- * in the prompt take up no screen space. Compatibly with readline,
- * use the \[ escape to begin a sequence of non-printing characters,
- * and the \] escape to signal the end of such a sequence. Example:
- *
- * PS1='\[\033[01;32m\]\u@\h\[\033[01;34m\] \w \$\[\033[00m\] '
+   Usage and known bugs:
+   Terminal key codes are not extensive, and more will probably
+   need to be added. This version was created on Debian GNU/Linux 2.x.
+   Delete, Backspace, Home, End, and the arrow keys were tested
+   to work in an Xterm and console. Ctrl-A also works as Home.
+   Ctrl-E also works as End.
+
+   Small bugs (simple effect):
+   - not true viewing if terminal size (x*y symbols) less
+     size (prompt + editor's line + 2 symbols)
+   - not true viewing if length prompt less terminal width
  */
 
 #include "libbb.h"
@@ -47,6 +41,7 @@
 #define ENABLE_FEATURE_TAB_COMPLETION 0
 #define ENABLE_FEATURE_USERNAME_COMPLETION 0
 #define ENABLE_FEATURE_NONPRINTABLE_INVERSE_PUT 0
+#define ENABLE_FEATURE_CLEAN_UP 0
 
 #endif  /* TEST */
 
@@ -61,127 +56,40 @@
 #endif
 
 #define ENABLE_FEATURE_GETUSERNAME_AND_HOMEDIR \
-	(ENABLE_FEATURE_USERNAME_COMPLETION || ENABLE_FEATURE_EDITING_FANCY_PROMPT)
-#define USE_FEATURE_GETUSERNAME_AND_HOMEDIR(...)
-#if ENABLE_FEATURE_GETUSERNAME_AND_HOMEDIR
-#undef USE_FEATURE_GETUSERNAME_AND_HOMEDIR
-#define USE_FEATURE_GETUSERNAME_AND_HOMEDIR(...) __VA_ARGS__
-#endif
+(ENABLE_FEATURE_USERNAME_COMPLETION || ENABLE_FEATURE_EDITING_FANCY_PROMPT)
 
-enum {
-	/* We use int16_t for positions, need to limit line len */
-	MAX_LINELEN = CONFIG_FEATURE_EDITING_MAX_LEN < 0x7ff0
-	              ? CONFIG_FEATURE_EDITING_MAX_LEN
-	              : 0x7ff0
-};
+enum { MAX_LINELEN = CONFIG_FEATURE_EDITING_MAX_LEN };
 
-#if ENABLE_FEATURE_GETUSERNAME_AND_HOMEDIR
-static const char null_str[] ALIGN1 = "";
-#endif
+static line_input_t *state;
 
-/* We try to minimize both static and stack usage. */
-struct lineedit_statics {
-	line_input_t *state;
+static struct termios initial_settings, new_settings;
 
-	volatile unsigned cmdedit_termw; /* = 80; */ /* actual terminal width */
-	sighandler_t previous_SIGWINCH_handler;
+static volatile unsigned cmdedit_termw = 80;        /* actual terminal width */
 
-	unsigned cmdedit_x;        /* real x terminal position */
-	unsigned cmdedit_y;        /* pseudoreal y terminal position */
-	unsigned cmdedit_prmt_len; /* length of prompt (without colors etc) */
+static int cmdedit_x;           /* real x terminal position */
+static int cmdedit_y;           /* pseudoreal y terminal position */
+static int cmdedit_prmt_len;    /* length of prompt (without colors etc) */
 
-	unsigned cursor;
-	unsigned command_len;
-	char *command_ps;
+static unsigned cursor;
+static unsigned command_len;
+static char *command_ps;
+static const char *cmdedit_prompt;
 
-	const char *cmdedit_prompt;
 #if ENABLE_FEATURE_EDITING_FANCY_PROMPT
-	int num_ok_lines; /* = 1; */
+static char *hostname_buf;
+static int num_ok_lines = 1;
 #endif
 
 #if ENABLE_FEATURE_GETUSERNAME_AND_HOMEDIR
-	char *user_buf;
-	char *home_pwd_buf; /* = (char*)null_str; */
+static const char null_str[] = "";
+static char *user_buf;
+static char *home_pwd_buf = (char*)null_str;
 #endif
-
-#if ENABLE_FEATURE_TAB_COMPLETION
-	char **matches;
-	unsigned num_matches;
-#endif
-
-#if ENABLE_FEATURE_EDITING_VI
-#define DELBUFSIZ 128
-	char *delptr;
-	smallint newdelflag;     /* whether delbuf should be reused yet */
-	char delbuf[DELBUFSIZ];  /* a place to store deleted characters */
-#endif
-
-	/* Formerly these were big buffers on stack: */
-#if ENABLE_FEATURE_TAB_COMPLETION
-	char exe_n_cwd_tab_completion__dirbuf[MAX_LINELEN];
-	char input_tab__matchBuf[MAX_LINELEN];
-	int16_t find_match__int_buf[MAX_LINELEN + 1]; /* need to have 9 bits at least */
-	int16_t find_match__pos_buf[MAX_LINELEN + 1];
-#endif
-};
-
-/* See lineedit_ptr_hack.c */
-extern struct lineedit_statics *const lineedit_ptr_to_statics;
-
-#define S (*lineedit_ptr_to_statics)
-#define state            (S.state           )
-#define cmdedit_termw    (S.cmdedit_termw   )
-#define previous_SIGWINCH_handler (S.previous_SIGWINCH_handler)
-#define cmdedit_x        (S.cmdedit_x       )
-#define cmdedit_y        (S.cmdedit_y       )
-#define cmdedit_prmt_len (S.cmdedit_prmt_len)
-#define cursor           (S.cursor          )
-#define command_len      (S.command_len     )
-#define command_ps       (S.command_ps      )
-#define cmdedit_prompt   (S.cmdedit_prompt  )
-#define num_ok_lines     (S.num_ok_lines    )
-#define user_buf         (S.user_buf        )
-#define home_pwd_buf     (S.home_pwd_buf    )
-#define matches          (S.matches         )
-#define num_matches      (S.num_matches     )
-#define delptr           (S.delptr          )
-#define newdelflag       (S.newdelflag      )
-#define delbuf           (S.delbuf          )
-
-#define INIT_S() do { \
-	(*(struct lineedit_statics**)&lineedit_ptr_to_statics) = xzalloc(sizeof(S)); \
-	barrier(); \
-	cmdedit_termw = 80; \
-	USE_FEATURE_EDITING_FANCY_PROMPT(num_ok_lines = 1;) \
-	USE_FEATURE_GETUSERNAME_AND_HOMEDIR(home_pwd_buf = (char*)null_str;) \
-} while (0)
-static void deinit_S(void)
-{
-#if ENABLE_FEATURE_EDITING_FANCY_PROMPT
-	/* This one is allocated only if FANCY_PROMPT is on
-	 * (otherwise it points to verbatim prompt (NOT malloced) */
-	free((char*)cmdedit_prompt);
-#endif
-#if ENABLE_FEATURE_GETUSERNAME_AND_HOMEDIR
-	free(user_buf);
-	if (home_pwd_buf != null_str)
-		free(home_pwd_buf);
-#endif
-	free(lineedit_ptr_to_statics);
-}
-#define DEINIT_S() deinit_S()
-
 
 /* Put 'command_ps[cursor]', cursor++.
  * Advance cursor on screen. If we reached right margin, scroll text up
  * and remove terminal margin effect by printing 'next_char' */
-#define HACK_FOR_WRONG_WIDTH 1
-#if HACK_FOR_WRONG_WIDTH
-static void cmdedit_set_out_char(void)
-#define cmdedit_set_out_char(next_char) cmdedit_set_out_char()
-#else
 static void cmdedit_set_out_char(int next_char)
-#endif
 {
 	int c = (unsigned char)command_ps[cursor];
 
@@ -202,27 +110,16 @@ static void cmdedit_set_out_char(int next_char)
 	} else
 #endif
 	{
-		bb_putchar(c);
+		if (initial_settings.c_lflag & ECHO)
+			bb_putchar(c);
 	}
 	if (++cmdedit_x >= cmdedit_termw) {
 		/* terminal is scrolled down */
 		cmdedit_y++;
 		cmdedit_x = 0;
-#if HACK_FOR_WRONG_WIDTH
-		/* This works better if our idea of term width is wrong
-		 * and it is actually wider (often happens on serial lines).
-		 * Printing CR,LF *forces* cursor to next line.
-		 * OTOH if terminal width is correct AND terminal does NOT
-		 * have automargin (IOW: it is moving cursor to next line
-		 * by itself (which is wrong for VT-10x terminals)),
-		 * this will break things: there will be one extra empty line */
-		puts("\r"); /* + implicit '\n' */
-#else
-		/* Works ok only if cmdedit_termw is correct */
 		/* destroy "(auto)margin" */
 		bb_putchar(next_char);
 		bb_putchar('\b');
-#endif
 	}
 // Huh? What if command_ps[cursor] == '\0' (we are at the end already?)
 	cursor++;
@@ -270,15 +167,7 @@ static void input_backward(unsigned num)
 	if (cmdedit_x >= num) {
 		cmdedit_x -= num;
 		if (num <= 4) {
-			/* This is longer by 5 bytes on x86.
-			 * Also gets miscompiled for ARM users
-			 * (busybox.net/bugs/view.php?id=2274).
-			 * printf(("\b\b\b\b" + 4) - num);
-			 * return;
-			 */
-			do {
-				bb_putchar('\b');
-			} while (--num);
+			printf("\b\b\b\b" + (4-num));
 			return;
 		}
 		printf("\033[%uD", num);
@@ -287,12 +176,9 @@ static void input_backward(unsigned num)
 
 	/* Need to go one or more lines up */
 	num -= cmdedit_x;
-	{
-		unsigned w = cmdedit_termw; /* volatile var */
-		count_y = 1 + (num / w);
-		cmdedit_y -= count_y;
-		cmdedit_x = w * count_y - num;
-	}
+	count_y = 1 + (num / cmdedit_termw);
+	cmdedit_y -= count_y;
+	cmdedit_x = cmdedit_termw * count_y - num;
 	/* go to 1st column; go up; go to correct column */
 	printf("\r" "\033[%dA" "\033[%dC", count_y, cmdedit_x);
 }
@@ -300,12 +186,10 @@ static void input_backward(unsigned num)
 static void put_prompt(void)
 {
 	out1str(cmdedit_prompt);
+	cmdedit_x = cmdedit_prmt_len;
 	cursor = 0;
-	{
-		unsigned w = cmdedit_termw; /* volatile var */
-		cmdedit_y = cmdedit_prmt_len / w; /* new quasireal y */
-		cmdedit_x = cmdedit_prmt_len % w;
-	}
+// Huh? what if cmdedit_prmt_len >= width?
+	cmdedit_y = 0;                  /* new quasireal y */
 }
 
 /* draw prompt, editor line, and clear tail */
@@ -320,32 +204,37 @@ static void redraw(int y, int back_cursor)
 	input_backward(back_cursor);
 }
 
+#if ENABLE_FEATURE_EDITING_VI
+#define DELBUFSIZ 128
+static char *delbuf;  /* a (malloced) place to store deleted characters */
+static char *delp;
+static char newdelflag;      /* whether delbuf should be reused yet */
+#endif
+
 /* Delete the char in front of the cursor, optionally saving it
  * for later putback */
-#if !ENABLE_FEATURE_EDITING_VI
-static void input_delete(void)
-#define input_delete(save) input_delete()
-#else
 static void input_delete(int save)
-#endif
 {
 	int j = cursor;
 
-	if (j == (int)command_len)
+	if (j == command_len)
 		return;
 
 #if ENABLE_FEATURE_EDITING_VI
 	if (save) {
 		if (newdelflag) {
-			delptr = delbuf;
+			if (!delbuf)
+				delbuf = malloc(DELBUFSIZ);
+			/* safe if malloc fails */
+			delp = delbuf;
 			newdelflag = 0;
 		}
-		if ((delptr - delbuf) < DELBUFSIZ)
-			*delptr++ = command_ps[j];
+		if (delbuf && (delp - delbuf < DELBUFSIZ))
+			*delp++ = command_ps[j];
 	}
 #endif
 
-	overlapping_strcpy(command_ps + j, command_ps + j + 1);
+	strcpy(command_ps + j, command_ps + j + 1);
 	command_len--;
 	input_end();                    /* rewrite new line */
 	cmdedit_set_out_char(' ');      /* erase char */
@@ -356,7 +245,7 @@ static void input_delete(int save)
 static void put(void)
 {
 	int ocursor;
-	int j = delptr - delbuf;
+	int j = delp - delbuf;
 
 	if (j == 0)
 		return;
@@ -386,7 +275,11 @@ static void input_forward(void)
 		cmdedit_set_out_char(command_ps[cursor + 1]);
 }
 
+
 #if ENABLE_FEATURE_TAB_COMPLETION
+
+static char **matches;
+static unsigned num_matches;
 
 static void free_tab_completion_data(void)
 {
@@ -400,8 +293,11 @@ static void free_tab_completion_data(void)
 
 static void add_match(char *matched)
 {
-	matches = xrealloc_vector(matches, 4, num_matches);
-	matches[num_matches] = matched;
+	int nm = num_matches;
+	int nm1 = nm + 1;
+
+	matches = xrealloc(matches, nm1 * sizeof(char *));
+	matches[nm] = matched;
 	num_matches++;
 }
 
@@ -417,14 +313,14 @@ static void username_tab_completion(char *ud, char *with_shash_flg)
 	if (with_shash_flg) {           /* "~/..." or "~user/..." */
 		char *sav_ud = ud - 1;
 		char *home = NULL;
+		char *temp;
 
 		if (*ud == '/') {       /* "~/..."     */
 			home = home_pwd_buf;
 		} else {
 			/* "~user/..." */
-			char *temp;
 			temp = strchr(ud, '/');
-			*temp = '\0';           /* ~user\0 */
+			*temp = 0;              /* ~user\0 */
 			entry = getpwnam(ud);
 			*temp = '/';            /* restore ~user/... */
 			ud = temp;
@@ -433,8 +329,11 @@ static void username_tab_completion(char *ud, char *with_shash_flg)
 		}
 		if (home) {
 			if ((userlen + strlen(home) + 1) < MAX_LINELEN) {
+				char temp2[MAX_LINELEN];     /* argument size */
+
 				/* /home/user/... */
-				sprintf(sav_ud, "%s%s", home, ud);
+				sprintf(temp2, "%s%s", home, ud);
+				strcpy(sav_ud, temp2);
 			}
 		}
 	} else {
@@ -512,6 +411,7 @@ static void exe_n_cwd_tab_completion(char *command, int type)
 {
 	DIR *dir;
 	struct dirent *next;
+	char dirbuf[MAX_LINELEN];
 	struct stat st;
 	char *path1[1];
 	char **paths = path1;
@@ -519,8 +419,6 @@ static void exe_n_cwd_tab_completion(char *command, int type)
 	int i;
 	char *found;
 	char *pfind = strrchr(command, '/');
-/*	char dirbuf[MAX_LINELEN]; */
-#define dirbuf (S.exe_n_cwd_tab_completion__dirbuf)
 
 	npaths = 1;
 	path1[0] = (char*)".";
@@ -543,8 +441,8 @@ static void exe_n_cwd_tab_completion(char *command, int type)
 
 	for (i = 0; i < npaths; i++) {
 		dir = opendir(paths[i]);
-		if (!dir)
-			continue; /* don't print an error */
+		if (!dir)                       /* Don't print an error */
+			continue;
 
 		while ((next = readdir(dir)) != NULL) {
 			int len1;
@@ -554,21 +452,18 @@ static void exe_n_cwd_tab_completion(char *command, int type)
 			if (strncmp(str_found, pfind, strlen(pfind)))
 				continue;
 			/* not see .name without .match */
-			if (*str_found == '.' && *pfind == '\0') {
+			if (*str_found == '.' && *pfind == 0) {
 				if (NOT_LONE_CHAR(paths[i], '/') || str_found[1])
 					continue;
 				str_found = ""; /* only "/" */
 			}
 			found = concat_path_file(paths[i], str_found);
-			/* hmm, remove in progress? */
-			/* NB: stat() first so that we see is it a directory;
-			 * but if that fails, use lstat() so that
-			 * we still match dangling links */
-			if (stat(found, &st) && lstat(found, &st))
+			/* hmm, remover in progress? */
+			if (stat(found, &st) < 0)
 				goto cont;
 			/* find with dirs? */
 			if (paths[i] != dirbuf)
-				strcpy(found, next->d_name); /* only name */
+				strcpy(found, next->d_name);    /* only name */
 
 			len1 = strlen(found);
 			found = xrealloc(found, len1 + 2);
@@ -576,7 +471,7 @@ static void exe_n_cwd_tab_completion(char *command, int type)
 			found[len1+1] = '\0';
 
 			if (S_ISDIR(st.st_mode)) {
-				/* name is a directory */
+				/* name is directory      */
 				if (found[len1-1] != '/') {
 					found[len1] = '/';
 				}
@@ -594,28 +489,24 @@ static void exe_n_cwd_tab_completion(char *command, int type)
 		closedir(dir);
 	}
 	if (paths != path1) {
-		free(paths[0]); /* allocated memory is only in first member */
+		free(paths[0]);                 /* allocated memory only in first member */
 		free(paths);
 	}
-#undef dirbuf
 }
 
 #define QUOT (UCHAR_MAX+1)
 
-#define collapse_pos(is, in) do { \
-	memmove(int_buf+(is), int_buf+(in), (MAX_LINELEN+1-(is)-(in)) * sizeof(pos_buf[0])); \
-	memmove(pos_buf+(is), pos_buf+(in), (MAX_LINELEN+1-(is)-(in)) * sizeof(pos_buf[0])); \
-} while (0)
+#define collapse_pos(is, in) { \
+	memmove(int_buf+(is), int_buf+(in), (MAX_LINELEN+1-(is)-(in))*sizeof(int)); \
+	memmove(pos_buf+(is), pos_buf+(in), (MAX_LINELEN+1-(is)-(in))*sizeof(int)); }
 
 static int find_match(char *matchBuf, int *len_with_quotes)
 {
 	int i, j;
 	int command_mode;
 	int c, c2;
-/*	int16_t int_buf[MAX_LINELEN + 1]; */
-/*	int16_t pos_buf[MAX_LINELEN + 1]; */
-#define int_buf (S.find_match__int_buf)
-#define pos_buf (S.find_match__pos_buf)
+	int int_buf[MAX_LINELEN + 1];
+	int pos_buf[MAX_LINELEN + 1];
 
 	/* set to integer dimension characters and own positions */
 	for (i = 0;; i++) {
@@ -731,8 +622,8 @@ static int find_match(char *matchBuf, int *len_with_quotes)
 	for (i = 0; int_buf[i]; i++)
 		if (int_buf[i] == ' ' || int_buf[i] == '<' || int_buf[i] == '>') {
 			if (int_buf[i] == ' ' && command_mode == FIND_EXE_ONLY
-			 && matchBuf[pos_buf[0]] == 'c'
-			 && matchBuf[pos_buf[1]] == 'd'
+			 && matchBuf[pos_buf[0]]=='c'
+			 && matchBuf[pos_buf[1]]=='d'
 			) {
 				command_mode = FIND_DIR_ONLY;
 			} else {
@@ -766,13 +657,11 @@ static int find_match(char *matchBuf, int *len_with_quotes)
 		matchBuf[c++] = matchBuf[pos_buf[i]];
 		j = pos_buf[i] + 1;
 	}
-	matchBuf[c] = '\0';
+	matchBuf[c] = 0;
 	/* old length matchBuf with quotes symbols */
 	*len_with_quotes = j ? j - pos_buf[0] : 0;
 
 	return command_mode;
-#undef int_buf
-#undef pos_buf
 }
 
 /*
@@ -829,17 +718,21 @@ static char *add_quote_for_spec_chars(char *found)
 	return s;
 }
 
+static int match_compare(const void *a, const void *b)
+{
+	return strcmp(*(char**)a, *(char**)b);
+}
+
 /* Do TAB completion */
-static void input_tab(smallint *lastWasTab)
+static void input_tab(int *lastWasTab)
 {
 	if (!(state->flags & TAB_COMPLETION))
 		return;
 
 	if (!*lastWasTab) {
 		char *tmp, *tmp1;
-		size_t len_found;
-/*		char matchBuf[MAX_LINELEN]; */
-#define matchBuf (S.input_tab__matchBuf)
+		int len_found;
+		char matchBuf[MAX_LINELEN];
 		int find_type;
 		int recalc_pos;
 
@@ -868,9 +761,8 @@ static void input_tab(smallint *lastWasTab)
 			exe_n_cwd_tab_completion(matchBuf, find_type);
 		/* Sort, then remove any duplicates found */
 		if (matches) {
-			unsigned i;
-			int n = 0;
-			qsort_string_vector(matches, num_matches);
+			int i, n = 0;
+			qsort(matches, num_matches, sizeof(char*), match_compare);
 			for (i = 0; i < num_matches - 1; ++i) {
 				if (matches[i] && matches[i+1]) { /* paranoia */
 					if (strcmp(matches[i], matches[i+1]) == 0) {
@@ -890,6 +782,7 @@ static void input_tab(smallint *lastWasTab)
 			if (!matches)
 				return;         /* not found */
 			/* find minimal match */
+		// ash: yet another failure in trying to achieve "we don't die on OOM"
 			tmp1 = xstrdup(matches[0]);
 			for (tmp = tmp1; *tmp; tmp++)
 				for (len_found = 1; len_found < num_matches; len_found++)
@@ -918,7 +811,7 @@ static void input_tab(smallint *lastWasTab)
 		/* have space to placed match? */
 		if ((len_found - strlen(matchBuf) + command_len) < MAX_LINELEN) {
 			/* before word for match   */
-			command_ps[cursor - recalc_pos] = '\0';
+			command_ps[cursor - recalc_pos] = 0;
 			/* save   tail line        */
 			strcpy(matchBuf, command_ps + cursor);
 			/* add    match            */
@@ -935,7 +828,6 @@ static void input_tab(smallint *lastWasTab)
 			redraw(cmdedit_y, command_len - recalc_pos);
 		}
 		free(tmp);
-#undef matchBuf
 	} else {
 		/* Ok -- the last char was a TAB.  Since they
 		 * just hit TAB again, print a list of all the
@@ -951,38 +843,31 @@ static void input_tab(smallint *lastWasTab)
 	}
 }
 
+#else
+#define input_tab(a) ((void)0)
 #endif  /* FEATURE_COMMAND_TAB_COMPLETION */
 
 
 #if MAX_HISTORY > 0
 
-static void save_command_ps_at_cur_history(void)
-{
-	if (command_ps[0] != '\0') {
-		int cur = state->cur_history;
-		free(state->history[cur]);
-		state->history[cur] = xstrdup(command_ps);
-	}
-}
-
 /* state->flags is already checked to be nonzero */
-static int get_previous_history(void)
+static void get_previous_history(void)
 {
-	if ((state->flags & DO_HISTORY) && state->cur_history) {
-		save_command_ps_at_cur_history();
-		state->cur_history--;
-		return 1;
+	if (command_ps[0] != '\0' || state->history[state->cur_history] == NULL) {
+		free(state->history[state->cur_history]);
+		state->history[state->cur_history] = xstrdup(command_ps);
 	}
-	beep();
-	return 0;
+	state->cur_history--;
 }
 
 static int get_next_history(void)
 {
 	if (state->flags & DO_HISTORY) {
-		if (state->cur_history < state->cnt_history) {
-			save_command_ps_at_cur_history(); /* save the current history line */
-			return ++state->cur_history;
+		int ch = state->cur_history;
+		if (ch < state->cnt_history) {
+			get_previous_history(); /* save the current history line */
+			state->cur_history = ch + 1;
+			return state->cur_history;
 		}
 	}
 	beep();
@@ -996,19 +881,16 @@ static void load_history(const char *fromfile)
 	FILE *fp;
 	int hi;
 
-	/* NB: do not trash old history if file can't be opened */
+	/* cleanup old */
+	for (hi = state->cnt_history; hi > 0;) {
+		hi--;
+		free(state->history[hi]);
+	}
 
-	fp = fopen_for_read(fromfile);
+	fp = fopen(fromfile, "r");
 	if (fp) {
-		/* clean up old history */
-		for (hi = state->cnt_history; hi > 0;) {
-			hi--;
-			free(state->history[hi]);
-			state->history[hi] = NULL;
-		}
-
 		for (hi = 0; hi < MAX_HISTORY;) {
-			char *hl = xmalloc_fgetline(fp);
+			char *hl = xmalloc_getline(fp);
 			int l;
 
 			if (!hl)
@@ -1016,15 +898,15 @@ static void load_history(const char *fromfile)
 			l = strlen(hl);
 			if (l >= MAX_LINELEN)
 				hl[MAX_LINELEN-1] = '\0';
-			if (l == 0) {
+			if (l == 0 || hl[0] == ' ') {
 				free(hl);
 				continue;
 			}
 			state->history[hi++] = hl;
 		}
 		fclose(fp);
-		state->cnt_history = hi;
 	}
+	state->cur_history = state->cnt_history = hi;
 }
 
 /* state->flags is already checked to be nonzero */
@@ -1032,7 +914,7 @@ static void save_history(const char *tofile)
 {
 	FILE *fp;
 
-	fp = fopen_for_write(tofile);
+	fp = fopen(tofile, "w");
 	if (fp) {
 		int i;
 
@@ -1053,27 +935,19 @@ static void remember_in_history(const char *str)
 
 	if (!(state->flags & DO_HISTORY))
 		return;
-	if (str[0] == '\0')
-		return;
+
 	i = state->cnt_history;
-	/* Don't save dupes */
-	if (i && strcmp(state->history[i-1], str) == 0)
-		return;
-
-	free(state->history[MAX_HISTORY]); /* redundant, paranoia */
-	state->history[MAX_HISTORY] = NULL; /* redundant, paranoia */
-
-	/* If history[] is full, remove the oldest command */
-	/* we need to keep history[MAX_HISTORY] empty, hence >=, not > */
+	free(state->history[MAX_HISTORY]);
+	state->history[MAX_HISTORY] = NULL;
+	/* After max history, remove the oldest command */
 	if (i >= MAX_HISTORY) {
 		free(state->history[0]);
 		for (i = 0; i < MAX_HISTORY-1; i++)
 			state->history[i] = state->history[i+1];
-		/* i == MAX_HISTORY-1 */
 	}
-	/* i <= MAX_HISTORY-1 */
+// Maybe "if (!i || strcmp(history[i-1], command) != 0) ..."
+// (i.e. do not save dups?)
 	state->history[i++] = xstrdup(str);
-	/* i <= MAX_HISTORY */
 	state->cur_history = i;
 	state->cnt_history = i;
 #if ENABLE_FEATURE_EDITING_SAVEHISTORY
@@ -1205,36 +1079,34 @@ vi_back_motion(char *command)
  */
 
 #if !ENABLE_FEATURE_EDITING_FANCY_PROMPT
-static void parse_and_put_prompt(const char *prmt_ptr)
+static void parse_prompt(const char *prmt_ptr)
 {
 	cmdedit_prompt = prmt_ptr;
 	cmdedit_prmt_len = strlen(prmt_ptr);
 	put_prompt();
 }
 #else
-static void parse_and_put_prompt(const char *prmt_ptr)
+static void parse_prompt(const char *prmt_ptr)
 {
 	int prmt_len = 0;
 	size_t cur_prmt_len = 0;
 	char flg_not_length = '[';
 	char *prmt_mem_ptr = xzalloc(1);
-	char *cwd_buf = xrealloc_getcwd_or_warn(NULL);
-	char cbuf[2];
+	char *pwd_buf = xrealloc_getcwd_or_warn(NULL);
+	char buf2[PATH_MAX + 1];
+	char buf[2];
 	char c;
 	char *pbuf;
 
 	cmdedit_prmt_len = 0;
 
-	if (!cwd_buf) {
-		cwd_buf = (char *)bb_msg_unknown;
+	if (!pwd_buf) {
+		pwd_buf = (char *)bb_msg_unknown;
 	}
 
-	cbuf[1] = '\0'; /* never changes */
-
 	while (*prmt_ptr) {
-		char *free_me = NULL;
-
-		pbuf = cbuf;
+		pbuf = buf;
+		pbuf[1] = 0;
 		c = *prmt_ptr++;
 		if (c == '\\') {
 			const char *cp = prmt_ptr;
@@ -1242,10 +1114,9 @@ static void parse_and_put_prompt(const char *prmt_ptr)
 
 			c = bb_process_escape_sequence(&prmt_ptr);
 			if (prmt_ptr == cp) {
-				if (*cp == '\0')
+				if (*cp == 0)
 					break;
 				c = *prmt_ptr++;
-
 				switch (c) {
 #if ENABLE_FEATURE_GETUSERNAME_AND_HOMEDIR
 				case 'u':
@@ -1253,81 +1124,96 @@ static void parse_and_put_prompt(const char *prmt_ptr)
 					break;
 #endif
 				case 'h':
-					pbuf = free_me = safe_gethostname();
-					*strchrnul(pbuf, '.') = '\0';
+					pbuf = hostname_buf;
+					if (!pbuf) {
+						pbuf = xzalloc(256);
+						if (gethostname(pbuf, 255) < 0) {
+							strcpy(pbuf, "?");
+						} else {
+							char *s = strchr(pbuf, '.');
+							if (s)
+								*s = '\0';
+						}
+						hostname_buf = pbuf;
+					}
 					break;
 				case '$':
 					c = (geteuid() == 0 ? '#' : '$');
 					break;
 #if ENABLE_FEATURE_GETUSERNAME_AND_HOMEDIR
 				case 'w':
-					/* /home/user[/something] -> ~[/something] */
-					pbuf = cwd_buf;
+					pbuf = pwd_buf;
 					l = strlen(home_pwd_buf);
 					if (l != 0
-					 && strncmp(home_pwd_buf, cwd_buf, l) == 0
-					 && (cwd_buf[l]=='/' || cwd_buf[l]=='\0')
-					 && strlen(cwd_buf + l) < PATH_MAX
+					 && strncmp(home_pwd_buf, pbuf, l) == 0
+					 && (pbuf[l]=='/' || pbuf[l]=='\0')
+					 && strlen(pwd_buf+l)<PATH_MAX
 					) {
-						pbuf = free_me = xasprintf("~%s", cwd_buf + l);
+						pbuf = buf2;
+						*pbuf = '~';
+						strcpy(pbuf+1, pwd_buf+l);
 					}
 					break;
 #endif
 				case 'W':
-					pbuf = cwd_buf;
+					pbuf = pwd_buf;
 					cp = strrchr(pbuf, '/');
 					if (cp != NULL && cp != pbuf)
 						pbuf += (cp-pbuf) + 1;
 					break;
 				case '!':
-					pbuf = free_me = xasprintf("%d", num_ok_lines);
+					pbuf = buf2;
+					snprintf(buf2, sizeof(buf2), "%d", num_ok_lines);
 					break;
 				case 'e': case 'E':     /* \e \E = \033 */
 					c = '\033';
 					break;
-				case 'x': case 'X': {
-					char buf2[4];
+				case 'x': case 'X':
 					for (l = 0; l < 3;) {
-						unsigned h;
+						int h;
 						buf2[l++] = *prmt_ptr;
-						buf2[l] = '\0';
-						h = strtoul(buf2, &pbuf, 16);
+						buf2[l] = 0;
+						h = strtol(buf2, &pbuf, 16);
 						if (h > UCHAR_MAX || (pbuf - buf2) < l) {
-							buf2[--l] = '\0';
+							l--;
 							break;
 						}
 						prmt_ptr++;
 					}
-					c = (char)strtoul(buf2, NULL, 16);
+					buf2[l] = 0;
+					c = (char)strtol(buf2, NULL, 16);
 					if (c == 0)
 						c = '?';
-					pbuf = cbuf;
+					pbuf = buf;
 					break;
-				}
 				case '[': case ']':
 					if (c == flg_not_length) {
-						flg_not_length = (flg_not_length == '[' ? ']' : '[');
+						flg_not_length = flg_not_length == '[' ? ']' : '[';
 						continue;
 					}
 					break;
-				} /* switch */
-			} /* if */
-		} /* if */
-		cbuf[0] = c;
+				}
+			}
+		}
+		if (pbuf == buf)
+			*pbuf = c;
 		cur_prmt_len = strlen(pbuf);
 		prmt_len += cur_prmt_len;
 		if (flg_not_length != ']')
 			cmdedit_prmt_len += cur_prmt_len;
 		prmt_mem_ptr = strcat(xrealloc(prmt_mem_ptr, prmt_len+1), pbuf);
-		free(free_me);
-	} /* while */
-
-	if (cwd_buf != (char *)bb_msg_unknown)
-		free(cwd_buf);
+	}
+	if (pwd_buf != (char *)bb_msg_unknown)
+		free(pwd_buf);
 	cmdedit_prompt = prmt_mem_ptr;
 	put_prompt();
 }
 #endif
+
+#define setTermSettings(fd, argp) tcsetattr(fd, TCSANOW, argp)
+#define getTermSettings(fd, argp) tcgetattr(fd, argp);
+
+static sighandler_t previous_SIGWINCH_handler;
 
 static void cmdedit_setwidth(unsigned w, int redraw_flg)
 {
@@ -1343,7 +1229,7 @@ static void cmdedit_setwidth(unsigned w, int redraw_flg)
 
 static void win_changed(int nsig)
 {
-	unsigned width;
+	int width;
 	get_terminal_width_height(0, &width, NULL);
 	cmdedit_setwidth(width, nsig /* - just a yes/no flag */);
 	if (nsig == SIGWINCH)
@@ -1369,40 +1255,28 @@ static void win_changed(int nsig)
 #define CTRL(a) ((a) & ~0x40)
 
 /* Returns:
- * -1 on read errors or EOF, or on bare Ctrl-D,
- * 0  on ctrl-C (the line entered is still returned in 'command'),
+ * -1 on read errors or EOF, or on bare Ctrl-D.
+ * 0  on ctrl-C,
  * >0 length of input string, including terminating '\n'
  */
-int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, line_input_t *st)
+int read_line_input(const char *prompt, char *command, int maxsize, line_input_t *st)
 {
-	int len;
-#if ENABLE_FEATURE_TAB_COMPLETION
-	smallint lastWasTab = FALSE;
-#endif
-	unsigned ic;
+	int lastWasTab = FALSE;
+	unsigned int ic;
 	unsigned char c;
 	smallint break_out = 0;
 #if ENABLE_FEATURE_EDITING_VI
 	smallint vi_cmdmode = 0;
 	smalluint prevc;
 #endif
-	struct termios initial_settings;
-	struct termios new_settings;
 
-	INIT_S();
-
-	if (tcgetattr(STDIN_FILENO, &initial_settings) < 0
-	 || !(initial_settings.c_lflag & ECHO)
-	) {
-		/* Happens when e.g. stty -echo was run before */
-		parse_and_put_prompt(prompt);
+	getTermSettings(0, (void *) &initial_settings);
+	/* Happens when e.g. stty -echo was run before */
+	if (!(initial_settings.c_lflag & ECHO)) {
+		parse_prompt(prompt);
 		fflush(stdout);
-		if (fgets(command, maxsize, stdin) == NULL)
-			len = -1; /* EOF or error */
-		else
-			len = strlen(command);
-		DEINIT_S();
-		return len;
+		fgets(command, maxsize, stdin);
+		return strlen(command);
 	}
 
 // FIXME: audit & improve this
@@ -1415,10 +1289,6 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 	if ((state->flags & SAVE_HISTORY) && state->hist_file)
 		load_history(state->hist_file);
 #endif
-#if MAX_HISTORY > 0
-	if (state->flags & DO_HISTORY)
-		state->cur_history = state->cnt_history;
-#endif
 
 	/* prepare before init handlers */
 	cmdedit_y = 0;  /* quasireal y, not true if line > xt*yt */
@@ -1426,7 +1296,7 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 	command_ps = command;
 	command[0] = '\0';
 
-	new_settings = initial_settings;
+	memcpy(&new_settings, &initial_settings, sizeof(new_settings));
 	new_settings.c_lflag &= ~ICANON;        /* unbuffered input */
 	/* Turn off echoing and CTRL-C, so we can trap it */
 	new_settings.c_lflag &= ~(ECHO | ECHONL | ISIG);
@@ -1438,7 +1308,7 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 #define _POSIX_VDISABLE '\0'
 #endif
 	new_settings.c_cc[VINTR] = _POSIX_VDISABLE;
-	tcsetattr_stdin_TCSANOW(&new_settings);
+	setTermSettings(0, (void *) &new_settings);
 
 	/* Now initialize things */
 	previous_SIGWINCH_handler = signal(SIGWINCH, win_changed);
@@ -1449,25 +1319,24 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 
 		entry = getpwuid(geteuid());
 		if (entry) {
+			/* If we enter read_line_input for the Nth time,
+			 * they may be already allocated! Need to free. */
+			free(user_buf);
+			if (home_pwd_buf != null_str)
+				free(home_pwd_buf);
 			user_buf = xstrdup(entry->pw_name);
 			home_pwd_buf = xstrdup(entry->pw_dir);
+			/* They are not freed on exit (too small to bother) */
 		}
 	}
 #endif
-
-#if 0
-	for (ic = 0; ic <= MAX_HISTORY; ic++)
-		bb_error_msg("history[%d]:'%s'", ic, state->history[ic]);
-	bb_error_msg("cur_history:%d cnt_history:%d", state->cur_history, state->cnt_history);
-#endif
-
 	/* Print out the command prompt */
-	parse_and_put_prompt(prompt);
+	parse_prompt(prompt);
 
 	while (1) {
-		fflush(NULL);
+		fflush(stdout);
 
-		if (nonblock_safe_read(STDIN_FILENO, &c, 1) < 1) {
+		if (safe_read(0, &c, 1) < 1) {
 			/* if we can't read input then exit */
 			goto prepare_to_die;
 		}
@@ -1488,6 +1357,7 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 			goto_new_line();
 			break_out = 1;
 			break;
+#if ENABLE_FEATURE_EDITING_FANCY_KEYS
 		case CTRL('A'):
 		vi_case('0'|vbit:)
 			/* Control-a -- Beginning of line */
@@ -1500,6 +1370,7 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 			/* Control-b -- Move back one character */
 			input_backward(1);
 			break;
+#endif
 		case CTRL('C'):
 		vi_case(CTRL('C')|vbit:)
 			/* Control-c -- stop gathering input */
@@ -1520,6 +1391,7 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 			input_delete(0);
 			break;
 
+#if ENABLE_FEATURE_EDITING_FANCY_KEYS
 		case CTRL('E'):
 		vi_case('$'|vbit:)
 			/* Control-e -- End of line */
@@ -1531,6 +1403,7 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 			/* Control-f -- Move forward one character */
 			input_forward();
 			break;
+#endif
 
 		case '\b':
 		case '\x7f': /* DEL */
@@ -1538,12 +1411,11 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 			input_backspace();
 			break;
 
-#if ENABLE_FEATURE_TAB_COMPLETION
 		case '\t':
 			input_tab(&lastWasTab);
 			break;
-#endif
 
+#if ENABLE_FEATURE_EDITING_FANCY_KEYS
 		case CTRL('K'):
 			/* Control-k -- clear to end of line */
 			command[cursor] = 0;
@@ -1556,6 +1428,7 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 			printf("\033[H");
 			redraw(0, command_len - cursor);
 			break;
+#endif
 
 #if MAX_HISTORY > 0
 		case CTRL('N'):
@@ -1569,20 +1442,25 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 		vi_case(CTRL('P')|vbit:)
 		vi_case('k'|vbit:)
 			/* Control-p -- Get previous command from history */
-			if (get_previous_history())
+			if ((state->flags & DO_HISTORY) && state->cur_history > 0) {
+				get_previous_history();
 				goto rewrite_line;
+			}
+			beep();
 			break;
 #endif
 
+#if ENABLE_FEATURE_EDITING_FANCY_KEYS
 		case CTRL('U'):
 		vi_case(CTRL('U')|vbit:)
 			/* Control-U -- Clear line before cursor */
 			if (cursor) {
-				overlapping_strcpy(command, command + cursor);
+				strcpy(command, command + cursor);
 				command_len -= cursor;
 				redraw(cmdedit_y, command_len);
 			}
 			break;
+#endif
 		case CTRL('W'):
 		vi_case(CTRL('W')|vbit:)
 			/* Control-W -- Remove the last word */
@@ -1648,7 +1526,7 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 			int nc, sc;
 			sc = cursor;
 			prevc = ic;
-			if (safe_read(STDIN_FILENO, &c, 1) < 1)
+			if (safe_read(0, &c, 1) < 1)
 				goto prepare_to_die;
 			if (c == (prevc & 0xff)) {
 				/* "cc", "dd" */
@@ -1709,7 +1587,7 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 			put();
 			break;
 		case 'r'|vbit:
-			if (safe_read(STDIN_FILENO, &c, 1) < 1)
+			if (safe_read(0, &c, 1) < 1)
 				goto prepare_to_die;
 			if (c == 0)
 				beep();
@@ -1732,19 +1610,19 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 			}
 #endif
 			/* escape sequence follows */
-			if (safe_read(STDIN_FILENO, &c, 1) < 1)
+			if (safe_read(0, &c, 1) < 1)
 				goto prepare_to_die;
 			/* different vt100 emulations */
 			if (c == '[' || c == 'O') {
 		vi_case('['|vbit:)
 		vi_case('O'|vbit:)
-				if (safe_read(STDIN_FILENO, &c, 1) < 1)
+				if (safe_read(0, &c, 1) < 1)
 					goto prepare_to_die;
 			}
 			if (c >= '1' && c <= '9') {
 				unsigned char dummy;
 
-				if (safe_read(STDIN_FILENO, &dummy, 1) < 1)
+				if (safe_read(0, &dummy, 1) < 1)
 					goto prepare_to_die;
 				if (dummy != '~')
 					c = '\0';
@@ -1759,8 +1637,10 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 #if MAX_HISTORY > 0
 			case 'A':
 				/* Up Arrow -- Get previous command from history */
-				if (get_previous_history())
+				if ((state->flags & DO_HISTORY) && state->cur_history > 0) {
+					get_previous_history();
 					goto rewrite_line;
+				}
 				beep();
 				break;
 			case 'B':
@@ -1770,7 +1650,7 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
  rewrite_line:
 				/* Rewrite the line with the selected history item */
 				/* change command */
-				command_len = strlen(strcpy(command, state->history[state->cur_history] ? : ""));
+				command_len = strlen(strcpy(command, state->history[state->cur_history]));
 				/* redraw and go to eol (bol, in vi */
 				redraw(cmdedit_y, (state->flags & VI_MODE) ? 9999 : 0);
 				break;
@@ -1804,22 +1684,26 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 			break;
 
 		default:        /* If it's regular input, do the normal thing */
-
-			/* Control-V -- force insert of next char */
+#if ENABLE_FEATURE_NONPRINTABLE_INVERSE_PUT
+			/* Control-V -- Add non-printable symbol */
 			if (c == CTRL('V')) {
-				if (safe_read(STDIN_FILENO, &c, 1) < 1)
+				if (safe_read(0, &c, 1) < 1)
 					goto prepare_to_die;
 				if (c == 0) {
 					beep();
 					break;
 				}
-			}
+			} else
+#endif
 
 #if ENABLE_FEATURE_EDITING_VI
 			if (vi_cmdmode)  /* Don't self-insert */
 				break;
 #endif
-			if ((int)command_len >= (maxsize - 2))        /* Need to leave space for enter */
+			if (!Isprint(c)) /* Skip non-printable characters */
+				break;
+
+			if (command_len >= (maxsize - 2))        /* Need to leave space for enter */
 				break;
 
 			command_len++;
@@ -1843,10 +1727,8 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 		if (break_out)                  /* Enter is the command terminator, no more input. */
 			break;
 
-#if ENABLE_FEATURE_TAB_COMPLETION
 		if (c != '\t')
 			lastWasTab = FALSE;
-#endif
 	}
 
 	if (command_len > 0)
@@ -1857,23 +1739,22 @@ int FAST_FUNC read_line_input(const char *prompt, char *command, int maxsize, li
 		command[command_len] = '\0';
 	}
 
-#if ENABLE_FEATURE_TAB_COMPLETION
+#if ENABLE_FEATURE_CLEAN_UP && ENABLE_FEATURE_TAB_COMPLETION
 	free_tab_completion_data();
 #endif
 
+#if ENABLE_FEATURE_EDITING_FANCY_PROMPT
+	free((char*)cmdedit_prompt);
+#endif
 	/* restore initial_settings */
-	tcsetattr_stdin_TCSANOW(&initial_settings);
+	setTermSettings(STDIN_FILENO, (void *) &initial_settings);
 	/* restore SIGWINCH handler */
 	signal(SIGWINCH, previous_SIGWINCH_handler);
 	fflush(stdout);
-
-	len = command_len;
-	DEINIT_S();
-
-	return len; /* can't return command_len, DEINIT_S() destroys it */
+	return command_len;
 }
 
-line_input_t* FAST_FUNC new_line_input_t(int flags)
+line_input_t *new_line_input_t(int flags)
 {
 	line_input_t *n = xzalloc(sizeof(*n));
 	n->flags = flags;
@@ -1883,7 +1764,7 @@ line_input_t* FAST_FUNC new_line_input_t(int flags)
 #else
 
 #undef read_line_input
-int FAST_FUNC read_line_input(const char* prompt, char* command, int maxsize)
+int read_line_input(const char* prompt, char* command, int maxsize)
 {
 	fputs(prompt, stdout);
 	fflush(stdout);

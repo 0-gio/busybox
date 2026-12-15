@@ -19,18 +19,20 @@ static int read_ip(const char *line, void *arg)
 	lsa = host_and_af2sockaddr(line, 0, AF_INET);
 	if (!lsa)
 		return 0;
-	*(uint32_t*)arg = lsa->u.sin.sin_addr.s_addr;
+	*(uint32_t*)arg = lsa->sin.sin_addr.s_addr;
 	free(lsa);
 	return 1;
 }
 
 static int read_mac(const char *line, void *arg)
 {
+	uint8_t *mac_bytes = arg;
 	struct ether_addr *temp_ether_addr;
 
-	temp_ether_addr = ether_aton_r(line, (struct ether_addr *)arg);
+	temp_ether_addr = ether_aton(line);
 	if (temp_ether_addr == NULL)
 		return 0;
+	memcpy(mac_bytes, temp_ether_addr, 6);
 	return 1;
 }
 
@@ -69,7 +71,7 @@ static int read_yn(const char *line, void *arg)
 
 
 /* find option 'code' in opt_list */
-struct option_set* FAST_FUNC find_option(struct option_set *opt_list, uint8_t code)
+struct option_set *find_option(struct option_set *opt_list, char code)
 {
 	while (opt_list && opt_list->data[OPT_CODE] < code)
 		opt_list = opt_list->next;
@@ -88,12 +90,12 @@ static void attach_option(struct option_set **opt_list,
 
 	existing = find_option(*opt_list, option->code);
 	if (!existing) {
-		DEBUG("Attaching option %02x to list", option->code);
+		DEBUG("Attaching option %s to list", option->name);
 
-#if ENABLE_FEATURE_UDHCP_RFC3397
+#if ENABLE_FEATURE_RFC3397
 		if ((option->flags & TYPE_MASK) == OPTION_STR1035)
 			/* reuse buffer and length for RFC1035-formatted string */
-			buffer = (char *)dname_enc(NULL, 0, buffer, &length);
+			buffer = dname_enc(NULL, 0, buffer, &length);
 #endif
 
 		/* make a new option */
@@ -109,7 +111,7 @@ static void attach_option(struct option_set **opt_list,
 
 		new->next = *curr;
 		*curr = new;
-#if ENABLE_FEATURE_UDHCP_RFC3397
+#if ENABLE_FEATURE_RFC3397
 		if ((option->flags & TYPE_MASK) == OPTION_STR1035 && buffer != NULL)
 			free(buffer);
 #endif
@@ -117,12 +119,12 @@ static void attach_option(struct option_set **opt_list,
 	}
 
 	/* add it to an existing option */
-	DEBUG("Attaching option %02x to existing member of list", option->code);
+	DEBUG("Attaching option %s to existing member of list", option->name);
 	if (option->flags & OPTION_LIST) {
-#if ENABLE_FEATURE_UDHCP_RFC3397
+#if ENABLE_FEATURE_RFC3397
 		if ((option->flags & TYPE_MASK) == OPTION_STR1035)
 			/* reuse buffer and length for RFC1035-formatted string */
-			buffer = (char *)dname_enc(existing->data + 2,
+			buffer = dname_enc(existing->data + 2,
 					existing->data[OPT_LEN], buffer, &length);
 #endif
 		if (existing->data[OPT_LEN] + length <= 255) {
@@ -139,7 +141,7 @@ static void attach_option(struct option_set **opt_list,
 			memcpy(existing->data + existing->data[OPT_LEN] + 2, buffer, length);
 			existing->data[OPT_LEN] += length;
 		} /* else, ignore the data, we could put this in a second option in the future */
-#if ENABLE_FEATURE_UDHCP_RFC3397
+#if ENABLE_FEATURE_RFC3397
 		if ((option->flags & TYPE_MASK) == OPTION_STR1035 && buffer != NULL)
 			free(buffer);
 #endif
@@ -152,29 +154,31 @@ static int read_opt(const char *const_line, void *arg)
 {
 	struct option_set **opt_list = arg;
 	char *opt, *val, *endptr;
-	char *line;
 	const struct dhcp_option *option;
-	int retval, length, idx;
-	char buffer[8] ALIGNED(4);
+	int retval = 0, length;
+	char buffer[8];
+	char *line;
 	uint16_t *result_u16 = (uint16_t *) buffer;
 	uint32_t *result_u32 = (uint32_t *) buffer;
 
 	/* Cheat, the only const line we'll actually get is "" */
 	line = (char *) const_line;
 	opt = strtok(line, " \t=");
-	if (!opt)
-		return 0;
+	if (!opt) return 0;
 
-	idx = index_in_strings(dhcp_option_strings, opt); /* NB: was strcasecmp! */
-	if (idx < 0)
-		return 0;
-	option = &dhcp_options[idx];
+	option = dhcp_options;
+	while (1) {
+		if (!option->code)
+			return 0;
+		if (!strcasecmp(option->name, opt))
+			break;
+		option++;
+	}
 
-	retval = 0;
 	do {
 		val = strtok(NULL, ", \t");
 		if (!val) break;
-		length = dhcp_option_lengths[option->flags & TYPE_MASK];
+		length = option_lengths[option->flags & TYPE_MASK];
 		retval = 0;
 		opt = buffer; /* new meaning for variable opt */
 		switch (option->flags & TYPE_MASK) {
@@ -190,7 +194,7 @@ static int read_opt(const char *const_line, void *arg)
 				retval = read_ip(val, buffer + 4);
 			break;
 		case OPTION_STRING:
-#if ENABLE_FEATURE_UDHCP_RFC3397
+#if ENABLE_FEATURE_RFC3397
 		case OPTION_STR1035:
 #endif
 			length = strlen(val);
@@ -266,7 +270,7 @@ static int read_staticlease(const char *const_line, void *arg)
 
 	addStaticLease(arg, mac_bytes, ip);
 
-	if (ENABLE_UDHCP_DEBUG) printStaticLeases(arg);
+	if (ENABLE_FEATURE_UDHCP_DEBUG) printStaticLeases(arg);
 
 	return 1;
 }
@@ -284,6 +288,8 @@ static const struct config_keyword keywords[] = {
 	{"start",        read_ip,  &(server_config.start_ip),     "192.168.0.20"},
 	{"end",          read_ip,  &(server_config.end_ip),       "192.168.0.254"},
 	{"interface",    read_str, &(server_config.interface),    "eth0"},
+	{"option",       read_opt, &(server_config.options),      ""},
+	{"opt",          read_opt, &(server_config.options),      ""},
 	/* Avoid "max_leases value not sane" warning by setting default
 	 * to default_end_ip - default_start_ip + 1: */
 	{"max_leases",   read_u32, &(server_config.max_leases),   "235"},
@@ -295,57 +301,85 @@ static const struct config_keyword keywords[] = {
 	{"min_lease",    read_u32, &(server_config.min_lease),    "60"},
 	{"lease_file",   read_str, &(server_config.lease_file),   LEASES_FILE},
 	{"pidfile",      read_str, &(server_config.pidfile),      "/var/run/udhcpd.pid"},
-	{"siaddr",       read_ip,  &(server_config.siaddr),       "0.0.0.0"},
-	/* keywords with no defaults must be last! */
-	{"option",       read_opt, &(server_config.options),      ""},
-	{"opt",          read_opt, &(server_config.options),      ""},
 	{"notify_file",  read_str, &(server_config.notify_file),  ""},
+	{"siaddr",       read_ip,  &(server_config.siaddr),       "0.0.0.0"},
 	{"sname",        read_str, &(server_config.sname),        ""},
 	{"boot_file",    read_str, &(server_config.boot_file),    ""},
 	{"static_lease", read_staticlease, &(server_config.static_leases), ""},
 	/* ADDME: static lease */
 };
-enum { KWS_WITH_DEFAULTS = ARRAY_SIZE(keywords) - 6 };
 
-void FAST_FUNC read_config(const char *file)
+
+/*
+ * Domain names may have 254 chars, and string options can be 254
+ * chars long. However, 80 bytes will be enough for most, and won't
+ * hog up memory. If you have a special application, change it
+ */
+#define READ_CONFIG_BUF_SIZE 80
+
+int read_config(const char *file)
 {
-	parser_t *parser;
-	const struct config_keyword *k;
-	unsigned i;
-	char *token[2];
+	FILE *in;
+	char buffer[READ_CONFIG_BUF_SIZE], *token, *line;
+	int i, lm = 0;
 
-	for (i = 0; i < KWS_WITH_DEFAULTS; i++)
-		keywords[i].handler(keywords[i].def, keywords[i].var);
+	for (i = 0; i < ARRAY_SIZE(keywords); i++)
+		if (keywords[i].def[0])
+			keywords[i].handler(keywords[i].def, keywords[i].var);
 
-	parser = config_open(file);
-	while (config_read(parser, token, 2, 2, "# \t", PARSE_NORMAL)) {
-		for (k = keywords, i = 0; i < ARRAY_SIZE(keywords); k++, i++) {
-			if (!strcasecmp(token[0], k->keyword)) {
-				if (!k->handler(token[1], k->var)) {
-					bb_error_msg("can't parse line %u in %s",
-							parser->lineno, file);
-					/* reset back to the default value */
-					k->handler(k->def, k->var);
-				}
-				break;
-			}
-		}
+	in = fopen_or_warn(file, "r");
+	if (!in) {
+		return 0;
 	}
-	config_close(parser);
+
+	while (fgets(buffer, READ_CONFIG_BUF_SIZE, in)) {
+		char debug_orig[READ_CONFIG_BUF_SIZE];
+		char *p;
+
+		lm++;
+		p = strchr(buffer, '\n');
+		if (p) *p = '\0';
+		if (ENABLE_FEATURE_UDHCP_DEBUG) strcpy(debug_orig, buffer);
+		p = strchr(buffer, '#');
+		if (p) *p = '\0';
+
+		if (!(token = strtok(buffer, " \t"))) continue;
+		if (!(line = strtok(NULL, ""))) continue;
+
+		/* eat leading whitespace */
+		line = skip_whitespace(line);
+		/* eat trailing whitespace */
+		i = strlen(line) - 1;
+		while (i >= 0 && isspace(line[i]))
+			line[i--] = '\0';
+
+		for (i = 0; i < ARRAY_SIZE(keywords); i++)
+			if (!strcasecmp(token, keywords[i].keyword))
+				if (!keywords[i].handler(line, keywords[i].var)) {
+					bb_error_msg("cannot parse line %d of %s", lm, file);
+					if (ENABLE_FEATURE_UDHCP_DEBUG)
+						bb_error_msg("cannot parse '%s'", debug_orig);
+					/* reset back to the default value */
+					keywords[i].handler(keywords[i].def, keywords[i].var);
+				}
+	}
+	fclose(in);
 
 	server_config.start_ip = ntohl(server_config.start_ip);
 	server_config.end_ip = ntohl(server_config.end_ip);
+
+	return 1;
 }
 
 
-void FAST_FUNC write_leases(void)
+void write_leases(void)
 {
 	int fp;
 	unsigned i;
 	time_t curr = time(0);
 	unsigned long tmp_time;
 
-	fp = open_or_warn(server_config.lease_file, O_WRONLY|O_CREAT|O_TRUNC);
+	fp = open3_or_warn(server_config.lease_file, O_WRONLY|O_CREAT|O_TRUNC, 0666);
 	if (fp < 0) {
 		return;
 	}
@@ -372,7 +406,6 @@ void FAST_FUNC write_leases(void)
 	close(fp);
 
 	if (server_config.notify_file) {
-// TODO: vfork-based child creation
 		char *cmd = xasprintf("%s %s", server_config.notify_file, server_config.lease_file);
 		system(cmd);
 		free(cmd);
@@ -380,10 +413,10 @@ void FAST_FUNC write_leases(void)
 }
 
 
-void FAST_FUNC read_leases(const char *file)
+void read_leases(const char *file)
 {
 	int fp;
-	unsigned i;
+	unsigned int i = 0;
 	struct dhcpOfferedAddr lease;
 
 	fp = open_or_warn(file, O_RDONLY);
@@ -391,7 +424,6 @@ void FAST_FUNC read_leases(const char *file)
 		return;
 	}
 
-	i = 0;
 	while (i < server_config.max_leases
 	 && full_read(fp, &lease, sizeof(lease)) == sizeof(lease)
 	) {
@@ -400,7 +432,7 @@ void FAST_FUNC read_leases(const char *file)
 		if (y >= server_config.start_ip && y <= server_config.end_ip) {
 			lease.expires = ntohl(lease.expires);
 			if (!server_config.remaining)
-				lease.expires -= time(NULL);
+				lease.expires -= time(0);
 			if (!(add_lease(lease.chaddr, lease.yiaddr, lease.expires))) {
 				bb_error_msg("too many leases while loading %s", file);
 				break;

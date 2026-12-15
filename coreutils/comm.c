@@ -14,9 +14,8 @@
 #define COMM_OPT_3 (1 << 2)
 
 /* writeline outputs the input given, appropriately aligned according to class */
-static void writeline(char *line, int class)
+static void writeline(char *line, int class, int flags)
 {
-	int flags = option_mask32;
 	if (class == 0) {
 		if (flags & COMM_OPT_1)
 			return;
@@ -33,67 +32,81 @@ static void writeline(char *line, int class)
 		if (!(flags & COMM_OPT_2))
 			putchar('\t');
 	}
-	puts(line);
+	fputs(line, stdout);
 }
 
 int comm_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int comm_main(int argc UNUSED_PARAM, char **argv)
+int comm_main(int argc, char **argv)
 {
-	char *thisline[2];
-	FILE *stream[2];
+#define LINE_LEN 100
+#define BB_EOF_0 0x1
+#define BB_EOF_1 0x2
+	char thisline[2][LINE_LEN];
+	FILE *streams[2];
 	int i;
-	int order;
+	unsigned flags;
 
 	opt_complementary = "=2";
-	getopt32(argv, "123");
+	flags = getopt32(argv, "123");
 	argv += optind;
 
 	for (i = 0; i < 2; ++i) {
-		stream[i] = xfopen_stdin(argv[i]);
+		streams[i] = (argv[i][0] == '-' && !argv[i][1]) ? stdin : xfopen(argv[i], "r");
+		fgets(thisline[i], LINE_LEN, streams[i]);
 	}
 
-	order = 0;
-	thisline[1] = thisline[0] = NULL;
-	while (1) {
-		if (order <= 0) {
-			free(thisline[0]);
-			thisline[0] = xmalloc_fgetline(stream[0]);
-		}
-		if (order >= 0) {
-			free(thisline[1]);
-			thisline[1] = xmalloc_fgetline(stream[1]);
+	/* This is the real core of the program - lines are compared here */
+
+	while (*thisline[0] || *thisline[1]) {
+		int order = 0;
+
+		i = 0;
+		if (feof(streams[0])) i |= BB_EOF_0;
+		if (feof(streams[1])) i |= BB_EOF_1;
+
+		if (!*thisline[0])
+			order = 1;
+		else if (!*thisline[1])
+			order = -1;
+		else {
+			int tl0_len, tl1_len;
+			tl0_len = strlen(thisline[0]);
+			tl1_len = strlen(thisline[1]);
+			order = memcmp(thisline[0], thisline[1], tl0_len < tl1_len ? tl0_len : tl1_len);
+			if (!order)
+				order = tl0_len < tl1_len ? -1 : tl0_len != tl1_len;
 		}
 
-		i = !thisline[0] + (!thisline[1] << 1);
-		if (i)
+		if (order == 0 && !i)
+			writeline(thisline[1], 2, flags);
+		else if (order > 0 && !(i & BB_EOF_1))
+			writeline(thisline[1], 1, flags);
+		else if (order < 0 && !(i & BB_EOF_0))
+			writeline(thisline[0], 0, flags);
+
+		if (i & BB_EOF_0 & BB_EOF_1) {
 			break;
-		order = strcmp(thisline[0], thisline[1]);
 
-		if (order >= 0)
-			writeline(thisline[1], order ? 1 : 2);
-		else
-			writeline(thisline[0], 0);
-	}
+		} else if (i) {
+			i = (i & BB_EOF_0 ? 1 : 0);
+			while (!feof(streams[i])) {
+				if ((order < 0 && i) || (order > 0 && !i))
+					writeline(thisline[i], i, flags);
+				fgets(thisline[i], LINE_LEN, streams[i]);
+			}
+			break;
 
-	/* EOF at least on one of the streams */
-	i &= 1;
-	if (thisline[i]) {
-		/* stream[i] is not at EOF yet */
-		/* we did not print thisline[i] yet */
-		char *p = thisline[i];
-		writeline(p, i);
-		while (1) {
-			free(p);
-			p = xmalloc_fgetline(stream[i]);
-			if (!p)
-				break;
-			writeline(p, i);
+		} else {
+			if (order >= 0)
+				fgets(thisline[1], LINE_LEN, streams[1]);
+			if (order <= 0)
+				fgets(thisline[0], LINE_LEN, streams[0]);
 		}
 	}
 
 	if (ENABLE_FEATURE_CLEAN_UP) {
-		fclose(stream[0]);
-		fclose(stream[1]);
+		fclose(streams[0]);
+		fclose(streams[1]);
 	}
 
 	return EXIT_SUCCESS;

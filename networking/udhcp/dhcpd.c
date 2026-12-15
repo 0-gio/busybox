@@ -12,7 +12,6 @@
 
 #include <syslog.h>
 #include "common.h"
-#include "dhcpc.h"
 #include "dhcpd.h"
 #include "options.h"
 
@@ -23,7 +22,7 @@ struct dhcpOfferedAddr *leases;
 
 
 int udhcpd_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int udhcpd_main(int argc UNUSED_PARAM, char **argv)
+int udhcpd_main(int argc, char **argv)
 {
 	fd_set rfds;
 	struct timeval tv;
@@ -36,14 +35,8 @@ int udhcpd_main(int argc UNUSED_PARAM, char **argv)
 	unsigned opt;
 	struct option_set *option;
 	struct dhcpOfferedAddr *lease, static_lease;
-	USE_FEATURE_UDHCP_PORT(char *str_P;)
 
-#if ENABLE_FEATURE_UDHCP_PORT
-	SERVER_PORT = 67;
-	CLIENT_PORT = 68;
-#endif
-
-	opt = getopt32(argv, "fS" USE_FEATURE_UDHCP_PORT("P:", &str_P));
+	opt = getopt32(argv, "fS");
 	argv += optind;
 
 	if (!(opt & 1)) { /* no -f */
@@ -55,12 +48,7 @@ int udhcpd_main(int argc UNUSED_PARAM, char **argv)
 		openlog(applet_name, LOG_PID, LOG_LOCAL0);
 		logmode |= LOGMODE_SYSLOG;
 	}
-#if ENABLE_FEATURE_UDHCP_PORT
-	if (opt & 4) { /* -P */
-		SERVER_PORT = xatou16(str_P);
-		CLIENT_PORT = SERVER_PORT + 1;
-	}
-#endif
+
 	/* Would rather not do read_config before daemonization -
 	 * otherwise NOMMU machines will parse config twice */
 	read_config(argv[0] ? argv[0] : DHCPD_CONF_FILE);
@@ -94,7 +82,7 @@ int udhcpd_main(int argc UNUSED_PARAM, char **argv)
 	leases = xzalloc(server_config.max_leases * sizeof(*leases));
 	read_leases(server_config.lease_file);
 
-	if (udhcp_read_interface(server_config.interface, &server_config.ifindex,
+	if (read_interface(server_config.interface, &server_config.ifindex,
 			   &server_config.server, server_config.arp)) {
 		retval = 1;
 		goto ret;
@@ -107,7 +95,7 @@ int udhcpd_main(int argc UNUSED_PARAM, char **argv)
 	while (1) { /* loop until universe collapses */
 
 		if (server_socket < 0) {
-			server_socket = udhcp_listen_socket(/*INADDR_ANY,*/ SERVER_PORT,
+			server_socket = listen_socket(/*INADDR_ANY,*/ SERVER_PORT,
 					server_config.interface);
 		}
 
@@ -145,7 +133,7 @@ int udhcpd_main(int argc UNUSED_PARAM, char **argv)
 		default: continue;	/* signal or error (probably EINTR) */
 		}
 
-		bytes = udhcp_recv_kernel_packet(&packet, server_socket); /* this waits for a packet - idle */
+		bytes = udhcp_get_packet(&packet, server_socket); /* this waits for a packet - idle */
 		if (bytes < 0) {
 			if (bytes == -1 && errno != EINTR) {
 				DEBUG("error on read, %s, reopening socket", strerror(errno));
@@ -180,7 +168,7 @@ int udhcpd_main(int argc UNUSED_PARAM, char **argv)
 		case DHCPDISCOVER:
 			DEBUG("Received DISCOVER");
 
-			if (send_offer(&packet) < 0) {
+			if (sendOffer(&packet) < 0) {
 				bb_error_msg("send OFFER failed");
 			}
 			break;
@@ -200,19 +188,20 @@ int udhcpd_main(int argc UNUSED_PARAM, char **argv)
 					if (server_id_align == server_config.server && requested
 					 && requested_align == lease->yiaddr
 					) {
-						send_ACK(&packet, lease->yiaddr);
+						sendACK(&packet, lease->yiaddr);
 					}
 				} else if (requested) {
 					/* INIT-REBOOT State */
 					if (lease->yiaddr == requested_align)
-						send_ACK(&packet, lease->yiaddr);
+						sendACK(&packet, lease->yiaddr);
 					else
-						send_NAK(&packet);
+						sendNAK(&packet);
 				} else if (lease->yiaddr == packet.ciaddr) {
 					/* RENEWING or REBINDING State */
-					send_ACK(&packet, lease->yiaddr);
-				} else { /* don't know what to do!!!! */
-					send_NAK(&packet);
+					sendACK(&packet, lease->yiaddr);
+				} else {
+					/* don't know what to do!!!! */
+					sendNAK(&packet);
 				}
 
 			/* what to do if we have no record of the client */
@@ -228,13 +217,13 @@ int udhcpd_main(int argc UNUSED_PARAM, char **argv)
 						memset(lease->chaddr, 0, 16);
 					/* make some contention for this address */
 					} else
-						send_NAK(&packet);
+						sendNAK(&packet);
 				} else {
 					uint32_t r = ntohl(requested_align);
 					if (r < server_config.start_ip
 				         || r > server_config.end_ip
 					) {
-						send_NAK(&packet);
+						sendNAK(&packet);
 					}
 					/* else remain silent */
 				}

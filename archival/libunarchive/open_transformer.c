@@ -8,57 +8,53 @@
 
 /* transformer(), more than meets the eye */
 /*
- * On MMU machine, the transform_prog is removed by macro magic
- * in include/unarchive.h. On NOMMU, transformer is removed.
+ * On MMU machine, the transform_prog and ... are stripped
+ * by a macro in include/unarchive.h. On NOMMU, transformer is stripped.
  */
-void FAST_FUNC open_transformer(int fd,
-	USE_DESKTOP(long long) int FAST_FUNC (*transformer)(int src_fd, int dst_fd),
-	const char *transform_prog)
+int open_transformer(int src_fd,
+	USE_DESKTOP(long long) int (*transformer)(int src_fd, int dst_fd),
+	const char *transform_prog, ...)
 {
-	struct fd_pair fd_pipe;
+	int fd_pipe[2];
 	int pid;
 
-	xpiped_pair(fd_pipe);
+	xpipe(fd_pipe);
 
 #if BB_MMU
 	pid = fork();
-	if (pid == -1)
-		bb_perror_msg_and_die("vfork" + 1);
 #else
 	pid = vfork();
-	if (pid == -1)
-		bb_perror_msg_and_die("vfork");
 #endif
+	if (pid == -1)
+		bb_perror_msg_and_die("fork failed");
 
 	if (pid == 0) {
+#if !BB_MMU
+		va_list ap;
+#endif
 		/* child process */
-		close(fd_pipe.rd); /* we don't want to read from the parent */
+		close(fd_pipe[0]); /* We don't wan't to read from the parent */
 		// FIXME: error check?
 #if BB_MMU
-		transformer(fd, fd_pipe.wr);
+		transformer(src_fd, fd_pipe[1]);
 		if (ENABLE_FEATURE_CLEAN_UP) {
-			close(fd_pipe.wr); /* send EOF */
-			close(fd);
+			close(fd_pipe[1]); /* Send EOF */
+			close(src_fd);
 		}
-		/* must be _exit! bug was actually seen here */
-		_exit(EXIT_SUCCESS);
+		exit(0);
 #else
-		{
-			char *argv[4];
-			xmove_fd(fd, 0);
-			xmove_fd(fd_pipe.wr, 1);
-			argv[0] = (char*)transform_prog;
-			argv[1] = (char*)"-cf";
-			argv[2] = (char*)"-";
-			argv[3] = NULL;
-			BB_EXECVP(transform_prog, argv);
-			bb_perror_msg_and_die("can't exec %s", transform_prog);
-		}
+		xmove_fd(src_fd, 0);
+		xmove_fd(fd_pipe[1], 1);
+		va_start(ap, transform_prog);
+		/* hoping that va_list -> char** on our CPU is working... */
+		BB_EXECVP(transform_prog, (void*)ap);
+		bb_perror_msg_and_die("exec failed");
 #endif
 		/* notreached */
 	}
 
 	/* parent process */
-	close(fd_pipe.wr); /* don't want to write to the child */
-	xmove_fd(fd_pipe.rd, fd);
+	close(fd_pipe[1]); /* Don't want to write to the child */
+
+	return fd_pipe[0];
 }

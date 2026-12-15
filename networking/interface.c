@@ -36,13 +36,6 @@
 #include "inet_common.h"
 #include "libbb.h"
 
-
-#if ENABLE_FEATURE_HWIB
-/* #include <linux/if_infiniband.h> */
-#undef INFINIBAND_ALEN
-#define INFINIBAND_ALEN 20
-#endif
-
 #if ENABLE_FEATURE_IPV6
 # define HAVE_AFINET6 1
 #else
@@ -89,7 +82,7 @@ struct in6_ifreq {
 #endif
 
 /* Display an Internet socket address. */
-static const char* FAST_FUNC INET_sprint(struct sockaddr *sap, int numeric)
+static const char *INET_sprint(struct sockaddr *sap, int numeric)
 {
 	static char *buff;
 
@@ -143,7 +136,7 @@ static int INET_getsock(char *bufp, struct sockaddr *sap)
 }
 #endif
 
-static int FAST_FUNC INET_input(/*int type,*/ const char *bufp, struct sockaddr *sap)
+static int INET_input(/*int type,*/ const char *bufp, struct sockaddr *sap)
 {
 	return INET_resolve(bufp, (struct sockaddr_in *) sap, 0);
 /*
@@ -159,19 +152,19 @@ static int FAST_FUNC INET_input(/*int type,*/ const char *bufp, struct sockaddr 
 }
 
 static const struct aftype inet_aftype = {
-	.name   = "inet",
-	.title  = "DARPA Internet",
-	.af     = AF_INET,
-	.alen   = 4,
-	.sprint = INET_sprint,
-	.input  = INET_input,
+	.name =		"inet",
+	.title =	"DARPA Internet",
+	.af =		AF_INET,
+	.alen =		4,
+	.sprint =	INET_sprint,
+	.input =	INET_input,
 };
 
 #ifdef HAVE_AFINET6
 
 /* Display an Internet socket address. */
 /* dirty! struct sockaddr usually doesn't suffer for inet6 addresses, fst. */
-static const char* FAST_FUNC INET6_sprint(struct sockaddr *sap, int numeric)
+static const char *INET6_sprint(struct sockaddr *sap, int numeric)
 {
 	static char *buff;
 
@@ -198,7 +191,7 @@ static int INET6_getsock(char *bufp, struct sockaddr *sap)
 }
 #endif
 
-static int FAST_FUNC INET6_input(/*int type,*/ const char *bufp, struct sockaddr *sap)
+static int INET6_input(/*int type,*/ const char *bufp, struct sockaddr *sap)
 {
 	return INET6_resolve(bufp, (struct sockaddr_in6 *) sap);
 /*
@@ -212,25 +205,25 @@ static int FAST_FUNC INET6_input(/*int type,*/ const char *bufp, struct sockaddr
 }
 
 static const struct aftype inet6_aftype = {
-	.name   = "inet6",
-	.title  = "IPv6",
-	.af     = AF_INET6,
-	.alen   = sizeof(struct in6_addr),
-	.sprint = INET6_sprint,
-	.input  = INET6_input,
+	.name =		"inet6",
+	.title =	"IPv6",
+	.af =		AF_INET6,
+	.alen =		sizeof(struct in6_addr),
+	.sprint =	INET6_sprint,
+	.input =	INET6_input,
 };
 
 #endif /* HAVE_AFINET6 */
 
 /* Display an UNSPEC address. */
-static char* FAST_FUNC UNSPEC_print(unsigned char *ptr)
+static char *UNSPEC_print(unsigned char *ptr)
 {
 	static char *buff;
 
 	char *pos;
 	unsigned int i;
 
-	if (!buff)
+	if (!buff);
 		buff = xmalloc(sizeof(struct sockaddr) * 3 + 1);
 	pos = buff;
 	for (i = 0; i < sizeof(struct sockaddr); i++) {
@@ -244,7 +237,7 @@ static char* FAST_FUNC UNSPEC_print(unsigned char *ptr)
 }
 
 /* Display an UNSPEC socket address. */
-static const char* FAST_FUNC UNSPEC_sprint(struct sockaddr *sap, int numeric UNUSED_PARAM)
+static const char *UNSPEC_sprint(struct sockaddr *sap, int numeric)
 {
 	if (sap->sa_family == 0xFFFF || sap->sa_family == 0)
 		return "[NONE SET]";
@@ -270,7 +263,7 @@ static const struct aftype *const aftypes[] = {
 };
 
 /* Check our protocol family table for this family. */
-const struct aftype* FAST_FUNC get_aftype(const char *name)
+const struct aftype *get_aftype(const char *name)
 {
 	const struct aftype *const *afp;
 
@@ -328,23 +321,23 @@ struct user_net_device_stats {
 
 struct interface {
 	struct interface *next, *prev;
-	char name[IFNAMSIZ];                    /* interface name        */
-	short type;                             /* if type               */
-	short flags;                            /* various flags         */
-	int metric;                             /* routing metric        */
-	int mtu;                                /* MTU value             */
-	int tx_queue_len;                       /* transmit queue length */
-	struct ifmap map;                       /* hardware setup        */
-	struct sockaddr addr;                   /* IP address            */
-	struct sockaddr dstaddr;                /* P-P IP address        */
-	struct sockaddr broadaddr;              /* IP broadcast address  */
-	struct sockaddr netmask;                /* IP network mask       */
+	char name[IFNAMSIZ];	/* interface name        */
+	short type;			/* if type               */
+	short flags;		/* various flags         */
+	int metric;			/* routing metric        */
+	int mtu;			/* MTU value             */
+	int tx_queue_len;	/* transmit queue length */
+	struct ifmap map;	/* hardware setup        */
+	struct sockaddr addr;	/* IP address            */
+	struct sockaddr dstaddr;	/* P-P IP address        */
+	struct sockaddr broadaddr;	/* IP broadcast address  */
+	struct sockaddr netmask;	/* IP network mask       */
 	int has_ip;
-	char hwaddr[32];                        /* HW address            */
+	char hwaddr[32];	/* HW address            */
 	int statistics_valid;
-	struct user_net_device_stats stats;     /* statistics            */
-	int keepalive;                          /* keepalive value for SLIP */
-	int outfill;                            /* outfill value for SLIP */
+	struct user_net_device_stats stats;	/* statistics            */
+	int keepalive;		/* keepalive value for SLIP */
+	int outfill;		/* outfill value for SLIP */
 };
 
 
@@ -395,7 +388,7 @@ static struct interface *add_interface(char *name)
 	}
 
 	new = xzalloc(sizeof(*new));
-	strncpy(new->name, name, IFNAMSIZ);
+	safe_strncpy(new->name, name, IFNAMSIZ);
 	nextp = ife ? &ife->next : &int_list;
 	new->prev = ife;
 	new->next = *nextp;
@@ -498,7 +491,7 @@ static void get_dev_fields(char *bp, struct interface *ife, int procnetdev_vsn)
 	}
 }
 
-static int procnetdev_version(char *buf)
+static inline int procnetdev_version(char *buf)
 {
 	if (strstr(buf, "compressed"))
 		return 2;
@@ -532,7 +525,7 @@ static int if_readconf(void)
 		if (ioctl_or_warn(skfd, SIOCGIFCONF, &ifc) < 0) {
 			goto out;
 		}
-		if (ifc.ifc_len == (int)(sizeof(struct ifreq) * numreqs)) {
+		if (ifc.ifc_len == sizeof(struct ifreq) * numreqs) {
 			/* assume it overflowed and try again */
 			numreqs += 10;
 			continue;
@@ -567,8 +560,9 @@ static int if_readlist_proc(char *target)
 	if (!target)
 		proc_read = 1;
 
-	fh = fopen_or_warn(_PATH_PROCNET_DEV, "r");
+	fh = fopen(_PATH_PROCNET_DEV, "r");
 	if (!fh) {
+		bb_perror_msg("warning: cannot open %s, limiting output", _PATH_PROCNET_DEV);
 		return if_readconf();
 	}
 	fgets(buf, sizeof buf, fh);	/* eat line */
@@ -680,6 +674,7 @@ static int if_fetch(struct interface *ife)
 	return 0;
 }
 
+
 static int do_if_fetch(struct interface *ife)
 {
 	if (if_fetch(ife) < 0) {
@@ -720,7 +715,7 @@ static const struct hwtype loop_hwtype = {
 #endif
 
 /* Display an Ethernet address in readable format. */
-static char* FAST_FUNC ether_print(unsigned char *ptr)
+static char *pr_ether(unsigned char *ptr)
 {
 	static char *buff;
 
@@ -732,15 +727,15 @@ static char* FAST_FUNC ether_print(unsigned char *ptr)
 	return buff;
 }
 
-static int FAST_FUNC ether_input(const char *bufp, struct sockaddr *sap);
+static int in_ether(const char *bufp, struct sockaddr *sap);
 
 static const struct hwtype ether_hwtype = {
-	.name  = "ether",
-	.title = "Ethernet",
-	.type  = ARPHRD_ETHER,
-	.alen  = ETH_ALEN,
-	.print = ether_print,
-	.input = ether_input
+	.name =		"ether",
+	.title =	"Ethernet",
+	.type =		ARPHRD_ETHER,
+	.alen =		ETH_ALEN,
+	.print =	pr_ether,
+	.input =	in_ether
 };
 
 static unsigned hexchar2int(char c)
@@ -754,7 +749,7 @@ static unsigned hexchar2int(char c)
 }
 
 /* Input an Ethernet address and convert to binary. */
-static int FAST_FUNC ether_input(const char *bufp, struct sockaddr *sap)
+static int in_ether(const char *bufp, struct sockaddr *sap)
 {
 	unsigned char *ptr;
 	char c;
@@ -811,17 +806,6 @@ static const struct hwtype sit_hwtype = {
 	.suppress_null_addr =	1
 };
 #endif
-#if ENABLE_FEATURE_HWIB
-static const struct hwtype ib_hwtype = {
-	.name  = "infiniband",
-	.title = "InfiniBand",
-	.type  = ARPHRD_INFINIBAND,
-	.alen  = INFINIBAND_ALEN,
-	.print = UNSPEC_print,
-	.input = in_ib,
-};
-#endif
-
 
 static const struct hwtype *const hwtypes[] = {
 	&loop_hwtype,
@@ -830,9 +814,6 @@ static const struct hwtype *const hwtypes[] = {
 	&unspec_hwtype,
 #if ENABLE_FEATURE_IPV6
 	&sit_hwtype,
-#endif
-#if ENABLE_FEATURE_HWIB
-	&ib_hwtype,
 #endif
 	NULL
 };
@@ -852,7 +833,7 @@ static const char *const if_port_text[] = {
 #endif
 
 /* Check our hardware type table for this type. */
-const struct hwtype* FAST_FUNC get_hwtype(const char *name)
+const struct hwtype *get_hwtype(const char *name)
 {
 	const struct hwtype *const *hwp;
 
@@ -866,7 +847,7 @@ const struct hwtype* FAST_FUNC get_hwtype(const char *name)
 }
 
 /* Check our hardware type table for this type. */
-const struct hwtype* FAST_FUNC get_hwntype(int type)
+const struct hwtype *get_hwntype(int type)
 {
 	const struct hwtype *const *hwp;
 
@@ -882,7 +863,7 @@ const struct hwtype* FAST_FUNC get_hwntype(int type)
 /* return 1 if address is all zeros */
 static int hw_null_address(const struct hwtype *hw, void *ap)
 {
-	int i;
+	unsigned int i;
 	unsigned char *address = (unsigned char *) ap;
 
 	for (i = 0; i < hw->alen; i++)
@@ -990,7 +971,7 @@ static void ife_print(struct interface *ptr)
 #define IPV6_ADDR_MAPPED        0x1000U
 #define IPV6_ADDR_RESERVED      0x2000U	/* reserved address space */
 
-	f = fopen_for_read(_PATH_PROCNET_IFINET6);
+	f = fopen(_PATH_PROCNET_IFINET6, "r");
 	if (f != NULL) {
 		while (fscanf
 			   (f, "%4s%4s%4s%4s%4s%4s%4s%4s %08x %02x %02x %02x %20s\n",
@@ -1212,67 +1193,7 @@ static int if_print(char *ifname)
 	return res;
 }
 
-#if ENABLE_FEATURE_HWIB
-/* Input an Infiniband address and convert to binary. */
-int FAST_FUNC in_ib(const char *bufp, struct sockaddr *sap)
-{
-	unsigned char *ptr;
-	char c;
-	const char *orig;
-	int i;
-	unsigned val;
-
-	sap->sa_family = ib_hwtype.type;
-	ptr = (unsigned char *) sap->sa_data;
-
-	i = 0;
-	orig = bufp;
-	while ((*bufp != '\0') && (i < INFINIBAND_ALEN)) {
-		val = 0;
-		c = *bufp++;
-		if (isdigit(c))
-			val = c - '0';
-		else if (c >= 'a' && c <= 'f')
-			val = c - 'a' + 10;
-		else if (c >= 'A' && c <= 'F')
-			val = c - 'A' + 10;
-		else {
-			errno = EINVAL;
-			return -1;
-		}
-		val <<= 4;
-		c = *bufp;
-		if (isdigit(c))
-			val |= c - '0';
-		else if (c >= 'a' && c <= 'f')
-			val |= c - 'a' + 10;
-		else if (c >= 'A' && c <= 'F')
-			val |= c - 'A' + 10;
-		else if (c == ':' || c == 0)
-			val >>= 4;
-		else {
-			errno = EINVAL;
-			return -1;
-		}
-		if (c != 0)
-			bufp++;
-		*ptr++ = (unsigned char) (val & 0377);
-		i++;
-
-		/* We might get a semicolon here - not required. */
-		if (*bufp == ':') {
-			bufp++;
-		}
-	}
-#ifdef DEBUG
-	fprintf(stderr, "in_ib(%s): %s\n", orig, UNSPEC_print(sap->sa_data));
-#endif
-	return 0;
-}
-#endif
-
-
-int FAST_FUNC display_interfaces(char *ifname)
+int display_interfaces(char *ifname)
 {
 	int status;
 

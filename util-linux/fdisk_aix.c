@@ -29,8 +29,8 @@ typedef struct {
   *      Some fixes
 */
 
-static smallint aix_other_endian; /* bool */
-static smallint aix_volumes = 1; /* max 15 */
+static int aix_other_endian;
+static short aix_volumes = 1;
 
 /*
  * only dealing with free blocks here
@@ -62,8 +62,8 @@ check_aix_label(void)
 	}
 	aix_other_endian = (aixlabel->magic == AIX_LABEL_MAGIC_SWAPPED);
 	update_units();
-	current_label_type = LABEL_AIX;
-	g_partitions = 1016;
+	current_label_type = label_aix;
+	partitions = 1016;
 	aix_volumes = 15;
 	aix_info();
 	/*aix_nolabel();*/              /* %% */

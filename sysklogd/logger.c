@@ -7,13 +7,27 @@
  * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
-/*
- * Done in syslogd_and_logger.c:
 #include "libbb.h"
+
+#if !defined CONFIG_SYSLOGD
+
 #define SYSLOG_NAMES
-#define SYSLOG_NAMES_CONST
-#include <syslog.h>
-*/
+#include <sys/syslog.h>
+
+#else
+#include <sys/syslog.h>
+#  ifndef __dietlibc__
+	/* We have to do this since the header file defines static
+	 * structures.  Argh.... bad libc, bad, bad...
+	 */
+	typedef struct _code {
+		char *c_name;
+		int c_val;
+	} CODE;
+	extern CODE prioritynames[];
+	extern CODE facilitynames[];
+#  endif
+#endif
 
 /* Decode a symbolic name to a numeric value
  * this function is based on code
@@ -22,9 +36,9 @@
  *
  * Original copyright notice is retained at the end of this file.
  */
-static int decode(char *name, const CODE *codetab)
+static int decode(char *name, CODE * codetab)
 {
-	const CODE *c;
+	CODE *c;
 
 	if (isdigit(*name))
 		return atoi(name);
@@ -66,7 +80,6 @@ static int pencode(char *s)
 	return ((lev & LOG_PRIMASK) | (fac & LOG_FACMASK));
 }
 
-#define strbuf bb_common_bufsiz1
 
 int logger_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int logger_main(int argc, char **argv)
@@ -93,6 +106,7 @@ int logger_main(int argc, char **argv)
 	argc -= optind;
 	argv += optind;
 	if (!argc) {
+#define strbuf bb_common_bufsiz1
 		while (fgets(strbuf, COMMON_BUFSIZE, stdin)) {
 			if (strbuf[0]
 			 && NOT_LONE_CHAR(strbuf, '\n')
@@ -118,8 +132,6 @@ int logger_main(int argc, char **argv)
 	return EXIT_SUCCESS;
 }
 
-/* Clean up. Needed because we are included from syslogd_and_logger.c */
-#undef strbuf
 
 /*-
  * Copyright (c) 1983, 1993

@@ -4,29 +4,28 @@
 #
 # License is GPLv2, see LICENSE in the busybox tarball for full license text.
 
-# This file defines two functions, "testing" and "optional"
-# and a couple more...
+# This file defines two functions, "testing" and "optionflag"
 
 # The following environment variables may be set to enable optional behavior
 # in "testing":
 #    VERBOSE - Print the diff -u of each failed test case.
 #    DEBUG - Enable command tracing.
-#    SKIP - do not perform this test (this is set by "optional")
+#    SKIP - do not perform this test (this is set by "optionflag")
 #
 # The "testing" function takes five arguments:
-#	$1) Test description
-#	$2) Command(s) to run. May have pipes, redirects, etc
-#	$3) Expected result on stdout
-#	$4) Data to be written to file "input"
-#	$5) Data to be written to stdin
+#	$1) Description to display when running command
+#	$2) Command line arguments to command
+#	$3) Expected result (on stdout)
+#	$4) Data written to file "input"
+#	$5) Data written to stdin
 #
-# The exit value of testing is the exit value of $2 it ran.
+# The exit value of testing is the exit value of the command it ran.
 #
 # The environment variable "FAILCOUNT" contains a cumulative total of the
 # number of failed tests.
 
 # The "optional" function is used to skip certain tests, ala:
-#   optional CONFIG_FEATURE_THINGY
+#   optionflag CONFIG_FEATURE_THINGY
 #
 # The "optional" function checks the environment variable "OPTIONFLAGS",
 # which is either empty (in which case it always clears SKIP) or
@@ -40,11 +39,11 @@ export SKIP=
 
 optional()
 {
-  option=`echo ":$OPTIONFLAGS:" | grep ":$1:"`
+  option=`echo "$OPTIONFLAGS" | egrep "(^|:)$1(:|\$)"`
   # Not set?
   if [ -z "$1" ] || [ -z "$OPTIONFLAGS" ] || [ ${#option} -ne 0 ]
   then
-    SKIP=
+    SKIP=""
     return
   fi
   SKIP=1
@@ -55,15 +54,15 @@ optional()
 testing()
 {
   NAME="$1"
-  [ -n "$1" ] || NAME="$2"
+  [ -z "$1" ] && NAME=$2
 
   if [ $# -ne 5 ]
   then
-    echo "Test $NAME has wrong number of arguments (must be 5) ($# $*)" >&2
-    exit 1
+    echo "Test $NAME has the wrong number of arguments ($# $*)" >&2
+    exit
   fi
 
-  [ -z "$DEBUG" ] || set -x
+  [ -n "$DEBUG" ] && set -x
 
   if [ -n "$SKIP" ]
   then
@@ -71,23 +70,24 @@ testing()
     return 0
   fi
 
-  $ECHO -ne "$3" > expected
-  $ECHO -ne "$4" > input
+  echo -ne "$3" > expected
+  echo -ne "$4" > input
   [ -z "$VERBOSE" ] || echo "echo '$5' | $2"
-  $ECHO -ne "$5" | eval "$2" > actual
+  echo -ne "$5" | eval "$2" > actual
   RETVAL=$?
 
-  if cmp expected actual >/dev/null 2>/dev/null
+  cmp expected actual >/dev/null 2>/dev/null
+  if [ $? -ne 0 ]
   then
-    echo "PASS: $NAME"
-  else
-    FAILCOUNT=$(($FAILCOUNT + 1))
+    FAILCOUNT=$[$FAILCOUNT+1]
     echo "FAIL: $NAME"
-    [ -z "$VERBOSE" ] || diff -u expected actual
+    [ -n "$VERBOSE" ] && diff -u expected actual
+  else
+    echo "PASS: $NAME"
   fi
   rm -f input expected actual
 
-  [ -z "$DEBUG" ] || set +x
+  [ -n "$DEBUG" ] && set +x
 
   return $RETVAL
 }
@@ -101,14 +101,13 @@ mkchroot()
 {
   [ $# -lt 2 ] && return
 
-  $ECHO -n .
+  echo -n .
 
   dest=$1
   shift
   for i in "$@"
   do
-    #bashism: [ "${i:0:1}" == "/" ] || i=$(which $i)
-    i=$(which $i) # no-op for /bin/prog
+    [ "${i:0:1}" == "/" ] || i=$(which $i)
     [ -f "$dest/$i" ] && continue
     if [ -e "$i" ]
     then
@@ -136,7 +135,7 @@ dochroot()
 
   # Copy utilities from command line arguments
 
-  $ECHO -n "Setup chroot"
+  echo -n "Setup chroot"
   mkchroot tmpdir4chroot $*
   echo
 
@@ -152,3 +151,4 @@ dochroot()
   umount -l tmpdir4chroot
   rmdir tmpdir4chroot
 }
+

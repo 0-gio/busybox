@@ -18,9 +18,9 @@
 static const char fmtstr_d[] ALIGN1 = "%A, %d %B %Y";
 static const char fmtstr_t[] ALIGN1 = "%H:%M:%S";
 
-void FAST_FUNC print_login_issue(const char *issue_file, const char *tty)
+void print_login_issue(const char *issue_file, const char *tty)
 {
-	FILE *fp;
+	FILE *fd;
 	int c;
 	char buf[256+1];
 	const char *outbuf;
@@ -32,10 +32,10 @@ void FAST_FUNC print_login_issue(const char *issue_file, const char *tty)
 
 	puts("\r");	/* start a new line */
 
-	fp = fopen_for_read(issue_file);
-	if (!fp)
+	fd = fopen(issue_file, "r");
+	if (!fd)
 		return;
-	while ((c = fgetc(fp)) != EOF) {
+	while ((c = fgetc(fd)) != EOF) {
 		outbuf = buf;
 		buf[0] = c;
 		buf[1] = '\0';
@@ -44,13 +44,12 @@ void FAST_FUNC print_login_issue(const char *issue_file, const char *tty)
 			buf[2] = '\0';
 		}
 		if (c == '\\' || c == '%') {
-			c = fgetc(fp);
+			c = fgetc(fd);
 			switch (c) {
 			case 's':
 				outbuf = uts.sysname;
 				break;
 			case 'n':
-			case 'h':
 				outbuf = uts.nodename;
 				break;
 			case 'r':
@@ -64,13 +63,18 @@ void FAST_FUNC print_login_issue(const char *issue_file, const char *tty)
 				break;
 			case 'D':
 			case 'o':
-				outbuf = uts.domainname;
+				c = getdomainname(buf, sizeof(buf) - 1);
+				buf[c >= 0 ? c : 0] = '\0';
 				break;
 			case 'd':
 				strftime(buf, sizeof(buf), fmtstr_d, localtime(&t));
 				break;
 			case 't':
 				strftime(buf, sizeof(buf), fmtstr_t, localtime(&t));
+				break;
+			case 'h':
+				gethostname(buf, sizeof(buf) - 1);
+				buf[sizeof(buf) - 1] = '\0';
 				break;
 			case 'l':
 				outbuf = tty;
@@ -81,49 +85,17 @@ void FAST_FUNC print_login_issue(const char *issue_file, const char *tty)
 		}
 		fputs(outbuf, stdout);
 	}
-	fclose(fp);
+	fclose(fd);
 	fflush(stdout);
 }
 
-void FAST_FUNC print_login_prompt(void)
+void print_login_prompt(void)
 {
-	char *hostname = safe_gethostname();
+	char buf[MAXHOSTNAMELEN+1];
 
-	fputs(hostname, stdout);
+	if (gethostname(buf, MAXHOSTNAMELEN) == 0)
+		fputs(buf, stdout);
+
 	fputs(LOGIN, stdout);
 	fflush(stdout);
-	free(hostname);
-}
-
-/* Clear dangerous stuff, set PATH */
-static const char forbid[] ALIGN1 =
-	"ENV" "\0"
-	"BASH_ENV" "\0"
-	"HOME" "\0"
-	"IFS" "\0"
-	"SHELL" "\0"
-	"LD_LIBRARY_PATH" "\0"
-	"LD_PRELOAD" "\0"
-	"LD_TRACE_LOADED_OBJECTS" "\0"
-	"LD_BIND_NOW" "\0"
-	"LD_AOUT_LIBRARY_PATH" "\0"
-	"LD_AOUT_PRELOAD" "\0"
-	"LD_NOWARN" "\0"
-	"LD_KEEPDIR" "\0";
-
-int FAST_FUNC sanitize_env_if_suid(void)
-{
-	const char *p;
-
-	if (getuid() == geteuid())
-		return 0;
-
-	p = forbid;
-	do {
-		unsetenv(p);
-		p += strlen(p) + 1;
-	} while (*p);
-	putenv((char*)bb_PATH_root_path);
-
-	return 1; /* we indeed were run by different user! */
 }

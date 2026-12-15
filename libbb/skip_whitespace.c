@@ -9,7 +9,7 @@
 
 #include "libbb.h"
 
-char* FAST_FUNC skip_whitespace(const char *s)
+char *skip_whitespace(const char *s)
 {
 	/* NB: isspace('\0') returns 0 */
 	while (isspace(*s)) ++s;
@@ -17,7 +17,7 @@ char* FAST_FUNC skip_whitespace(const char *s)
 	return (char *) s;
 }
 
-char* FAST_FUNC skip_non_whitespace(const char *s)
+char *skip_non_whitespace(const char *s)
 {
 	while (*s && !isspace(*s)) ++s;
 

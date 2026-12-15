@@ -24,7 +24,7 @@
 union semun {
 	int val;
 	struct semid_ds *buf;
-	unsigned short *array;
+	unsigned short int *array;
 	struct seminfo *__buf;
 };
 #endif
@@ -111,7 +111,7 @@ int ipcrm_main(int argc, char **argv)
 				what = SEM;
 
 			if (remove_ids(what, argc-2, &argv[2]))
-				fflush_stdout_and_exit(EXIT_FAILURE);
+				fflush_stdout_and_exit(1);
 			printf("resource(s) deleted\n");
 			return 0;
 		}

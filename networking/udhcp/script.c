@@ -18,7 +18,7 @@ static const uint8_t max_option_length[] = {
 	[OPTION_IP] =		sizeof("255.255.255.255 "),
 	[OPTION_IP_PAIR] =	sizeof("255.255.255.255 ") * 2,
 	[OPTION_STRING] =	1,
-#if ENABLE_FEATURE_UDHCP_RFC3397
+#if ENABLE_FEATURE_RFC3397
 	[OPTION_STR1035] =	1,
 #endif
 	[OPTION_BOOLEAN] =	sizeof("yes "),
@@ -33,7 +33,7 @@ static const uint8_t max_option_length[] = {
 static inline int upper_length(int length, int opt_index)
 {
 	return max_option_length[opt_index] *
-		(length / dhcp_option_lengths[opt_index]);
+		(length / option_lengths[opt_index]);
 }
 
 
@@ -44,20 +44,19 @@ static int sprintip(char *dest, const char *pre, const uint8_t *ip)
 
 
 /* really simple implementation, just count the bits */
-static int mton(uint32_t mask)
+static int mton(struct in_addr *mask)
 {
-	int i = 0;
-	mask = ntohl(mask); /* 111110000-like bit pattern */
-	while (mask) {
-		i++;
-		mask <<= 1;
-	}
-	return i;
+	int i;
+	unsigned long bits = ntohl(mask->s_addr);
+	/* too bad one can't check the carry bit, etc in c bit
+	 * shifting */
+	for (i = 0; i < 32 && !((bits >> i) & 1); i++);
+	return 32 - i;
 }
 
 
 /* Allocate and fill with the text of option 'option'. */
-static char *alloc_fill_opts(uint8_t *option, const struct dhcp_option *type_p, const char *opt_name)
+static char *alloc_fill_opts(uint8_t *option, const struct dhcp_option *type_p)
 {
 	int len, type, optlen;
 	uint16_t val_u16;
@@ -68,10 +67,10 @@ static char *alloc_fill_opts(uint8_t *option, const struct dhcp_option *type_p, 
 
 	len = option[OPT_LEN - 2];
 	type = type_p->flags & TYPE_MASK;
-	optlen = dhcp_option_lengths[type];
+	optlen = option_lengths[type];
 
-	dest = ret = xmalloc(upper_length(len, type) + strlen(opt_name) + 2);
-	dest += sprintf(ret, "%s=", opt_name);
+	dest = ret = xmalloc(upper_length(len, type) + strlen(type_p->name) + 2);
+	dest += sprintf(ret, "%s=", type_p->name);
 
 	for (;;) {
 		switch (type) {
@@ -109,7 +108,7 @@ static char *alloc_fill_opts(uint8_t *option, const struct dhcp_option *type_p, 
 			memcpy(dest, option, len);
 			dest[len] = '\0';
 			return ret;	 /* Short circuit this case */
-#if ENABLE_FEATURE_UDHCP_RFC3397
+#if ENABLE_FEATURE_RFC3397
 		case OPTION_STR1035:
 			/* unpack option into dest; use ret for prefix (i.e., "optname=") */
 			dest = dname_dec(option, len, ret);
@@ -133,8 +132,8 @@ static char **fill_envp(struct dhcpMessage *packet)
 	int i, j;
 	char **envp;
 	char *var;
-	const char *opt_name;
 	uint8_t *temp;
+	struct in_addr subnet;
 	char over = 0;
 
 	if (packet) {
@@ -172,23 +171,17 @@ static char **fill_envp(struct dhcpMessage *packet)
 	envp[j] = xmalloc(sizeof("ip=255.255.255.255"));
 	sprintip(envp[j++], "ip=", (uint8_t *) &packet->yiaddr);
 
-	opt_name = dhcp_option_strings;
-	i = 0;
-	while (*opt_name) {
+	for (i = 0; dhcp_options[i].code; i++) {
 		temp = get_option(packet, dhcp_options[i].code);
 		if (!temp)
-			goto next;
-		envp[j++] = alloc_fill_opts(temp, &dhcp_options[i], opt_name);
+			continue;
+		envp[j++] = alloc_fill_opts(temp, &dhcp_options[i]);
 
 		/* Fill in a subnet bits option for things like /24 */
 		if (dhcp_options[i].code == DHCP_SUBNET) {
-			uint32_t subnet;
 			memcpy(&subnet, temp, 4);
-			envp[j++] = xasprintf("mask=%d", mton(subnet));
+			envp[j++] = xasprintf("mask=%d", mton(&subnet));
 		}
- next:
-		opt_name += strlen(opt_name) + 1;
-		i++;
 	}
 	if (packet->siaddr) {
 		envp[j] = xmalloc(sizeof("siaddr=255.255.255.255"));
@@ -209,7 +202,7 @@ static char **fill_envp(struct dhcpMessage *packet)
 
 
 /* Call a script with a par file and env vars */
-void FAST_FUNC udhcp_run_script(struct dhcpMessage *packet, const char *name)
+void udhcp_run_script(struct dhcpMessage *packet, const char *name)
 {
 	int pid;
 	char **envp, **curr;
@@ -230,9 +223,9 @@ void FAST_FUNC udhcp_run_script(struct dhcpMessage *packet, const char *name)
 		/* exec script */
 		execle(client_config.script, client_config.script,
 		       name, NULL, envp);
-		bb_perror_msg_and_die("exec %s", client_config.script);
+		bb_perror_msg_and_die("script %s failed", client_config.script);
 	}
-	safe_waitpid(pid, NULL, 0);
+	waitpid(pid, NULL, 0);
 	for (curr = envp; *curr; curr++)
 		free(*curr);
 	free(envp);

@@ -24,6 +24,7 @@
  * This is needed to avoid collision with kill -9 ... syntax
  */
 
+int kill_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int kill_main(int argc, char **argv)
 {
 	char *arg;
@@ -96,33 +97,29 @@ int kill_main(int argc, char **argv)
 		if (arg[0] != '-') goto do_it_now;
 	}
 
-	arg++; /* skip '-' */
-	if (argc > 1 && arg[0] == 's' && arg[1] == '\0') { /* -s SIG? */
-		argc--;
-		arg = *++argv;
-	} /* else it must be -SIG */
-	signo = get_signum(arg);
+	/* -SIG */
+	signo = get_signum(&arg[1]);
 	if (signo < 0) { /* || signo > MAX_SIGNUM ? */
-		bb_error_msg("bad signal name '%s'", arg);
+		bb_error_msg("bad signal name '%s'", &arg[1]);
 		return EXIT_FAILURE;
 	}
 	arg = *++argv;
 	argc--;
 
 do_it_now:
-	pid = getpid();
 
 	if (killall5) {
 		pid_t sid;
 		procps_status_t* p = NULL;
 
-		/* Find out our own session id */
-		sid = getsid(pid);
 		/* Now stop all processes */
 		kill(-1, SIGSTOP);
+		/* Find out our own session id */
+		pid = getpid();
+		sid = getsid(pid);
 		/* Now kill all processes except our session */
 		while ((p = procps_scan(p, PSSCAN_PID|PSSCAN_SID))) {
-			if (p->sid != (unsigned)sid && p->pid != (unsigned)pid && p->pid != 1)
+			if (p->sid != sid && p->pid != pid && p->pid != 1)
 				kill(p->pid, signo);
 		}
 		/* And let them continue */
@@ -132,12 +129,13 @@ do_it_now:
 
 	/* Pid or name is required for kill/killall */
 	if (argc < 1) {
-		bb_error_msg("you need to specify whom to kill");
+		puts("You need to specify whom to kill");
 		return EXIT_FAILURE;
 	}
 
 	if (killall) {
 		/* Looks like they want to do a killall.  Do that */
+		pid = getpid();
 		while (arg) {
 			pid_t* pidList;
 

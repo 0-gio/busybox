@@ -4,7 +4,7 @@
  *
  * Copyright (C) 1999,2000,2001 by Lineo, inc.
  * Written by Mark Whitley <markw@codepoet.org>
- * debloated by Bernhard Reutner-Fischer
+ * debloated by Bernhard Fischer
  *
  * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
@@ -16,11 +16,13 @@
 
 /* option vars */
 static const char optstring[] ALIGN1 = "b:c:f:d:sn";
-#define CUT_OPT_BYTE_FLGS     (1 << 0)
-#define CUT_OPT_CHAR_FLGS     (1 << 1)
-#define CUT_OPT_FIELDS_FLGS   (1 << 2)
-#define CUT_OPT_DELIM_FLGS    (1 << 3)
-#define CUT_OPT_SUPPRESS_FLGS (1 << 4)
+#define CUT_OPT_BYTE_FLGS	(1<<0)
+#define CUT_OPT_CHAR_FLGS	(1<<1)
+#define CUT_OPT_FIELDS_FLGS	(1<<2)
+#define CUT_OPT_DELIM_FLGS	(1<<3)
+#define CUT_OPT_SUPPRESS_FLGS (1<<4)
+
+static char delim = '\t';	/* delimiter, default is tab */
 
 struct cut_list {
 	int startpos;
@@ -33,6 +35,11 @@ enum {
 	NON_RANGE = -1
 };
 
+/* growable array holding a series of lists */
+static struct cut_list *cut_lists;
+static unsigned int nlists;	/* number of elements in above list */
+
+
 static int cmpfunc(const void *a, const void *b)
 {
 	return (((struct cut_list *) a)->startpos -
@@ -40,19 +47,18 @@ static int cmpfunc(const void *a, const void *b)
 
 }
 
-static void cut_file(FILE *file, char delim, const struct cut_list *cut_lists, unsigned nlists)
+static void cut_file(FILE * file)
 {
-	char *line;
-	unsigned linenum = 0;	/* keep these zero-based to be consistent */
+	char *line = NULL;
+	unsigned int linenum = 0;	/* keep these zero-based to be consistent */
 
 	/* go through every line in the file */
-	while ((line = xmalloc_fgetline(file)) != NULL) {
+	while ((line = xmalloc_getline(file)) != NULL) {
 
 		/* set up a list so we can keep track of what's been printed */
-		int linelen = strlen(line);
-		char *printed = xzalloc(linelen + 1);
-		char *orig_line = line;
-		unsigned cl_pos = 0;
+		char * printed = xzalloc(strlen(line) * sizeof(char));
+		char * orig_line = line;
+		unsigned int cl_pos = 0;
 		int spos;
 
 		/* cut based on chars/bytes XXX: only works when sizeof(char) == byte */
@@ -60,19 +66,15 @@ static void cut_file(FILE *file, char delim, const struct cut_list *cut_lists, u
 			/* print the chars specified in each cut list */
 			for (; cl_pos < nlists; cl_pos++) {
 				spos = cut_lists[cl_pos].startpos;
-				while (spos < linelen) {
+				while (spos < strlen(line)) {
 					if (!printed[spos]) {
 						printed[spos] = 'X';
 						putchar(line[spos]);
 					}
 					spos++;
 					if (spos > cut_lists[cl_pos].endpos
-					/* NON_RANGE is -1, so if below is true,
-					 * the above was true too (spos is >= 0) */
-					/* || cut_lists[cl_pos].endpos == NON_RANGE */
-					) {
+						|| cut_lists[cl_pos].endpos == NON_RANGE)
 						break;
-					}
 				}
 			}
 		} else if (delim == '\n') {	/* cut by lines */
@@ -80,17 +82,16 @@ static void cut_file(FILE *file, char delim, const struct cut_list *cut_lists, u
 
 			/* get out if we have no more lists to process or if the lines
 			 * are lower than what we're interested in */
-			if (((int)linenum < spos) || (cl_pos >= nlists))
+			if (linenum < spos || cl_pos >= nlists)
 				goto next_line;
 
 			/* if the line we're looking for is lower than the one we were
 			 * passed, it means we displayed it already, so move on */
-			while (spos < (int)linenum) {
+			while (spos < linenum) {
 				spos++;
 				/* go to the next list if we're at the end of this one */
 				if (spos > cut_lists[cl_pos].endpos
-				 || cut_lists[cl_pos].endpos == NON_RANGE
-				) {
+					|| cut_lists[cl_pos].endpos == NON_RANGE) {
 					cl_pos++;
 					/* get out if there's no more lists to process */
 					if (cl_pos >= nlists)
@@ -98,7 +99,7 @@ static void cut_file(FILE *file, char delim, const struct cut_list *cut_lists, u
 					spos = cut_lists[cl_pos].startpos;
 					/* get out if the current line is lower than the one
 					 * we just became interested in */
-					if ((int)linenum < spos)
+					if (linenum < spos)
 						goto next_line;
 				}
 			}
@@ -149,7 +150,7 @@ static void cut_file(FILE *file, char delim, const struct cut_list *cut_lists, u
 					 * this is a list, and we're not at the end of that
 					 * list */
 				} while (spos <= cut_lists[cl_pos].endpos && line
-						&& cut_lists[cl_pos].endpos != NON_RANGE);
+						 && cut_lists[cl_pos].endpos != NON_RANGE);
 			}
 		}
 		/* if we printed anything at all, we need to finish it with a
@@ -162,35 +163,30 @@ static void cut_file(FILE *file, char delim, const struct cut_list *cut_lists, u
 	}
 }
 
+static const char _op_on_field[] ALIGN1 = " only when operating on fields";
+
 int cut_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int cut_main(int argc UNUSED_PARAM, char **argv)
+int cut_main(int argc, char **argv)
 {
-	/* growable array holding a series of lists */
-	struct cut_list *cut_lists = NULL;
-	unsigned nlists = 0;	/* number of elements in above list */
-	char delim = '\t';	/* delimiter, default is tab */
 	char *sopt, *ltok;
-	unsigned opt;
 
 	opt_complementary = "b--bcf:c--bcf:f--bcf";
-	opt = getopt32(argv, optstring, &sopt, &sopt, &sopt, &ltok);
+	getopt32(argv, optstring, &sopt, &sopt, &sopt, &ltok);
 //	argc -= optind;
 	argv += optind;
-	if (!(opt & (CUT_OPT_BYTE_FLGS | CUT_OPT_CHAR_FLGS | CUT_OPT_FIELDS_FLGS)))
+	if (!(option_mask32 & (CUT_OPT_BYTE_FLGS | CUT_OPT_CHAR_FLGS | CUT_OPT_FIELDS_FLGS)))
 		bb_error_msg_and_die("expected a list of bytes, characters, or fields");
 
-	if (opt & CUT_OPT_DELIM_FLGS) {
-		if (ltok[0] && ltok[1]) { /* more than 1 char? */
+	if (option_mask32 & CUT_OPT_DELIM_FLGS) {
+		if (strlen(ltok) > 1) {
 			bb_error_msg_and_die("the delimiter must be a single character");
 		}
 		delim = ltok[0];
 	}
 
 	/*  non-field (char or byte) cutting has some special handling */
-	if (!(opt & CUT_OPT_FIELDS_FLGS)) {
-		static const char _op_on_field[] ALIGN1 = " only when operating on fields";
-
-		if (opt & CUT_OPT_SUPPRESS_FLGS) {
+	if (!(option_mask32 & CUT_OPT_FIELDS_FLGS)) {
+		if (option_mask32 & CUT_OPT_SUPPRESS_FLGS) {
 			bb_error_msg_and_die
 				("suppressing non-delimited lines makes sense%s",
 				 _op_on_field);
@@ -210,16 +206,19 @@ int cut_main(int argc UNUSED_PARAM, char **argv)
 		char *ntok;
 		int s = 0, e = 0;
 
-		/* take apart the lists, one by one (they are separated with commas) */
+		/* take apart the lists, one by one (they are separated with commas */
 		while ((ltok = strsep(&sopt, ",")) != NULL) {
 
 			/* it's actually legal to pass an empty list */
-			if (!ltok[0])
+			if (strlen(ltok) == 0)
 				continue;
 
 			/* get the start pos */
 			ntok = strsep(&ltok, "-");
-			if (!ntok[0]) {
+			if (ntok == NULL) {
+				bb_error_msg
+					("internal error: ntok is null for start pos!?\n");
+			} else if (strlen(ntok) == 0) {
 				s = BOL;
 			} else {
 				s = xatoi_u(ntok);
@@ -230,14 +229,15 @@ int cut_main(int argc UNUSED_PARAM, char **argv)
 			}
 
 			/* get the end pos */
-			if (ltok == NULL) {
+			ntok = strsep(&ltok, "-");
+			if (ntok == NULL) {
 				e = NON_RANGE;
-			} else if (!ltok[0]) {
+			} else if (strlen(ntok) == 0) {
 				e = EOL;
 			} else {
-				e = xatoi_u(ltok);
-				/* if the user specified and end position of 0,
-				 * that means "til the end of the line" */
+				e = xatoi_u(ntok);
+				/* if the user specified and end position of 0, that means "til the
+				 * end of the line */
 				if (e == 0)
 					e = EOL;
 				e--;	/* again, arrays are zero based, lines are 1 based */
@@ -245,13 +245,15 @@ int cut_main(int argc UNUSED_PARAM, char **argv)
 					e = NON_RANGE;
 			}
 
+			/* if there's something left to tokenize, the user passed
+			 * an invalid list */
+			if (ltok)
+				bb_error_msg_and_die("invalid byte or field list");
+
 			/* add the new list */
-			cut_lists = xrealloc_vector(cut_lists, 4, nlists);
-			/* NB: startpos is always >= 0,
-			 * while endpos may be = NON_RANGE (-1) */
-			cut_lists[nlists].startpos = s;
-			cut_lists[nlists].endpos = e;
-			nlists++;
+			cut_lists = xrealloc(cut_lists, sizeof(struct cut_list) * (++nlists));
+			cut_lists[nlists-1].startpos = s;
+			cut_lists[nlists-1].endpos = e;
 		}
 
 		/* make sure we got some cut positions out of all that */
@@ -264,24 +266,23 @@ int cut_main(int argc UNUSED_PARAM, char **argv)
 		qsort(cut_lists, nlists, sizeof(struct cut_list), cmpfunc);
 	}
 
-	{
-		int retval = EXIT_SUCCESS;
-
-		if (!*argv)
-			*--argv = (char *)"-";
+	/* argv[0..argc-1] should be names of file to process. If no
+	 * files were specified or '-' was specified, take input from stdin.
+	 * Otherwise, we process all the files specified. */
+	if (argv[0] == NULL || LONE_DASH(argv[0])) {
+		cut_file(stdin);
+	} else {
+		FILE *file;
 
 		do {
-			FILE *file = fopen_or_warn_stdin(*argv);
-			if (!file) {
-				retval = EXIT_FAILURE;
-				continue;
+			file = fopen_or_warn(argv[0], "r");
+			if (file) {
+				cut_file(file);
+				fclose(file);
 			}
-			cut_file(file, delim, cut_lists, nlists);
-			fclose_if_not_stdin(file);
 		} while (*++argv);
-
-		if (ENABLE_FEATURE_CLEAN_UP)
-			free(cut_lists);
-		fflush_stdout_and_exit(retval);
 	}
+	if (ENABLE_FEATURE_CLEAN_UP)
+		free(cut_lists);
+	return EXIT_SUCCESS;
 }
