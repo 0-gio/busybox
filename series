@@ -5,4 +5,3 @@
 0005-udhcpc-when-decoding-DHCP_SUBNET-ensure-it-is-4-bytes-long.patch
 0006-avm-telnetd.patch
 0007-avm-relro.patch
-0008-TFTP-support-for-Docsis-specification.patch
