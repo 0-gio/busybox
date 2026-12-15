@@ -12,3 +12,4 @@
 0012-archival-libarchive-sanitize-filenames-on-output.patch
 0013-testsuite-tar-tests-fix-test-after-cve-2025-46394.patch
 0014-wget-dont-allow-control-characters-or-spaces-in-the-URL.patch
+0008-TFTP-support-for-Docsis-specification.patch
