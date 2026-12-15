@@ -3,7 +3,7 @@
  *
  * Copyright (C) 89, 91, 1995-2006 Free Software Foundation, Inc.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  *
  * David MacKenzie <djm@gnu.ai.mit.edu>
  *
@@ -48,12 +48,8 @@ static void expand(FILE *file, unsigned tab_size, unsigned opt)
 			if (c == '\t') {
 				unsigned len;
 				*ptr = '\0';
-# if ENABLE_UNICODE_SUPPORT
-				{
-					uni_stat_t uni_stat;
-					printable_string(&uni_stat, ptr_strbeg);
-					len = uni_stat.unicode_width;
-				}
+# if ENABLE_FEATURE_ASSUME_UNICODE
+				len = unicode_strlen(ptr_strbeg);
 # else
 				len = ptr - ptr_strbeg;
 # endif
@@ -81,13 +77,12 @@ static void unexpand(FILE *file, unsigned tab_size, unsigned opt)
 
 		while (*ptr) {
 			unsigned n;
-			unsigned len = 0;
+			unsigned len;
 
 			while (*ptr == ' ') {
+				column++;
 				ptr++;
-				len++;
 			}
-			column += len;
 			if (*ptr == '\t') {
 				column += tab_size - (column % tab_size);
 				ptr++;
@@ -95,26 +90,22 @@ static void unexpand(FILE *file, unsigned tab_size, unsigned opt)
 			}
 
 			n = column / tab_size;
-			if (n) {
-				len = column = column % tab_size;
-				while (n--)
-					putchar('\t');
-			}
+			column = column % tab_size;
+			while (n--)
+				putchar('\t');
 
 			if ((opt & OPT_INITIAL) && ptr != line) {
-				printf("%*s%s", len, "", ptr);
+				printf("%*s%s", column, "", ptr);
 				break;
 			}
 			n = strcspn(ptr, "\t ");
-			printf("%*s%.*s", len, "", n, ptr);
-# if ENABLE_UNICODE_SUPPORT
+			printf("%*s%.*s", column, "", n, ptr);
+# if ENABLE_FEATURE_ASSUME_UNICODE
 			{
 				char c;
-				uni_stat_t uni_stat;
 				c = ptr[n];
 				ptr[n] = '\0';
-				printable_string(&uni_stat, ptr);
-				len = uni_stat.unicode_width;
+				len = unicode_strlen(ptr);
 				ptr[n] = c;
 			}
 # else
