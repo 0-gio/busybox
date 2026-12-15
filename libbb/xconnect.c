@@ -4,7 +4,7 @@
  *
  * Connect to host at port using address resolution from getaddrinfo
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under GPLv2, see file LICENSE in this tarball for details.
  */
 
 #include <sys/types.h>
@@ -14,34 +14,13 @@
 #include <sys/un.h>
 #include "libbb.h"
 
-int FAST_FUNC setsockopt_int(int fd, int level, int optname, int optval)
-{
-	return setsockopt(fd, level, optname, &optval, sizeof(int));
-}
-int FAST_FUNC setsockopt_1(int fd, int level, int optname)
-{
-	return setsockopt_int(fd, level, optname, 1);
-}
-int FAST_FUNC setsockopt_SOL_SOCKET_int(int fd, int optname, int optval)
-{
-	return setsockopt_int(fd, SOL_SOCKET, optname, optval);
-}
-int FAST_FUNC setsockopt_SOL_SOCKET_1(int fd, int optname)
-{
-	return setsockopt_SOL_SOCKET_int(fd, optname, 1);
-}
-
 void FAST_FUNC setsockopt_reuseaddr(int fd)
 {
-	setsockopt_SOL_SOCKET_1(fd, SO_REUSEADDR);
+	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &const_int_1, sizeof(const_int_1));
 }
 int FAST_FUNC setsockopt_broadcast(int fd)
 {
-	return setsockopt_SOL_SOCKET_1(fd, SO_BROADCAST);
-}
-int FAST_FUNC setsockopt_keepalive(int fd)
-{
-	return setsockopt_SOL_SOCKET_1(fd, SO_KEEPALIVE);
+	return setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &const_int_1, sizeof(const_int_1));
 }
 
 #ifdef SO_BINDTODEVICE
@@ -155,18 +134,16 @@ int FAST_FUNC get_nport(const struct sockaddr *sa)
 	return -1;
 }
 
-void FAST_FUNC set_nport(struct sockaddr *sa, unsigned port)
+void FAST_FUNC set_nport(len_and_sockaddr *lsa, unsigned port)
 {
 #if ENABLE_FEATURE_IPV6
-	if (sa->sa_family == AF_INET6) {
-		struct sockaddr_in6 *sin6 = (void*) sa;
-		sin6->sin6_port = port;
+	if (lsa->u.sa.sa_family == AF_INET6) {
+		lsa->u.sin6.sin6_port = port;
 		return;
 	}
 #endif
-	if (sa->sa_family == AF_INET) {
-		struct sockaddr_in *sin = (void*) sa;
-		sin->sin_port = port;
+	if (lsa->u.sa.sa_family == AF_INET) {
+		lsa->u.sin.sin_port = port;
 		return;
 	}
 	/* What? UNIX socket? IPX?? :) */
@@ -192,7 +169,7 @@ IF_NOT_FEATURE_IPV6(sa_family_t af = AF_INET;)
 	const char *cp;
 	struct addrinfo hint;
 
-	if (ENABLE_FEATURE_UNIX_LOCAL && is_prefixed_with(host, "local:")) {
+	if (ENABLE_FEATURE_UNIX_LOCAL && strncmp(host, "local:", 6) == 0) {
 		struct sockaddr_un *sun;
 
 		r = xzalloc(LSA_LEN_SIZE + sizeof(struct sockaddr_un));
@@ -306,7 +283,7 @@ IF_NOT_FEATURE_IPV6(sa_family_t af = AF_INET;)
 	memcpy(&r->u.sa, used_res->ai_addr, used_res->ai_addrlen);
 
  set_port:
-	set_nport(&r->u.sa, htons(port));
+	set_nport(r, htons(port));
  ret:
 	if (result)
 		freeaddrinfo(result);
@@ -343,28 +320,26 @@ len_and_sockaddr* FAST_FUNC xdotted2sockaddr(const char *host, int port)
 	return str2sockaddr(host, port, AF_UNSPEC, AI_NUMERICHOST | DIE_ON_ERROR);
 }
 
-int FAST_FUNC xsocket_type(len_and_sockaddr **lsap, int family, int sock_type)
+#undef xsocket_type
+int FAST_FUNC xsocket_type(len_and_sockaddr **lsap, IF_FEATURE_IPV6(int family,) int sock_type)
 {
+	IF_NOT_FEATURE_IPV6(enum { family = AF_INET };)
 	len_and_sockaddr *lsa;
 	int fd;
 	int len;
 
-	if (family == AF_UNSPEC) {
 #if ENABLE_FEATURE_IPV6
+	if (family == AF_UNSPEC) {
 		fd = socket(AF_INET6, sock_type, 0);
 		if (fd >= 0) {
 			family = AF_INET6;
 			goto done;
 		}
-#endif
 		family = AF_INET;
 	}
-
+#endif
 	fd = xsocket(family, sock_type, 0);
-
 	len = sizeof(struct sockaddr_in);
-	if (family == AF_UNIX)
-		len = sizeof(struct sockaddr_un);
 #if ENABLE_FEATURE_IPV6
 	if (family == AF_INET6) {
  done:
@@ -380,7 +355,7 @@ int FAST_FUNC xsocket_type(len_and_sockaddr **lsap, int family, int sock_type)
 
 int FAST_FUNC xsocket_stream(len_and_sockaddr **lsap)
 {
-	return xsocket_type(lsap, AF_UNSPEC, SOCK_STREAM);
+	return xsocket_type(lsap, IF_FEATURE_IPV6(AF_UNSPEC,) SOCK_STREAM);
 }
 
 static int create_and_bind_or_die(const char *bindaddr, int port, int sock_type)
@@ -393,8 +368,8 @@ static int create_and_bind_or_die(const char *bindaddr, int port, int sock_type)
 		/* user specified bind addr dictates family */
 		fd = xsocket(lsa->u.sa.sa_family, sock_type, 0);
 	} else {
-		fd = xsocket_type(&lsa, AF_UNSPEC, sock_type);
-		set_nport(&lsa->u.sa, htons(port));
+		fd = xsocket_type(&lsa, IF_FEATURE_IPV6(AF_UNSPEC,) sock_type);
+		set_nport(lsa, htons(port));
 	}
 	setsockopt_reuseaddr(fd);
 	xbind(fd, &lsa->u.sa, lsa->len);
@@ -467,7 +442,7 @@ static char* FAST_FUNC sockaddr2str(const struct sockaddr *sa, int flags)
 	if (rc)
 		return NULL;
 	if (flags & IGNORE_PORT)
-		return xstrdup(printable_string(host));
+		return xstrdup(host);
 #if ENABLE_FEATURE_IPV6
 	if (sa->sa_family == AF_INET6) {
 		if (strchr(host, ':')) /* heh, it's not a resolved hostname */
@@ -478,7 +453,7 @@ static char* FAST_FUNC sockaddr2str(const struct sockaddr *sa, int flags)
 #endif
 	/* For now we don't support anything else, so it has to be INET */
 	/*if (sa->sa_family == AF_INET)*/
-		return xasprintf("%s:%s", printable_string(host), serv);
+		return xasprintf("%s:%s", host, serv);
 	/*return xstrdup(host);*/
 }
 

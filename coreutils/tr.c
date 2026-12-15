@@ -13,7 +13,7 @@
  * This version of tr is adapted from Minix tr and was modified
  * by Erik Andersen <andersen@codepoet.org> to be used in busybox.
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 /* http://www.opengroup.org/onlinepubs/009695399/utilities/tr.html
  * TODO: graph, print
@@ -47,18 +47,6 @@
 //config:	  useful for cases when no other way of expressing a character
 //config:	  is possible.
 
-//usage:#define tr_trivial_usage
-//usage:       "[-cds] STRING1 [STRING2]"
-//usage:#define tr_full_usage "\n\n"
-//usage:       "Translate, squeeze, or delete characters from stdin, writing to stdout\n"
-//usage:     "\n	-c	Take complement of STRING1"
-//usage:     "\n	-d	Delete input characters coded STRING1"
-//usage:     "\n	-s	Squeeze multiple output characters of STRING2 into one character"
-//usage:
-//usage:#define tr_example_usage
-//usage:       "$ echo \"gdkkn vnqkc\" | tr [a-y] [b-z]\n"
-//usage:       "hello world\n"
-
 #include "libbb.h"
 
 enum {
@@ -91,6 +79,7 @@ static void map(char *pvector,
  *   Character classes, e.g. [:upper:] ==> A...Z
  *   Equiv classess, e.g. [=A=] ==> A   (hmmmmmmm?)
  * not supported:
+ *   \ooo-\ooo - octal ranges
  *   [x*N] - repeat char x N times
  *   [x*] - repeat char x until it fills STRING2:
  * # echo qwe123 | /usr/bin/tr 123456789 '[d]'
@@ -98,7 +87,7 @@ static void map(char *pvector,
  * # echo qwe123 | /usr/bin/tr 123456789 '[d*]'
  * qweddd
  */
-static unsigned expand(char *arg, char **buffer_p)
+static unsigned expand(const char *arg, char **buffer_p)
 {
 	char *buffer = *buffer_p;
 	unsigned pos = 0;
@@ -112,17 +101,9 @@ static unsigned expand(char *arg, char **buffer_p)
 			*buffer_p = buffer = xrealloc(buffer, size);
 		}
 		if (*arg == '\\') {
-			const char *z;
 			arg++;
-			z = arg;
-			ac = bb_process_escape_sequence(&z);
-			arg = (char *)z;
-			arg--;
-			*arg = ac;
-			/*
-			 * fall through, there may be a range.
-			 * If not, current char will be treated anyway.
-			 */
+			buffer[pos++] = bb_process_escape_sequence(&arg);
+			continue;
 		}
 		if (arg[1] == '-') { /* "0-9..." */
 			ac = arg[2];
@@ -131,15 +112,9 @@ static unsigned expand(char *arg, char **buffer_p)
 				continue; /* next iter will copy '-' and stop */
 			}
 			i = (unsigned char) *arg;
-			arg += 3; /* skip 0-9 or 0-\ */
-			if (ac == '\\') {
-				const char *z;
-				z = arg;
-				ac = bb_process_escape_sequence(&z);
-				arg = (char *)z;
-			}
 			while (i <= ac) /* ok: i is unsigned _int_ */
 				buffer[pos++] = i++;
+			arg += 3; /* skip 0-9 */
 			continue;
 		}
 		if ((ENABLE_FEATURE_TR_CLASSES || ENABLE_FEATURE_TR_EQUIV)
@@ -228,7 +203,7 @@ static unsigned expand(char *arg, char **buffer_p)
 				buffer[pos++] = *arg; /* copy CHAR */
 				if (!arg[0] || arg[1] != '=' || arg[2] != ']')
 					bb_show_usage();
-				arg += 3;  /* skip CHAR=] */
+				arg += 3;	/* skip CHAR=] */
 				continue;
 			}
 			/* The rest of "[xyz..." cases is treated as normal
@@ -283,9 +258,9 @@ int tr_main(int argc UNUSED_PARAM, char **argv)
 	char *invec  = vector + ASCII;
 	char *outvec = vector + ASCII * 2;
 
-#define TR_OPT_complement   (3 << 0)
-#define TR_OPT_delete       (1 << 2)
-#define TR_OPT_squeeze_reps (1 << 3)
+#define TR_OPT_complement	(3 << 0)
+#define TR_OPT_delete		(1 << 2)
+#define TR_OPT_squeeze_reps	(1 << 3)
 
 	for (i = 0; i < ASCII; i++) {
 		vector[i] = i;
@@ -347,12 +322,6 @@ int tr_main(int argc UNUSED_PARAM, char **argv)
 			continue;
 		}
 		str2[out_index++] = last = coded;
-	}
-
-	if (ENABLE_FEATURE_CLEAN_UP) {
-		free(vector);
-		free(str2);
-		free(str1);
 	}
 
 	return EXIT_SUCCESS;
