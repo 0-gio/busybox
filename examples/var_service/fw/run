@@ -8,7 +8,7 @@ extif="if"
 ext_open_tcp="22 80 88" # space-separated
 
 # Make ourself one-shot
-svc -o .
+sv o .
 # Debug
 #date '+%Y-%m-%d %H:%M:%S' >>"$0.log"
 
@@ -179,9 +179,7 @@ ipt="iptables -t nat -A OUTPUT"
 #       OUTGOING TRAFFIC
 ipt="iptables -t nat -A POSTROUTING"
 # Masquerade boxes on my private net
-for e in $extif; do
-	doit $ipt -s 192.168.0.0/24 -o $e -j MASQUERADE
-done
+doit $ipt -s 192.168.0.0/24 -o $extif -j MASQUERADE
 
 #       *** mangle ***
 ### DEBUG
@@ -206,9 +204,7 @@ fi
 doit $ipt -p tcp -j REJECT	# Anything else isn't ok. REJECT = irc opens faster
 				# (it probes proxy ports, DROP will incur timeout delays)
 ipt="iptables -t filter -A INPUT"
-for e in $extif; do
-	doit $ipt -i $e -j iext
-done
+doit $ipt -i $extif -j iext
 
 
 echo; echo "* Enabling forwarding"
@@ -226,12 +222,12 @@ echo; echo "* Routing:"
 ip r l
 echo; echo "* Firewall:"
 {
-echo '---FILTER--'
-iptables -v -L -x -n
-echo '---NAT-----'
-iptables -t nat -v -L -x -n
-echo '---MANGLE--'
-iptables -t mangle -v -L -x -n
+echo '---FILTER--';
+iptables -v -L -x -n;
+echo '---NAT-----';
+iptables -t nat -v -L -x -n;
+echo '---MANGLE--';
+iptables -t mangle -v -L -x -n;
 } \
 | grep -v '^$' | grep -Fv 'bytes target'
 echo

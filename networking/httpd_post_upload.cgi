@@ -18,7 +18,7 @@
 # ^M    <--------- extra empty line
 # -----------------------------29995809218093749221856446032--^M
 
-file=$(mktemp)
+file=/tmp/$$-$RANDOM
 
 CR=`printf '\r'`
 

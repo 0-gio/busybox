@@ -4,8 +4,9 @@
 #
 
 config UDHCPD
-	bool "udhcpd (21 kb)"
+	bool "udhcpd"
 	default y
+	select PLATFORM_LINUX
 	help
 	udhcpd is a DHCP server geared primarily toward embedded systems,
 	while striving to be fully functional and RFC compliant.
@@ -43,7 +44,7 @@ config DHCPD_LEASES_FILE
 	of the file. Normally it is safe to leave it untouched.
 
 config DUMPLEASES
-	bool "dumpleases (5.1 kb)"
+	bool "dumpleases (6.4 kb)"
 	default y
 	help
 	dumpleases displays the leases written out by the udhcpd.
@@ -51,7 +52,7 @@ config DUMPLEASES
 	by the absolute time that it expires in seconds from epoch.
 
 config DHCPRELAY
-	bool "dhcprelay (5.2 kb)"
+	bool "dhcprelay (5.8 kb)"
 	default y
 	help
 	dhcprelay listens for DHCP requests on one or more interfaces
@@ -59,8 +60,9 @@ config DHCPRELAY
 	server.
 
 config UDHCPC
-	bool "udhcpc (24 kb)"
+	bool "udhcpc"
 	default y
+	select PLATFORM_LINUX
 	help
 	udhcpc is a DHCP client geared primarily toward embedded systems,
 	while striving to be fully functional and RFC compliant.
@@ -92,30 +94,17 @@ config FEATURE_UDHCPC_SANITIZEOPT
 config UDHCPC_DEFAULT_SCRIPT
 	string "Absolute path to config script"
 	default "/usr/share/udhcpc/default.script"
-	depends on UDHCPC
+	depends on UDHCPC || UDHCPC6
 	help
 	This script is called after udhcpc receives an answer. See
 	examples/udhcp for a working example. Normally it is safe
 	to leave this untouched.
-
-config UDHCPC6_DEFAULT_SCRIPT
-	string "Absolute path to config script for IPv6"
-	default "/usr/share/udhcpc/default6.script"
-	depends on UDHCPC6
 
 # udhcpc6 config is inserted here:
 INSERT
 
 comment "Common options for DHCP applets"
         depends on UDHCPD || UDHCPC || UDHCPC6 || DHCPRELAY
-
-config UDHCPC_DEFAULT_INTERFACE
-	string "Default interface name"
-	default "eth0"
-	depends on UDHCPC || UDHCPC6
-	help
-	The interface that will be used if no other interface is
-	specified on the commandline.
 
 config FEATURE_UDHCP_PORT
 	bool "Enable '-P port' option for udhcpd and udhcpc"
@@ -127,7 +116,7 @@ config FEATURE_UDHCP_PORT
 
 config UDHCP_DEBUG
 	int "Maximum verbosity level (0..9)"
-	default 2
+	default 9
 	range 0 9
 	depends on UDHCPD || UDHCPC || UDHCPC6 || DHCPRELAY
 	help

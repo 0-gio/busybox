@@ -6,45 +6,39 @@
  *
  * Licensed under GPLv2, see file LICENSE in this source tree.
  */
-#if defined(__linux__)
-# include <sys/prctl.h>
-# define PRCTL
-#elif defined(__FreeBSD__)
-# include <sys/procctl.h>
-# define PROCCTL
-#endif
+#include <sys/prctl.h>
 #include "libbb.h"
 #include "mail.h"
 
-// common signal handler
+// generic signal handler
 static void signal_handler(int signo)
 {
+#define err signo
 	if (SIGALRM == signo) {
-		bb_simple_error_msg_and_die("timed out");
+		bb_error_msg_and_die("timed out");
 	}
 
-	// SIGCHLD. reap the zombie if we expect one
-	if (G.helper_pid == 0)
-		return;
-#define status signo
-	if (safe_waitpid(G.helper_pid, &status, WNOHANG) > 0) {
-		G.helper_pid = 0;
-		if (WIFSIGNALED(status))
-			bb_error_msg_and_die("helper killed by signal %u", WTERMSIG(status));
-		if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
-			bb_error_msg_and_die("helper exited (%u)", WEXITSTATUS(status));
+	// SIGCHLD. reap zombies
+	if (safe_waitpid(G.helper_pid, &err, WNOHANG) > 0) {
+		if (WIFSIGNALED(err))
+			bb_error_msg_and_die("helper killed by signal %u", WTERMSIG(err));
+		if (WIFEXITED(err)) {
+			G.helper_pid = 0;
+			if (WEXITSTATUS(err))
+				bb_error_msg_and_die("helper exited (%u)", WEXITSTATUS(err));
+		}
 	}
-#undef status
+#undef err
 }
 
 void FAST_FUNC launch_helper(const char **argv)
 {
-	pid_t pid;
-	struct fd_pair child_out;
-	struct fd_pair child_in;
+	// setup vanilla unidirectional pipes interchange
+	int i;
+	int pipes[4];
 
-	xpiped_pair(child_out);
-	xpiped_pair(child_in);
+	xpipe(pipes);
+	xpipe(pipes + 2);
 
 	// NB: handler must be installed before vfork
 	bb_signals(0
@@ -52,52 +46,40 @@ void FAST_FUNC launch_helper(const char **argv)
 		+ (1 << SIGALRM)
 		, signal_handler);
 
-	fflush_all();
-	pid = xvfork();
-	if (pid == 0) {
+	G.helper_pid = xvfork();
+
+	i = (!G.helper_pid) * 2; // for parent:0, for child:2
+	close(pipes[i + 1]);     // 1 or 3 - closing one write end
+	close(pipes[2 - i]);     // 2 or 0 - closing one read end
+	xmove_fd(pipes[i], STDIN_FILENO);      // 0 or 2 - using other read end
+	xmove_fd(pipes[3 - i], STDOUT_FILENO); // 3 or 1 - using other write end
+	// End result:
+	// parent stdout [3] -> child stdin [2]
+	// child stdout [1] -> parent stdin [0]
+
+	if (!G.helper_pid) {
 		// child
-		close(child_in.wr);
-		close(child_out.rd);
-		xmove_fd(child_in.rd, STDIN_FILENO);
-		xmove_fd(child_out.wr, STDOUT_FILENO);
 		// if parent dies, get SIGTERM
-#if defined(PRCTL)
 		prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0);
-#elif defined(PROCCTL)
-		{
-			int signum = SIGTERM;
-			procctl(P_PID, 0, PROC_PDEATHSIG_CTL, &signum);
-		}
-#endif
 		// try to execute connection helper
 		// NB: SIGCHLD & SIGALRM revert to SIG_DFL on exec
 		BB_EXECVP_or_die((char**)argv);
 	}
-	G.helper_pid = pid;
-	close(child_out.wr);
-	close(child_in.rd);
-	xmove_fd(child_out.rd, STDIN_FILENO);
-	xmove_fd(child_in.wr, STDOUT_FILENO);
 
 	// parent goes on
-}
-
-void FAST_FUNC send_r_n(const char *s)
-{
-	if (G.verbose)
-		bb_error_msg("send:'%s'", s);
-	printf("%s\r\n", s);
 }
 
 char* FAST_FUNC send_mail_command(const char *fmt, const char *param)
 {
 	char *msg;
-	if (G.timeout)
-		alarm(G.timeout);
+	if (timeout)
+		alarm(timeout);
 	msg = (char*)fmt;
 	if (fmt) {
 		msg = xasprintf(fmt, param);
-		send_r_n(msg);
+		if (verbose)
+			bb_error_msg("send:'%s'", msg);
+		printf("%s\r\n", msg);
 	}
 	fflush_all();
 	return msg;
@@ -125,7 +107,7 @@ static char* FAST_FUNC parse_url(char *url, char **user, char **pass)
 }
 */
 
-static void encode_n_base64(const char *fname, const char *text, size_t len)
+void FAST_FUNC encode_base64(char *fname, const char *text, const char *eol)
 {
 	enum {
 		SRC_BUF_SIZE = 57,  /* This *MUST* be a multiple of 3 */
@@ -134,19 +116,25 @@ static void encode_n_base64(const char *fname, const char *text, size_t len)
 #define src_buf text
 	char src[SRC_BUF_SIZE];
 	FILE *fp = fp;
+	ssize_t len = len;
 	char dst_buf[DST_BUF_SIZE + 1];
 
 	if (fname) {
-		fp = (NOT_LONE_DASH(fname)) ? xfopen_for_read(fname) : stdin;
+		fp = (NOT_LONE_DASH(fname)) ? xfopen_for_read(fname) : (FILE *)text;
 		src_buf = src;
-	}
+	} else if (text) {
+		// though we do not call uuencode(NULL, NULL) explicitly
+		// still we do not want to break things suddenly
+		len = strlen(text);
+	} else
+		return;
 
 	while (1) {
 		size_t size;
 		if (fname) {
 			size = fread((char *)src_buf, 1, SRC_BUF_SIZE, fp);
 			if ((ssize_t)size < 0)
-				bb_simple_perror_msg_and_die(bb_msg_read_error);
+				bb_perror_msg_and_die(bb_msg_read_error);
 		} else {
 			size = len;
 			if (len > SRC_BUF_SIZE)
@@ -157,7 +145,7 @@ static void encode_n_base64(const char *fname, const char *text, size_t len)
 		// encode the buffer we just read in
 		bb_uuencode(dst_buf, src_buf, size, bb_uuenc_tbl_base64);
 		if (fname) {
-			puts("");
+			puts(eol);
 		} else {
 			src_buf += size;
 			len -= size;
@@ -167,21 +155,6 @@ static void encode_n_base64(const char *fname, const char *text, size_t len)
 	if (fname && NOT_LONE_DASH(fname))
 		fclose(fp);
 #undef src_buf
-}
-
-void FAST_FUNC printstr_base64(const char *text)
-{
-	encode_n_base64(NULL, text, strlen(text));
-}
-
-void FAST_FUNC printbuf_base64(const char *text, unsigned len)
-{
-	encode_n_base64(NULL, text, len);
-}
-
-void FAST_FUNC printfile_base64(const char *fname)
-{
-	encode_n_base64(fname, NULL, 0);
 }
 
 /*
@@ -197,5 +170,5 @@ void FAST_FUNC get_cred_or_die(int fd)
 		G.pass = xmalloc_reads(fd, /* maxsize: */ NULL);
 	}
 	if (!G.user || !*G.user || !G.pass)
-		bb_simple_error_msg_and_die("no username or password");
+		bb_error_msg_and_die("no username or password");
 }

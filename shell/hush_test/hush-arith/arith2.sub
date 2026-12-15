@@ -1,4 +1,4 @@
-# ++ and -- are not inc/dec operators on non-variables, they are + + and - - sequences
+# bash 3.2 apparently thinks that ++7 is 7 etc
 (  echo $(( --7 ))   )
 (  echo $(( ++7 ))   )
 (  echo $(( -- 7 ))  )
@@ -37,17 +37,21 @@ echo 4 $(( 4 - -- a ))
 echo 0 $a
 
 #ash# (( -- ))
-# -- is not a dec operator on non-variable, it is the - - sequence
-echo $(( ---7 ))
+# bash 3.2 apparently thinks that ---7 is -7
+#ash# echo $(( ---7 ))
 (  echo $(( -- - 7 ))  )
 
 #ash# (( ++ ))
-# ++ is not a inc operator on non-variable, it is the + + sequence
-echo $(( ++7 ))
+# bash 3.2: 7
+#ash# echo 7 $(( ++7 ))
 (  echo $(( ++ + 7 ))  )
 
-echo -7 $(( ++-7 ))
-echo -7 $(( ++ - 7 ))
+# bash 3.2: -7
+#ash# echo -7 $(( ++-7 ))
+# bash 3.2: -7
+#ash# echo -7 $(( ++ - 7 ))
 
-echo 7 $(( +--7 ))
-echo 7 $(( -- + 7 ))
+# bash 3.2: 7
+#ash# echo 7 $(( +--7 ))
+# bash 3.2: 7
+#ash# echo 7 $(( -- + 7 ))

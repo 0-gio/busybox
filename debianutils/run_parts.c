@@ -23,7 +23,7 @@
  * broken compatibility because the BusyBox policy doesn't allow them.
  */
 //config:config RUN_PARTS
-//config:	bool "run-parts (6.1 kb)"
+//config:	bool "run-parts (5.6 kb)"
 //config:	default y
 //config:	help
 //config:	run-parts is a utility designed to run all the scripts in a directory.
@@ -113,24 +113,13 @@ enum {
 };
 
 /* Is this a valid filename (upper/lower alpha, digits,
- * underscores, hyphens, and non-leading dots only?)
+ * underscores, and hyphens only?)
  */
 static bool invalid_name(const char *c)
 {
 	c = bb_basename(c);
 
-	if (*c == '.')
-		return *c;
-
-	/* Debian run-parts 4.8.3, manpage:
-	 * "...the names must consist entirely of ASCII letters,
-	 * ASCII digits, ASCII underscores, and ASCII minus-hyphens.
-	 * However, the name must not begin with a period."
-	 * The last sentence is a giveaway that something is fishy
-	 * (why mention leading dot if dots are not allowed anyway?).
-	 * Yes, you guessed it right: in fact non-leading dots ARE allowed.
-	 */
-	while (isalnum(*c) || *c == '_' || *c == '-' || *c == '.')
+	while (*c && (isalnum(*c) || *c == '_' || *c == '-'))
 		c++;
 
 	return *c; /* TRUE (!0) if terminating NUL is not reached */
@@ -142,13 +131,12 @@ static int bb_alphasort(const void *p1, const void *p2)
 	return (option_mask32 & OPT_r) ? -r : r;
 }
 
-static int FAST_FUNC act(struct recursive_state *state,
-		const char *file, struct stat *statbuf)
+static int FAST_FUNC act(const char *file, struct stat *statbuf, void *args UNUSED_PARAM, int depth)
 {
-	if (state->depth == 0)
+	if (depth == 1)
 		return TRUE;
 
-	if (state->depth == 1
+	if (depth == 2
 	 && (  !(statbuf->st_mode & (S_IFREG | S_IFLNK))
 	    || invalid_name(file)
 	    || (!(option_mask32 & OPT_l) && access(file, X_OK) != 0))
@@ -211,8 +199,9 @@ int run_parts_main(int argc UNUSED_PARAM, char **argv)
 			ACTION_RECURSE|ACTION_FOLLOWLINKS,
 			act,            /* file action */
 			act,            /* dir action */
-			NULL            /* user data */
-	);
+			NULL,           /* user data */
+			1               /* depth */
+		);
 
 	if (!names)
 		return 0;
