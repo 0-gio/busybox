@@ -33,9 +33,6 @@ extern void archive_copy_file(const archive_handle_t *archive_handle, const int 
 		}
 //		archive_xread_all(archive_handle, buffer, size);
 		size = archive_xread(archive_handle, buffer, size);
-        if (size == 0) {
-            bb_error_msg_and_die("Unexpected EOF");
-        }
 
 		if (write(dst_fd, buffer, size) != size) {
 			bb_error_msg_and_die ("Short write");
