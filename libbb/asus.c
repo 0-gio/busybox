@@ -25,7 +25,7 @@ static int _get_cmdline(const int pid, char *cmdline, const size_t cmdline_len)
 	FILE *fp;
 	char path[512], buf[2048] = {0}, *ptr;
 	long int fsize;
-
+	
 	if(!cmdline)
 		return 0;
 
@@ -34,7 +34,7 @@ static int _get_cmdline(const int pid, char *cmdline, const size_t cmdline_len)
 	if(fp)
 	{
 		memset(cmdline, 0, cmdline_len);
-
+		
 		fsize = fread(buf, 1, sizeof(buf), fp);
 		ptr = buf;
 		while(ptr - buf <  fsize)
@@ -81,7 +81,7 @@ static int _get_ppid(const int pid)
 	return ppid;
 }
 
-int asus_check_caller(void)
+int asus_check_caller()
 {
 	pid_t ppid, pid;
 	char cmdline[2048];

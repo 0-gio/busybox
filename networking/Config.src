@@ -48,35 +48,21 @@ config VERBOSE_RESOLUTION_ERRORS
 	  "can't resolve 'hostname.com'" and want to know more.
 	  This may increase size of your executable a bit.
 
-config FEATURE_TLS_SHA1
-	bool "In TLS code, support ciphers which use deprecated SHA1"
-	depends on TLS
-	default n
-	help
-	Selecting this option increases interoperability with very old
-	servers, but slightly increases code size.
-
-	Most TLS servers support SHA256 today (2018), since SHA1 is
-	considered possibly insecure (although not yet definitely broken).
-
 config ARP
 	bool "arp"
 	default y
-	select PLATFORM_LINUX
 	help
 	  Manipulate the system ARP cache.
 
 config ARPING
 	bool "arping"
 	default y
-	select PLATFORM_LINUX
 	help
 	  Ping hosts by ARP packets.
 
 config BRCTL
 	bool "brctl"
 	default y
-	select PLATFORM_LINUX
 	help
 	  Manage ethernet bridges.
 	  Supports addbr/delbr and addif/delif.
@@ -93,12 +79,12 @@ config FEATURE_BRCTL_FANCY
 	  This adds about 600 bytes.
 
 config FEATURE_BRCTL_SHOW
-	bool "Support show"
+	bool "Support show, showmac and showstp"
 	default y
 	depends on BRCTL && FEATURE_BRCTL_FANCY
 	help
 	  Add support for option which prints the current config:
-	    show
+	    showmacs, showstp, show
 
 config DNSD
 	bool "dnsd"
@@ -109,7 +95,6 @@ config DNSD
 config ETHER_WAKE
 	bool "ether-wake"
 	default y
-	select PLATFORM_LINUX
 	help
 	  Send a magic packet to wake up sleeping machines.
 
@@ -144,13 +129,6 @@ config FEATURE_FTPD_ACCEPT_BROKEN_LIST
 	  It might prevent you from listing files starting with "-" and
 	  it increases the code size by ~40 bytes.
 	  Most other ftp servers seem to behave similar to this.
-
-config FEATURE_FTP_AUTHENTICATION
-	bool "Enable authentication"
-	default y
-	depends on FTPD
-	help
-	  Enable basic system login as seen in telnet etc.
 
 config FTPGET
 	bool "ftpget"
@@ -192,6 +170,14 @@ config FEATURE_HTTPD_RANGES
 	  "Range: bytes=NNN-[MMM]" header. Allows for resuming interrupted
 	  downloads, seeking in multimedia players etc.
 
+config FEATURE_HTTPD_USE_SENDFILE
+	bool "Use sendfile system call"
+	default y
+	depends on HTTPD
+	help
+	  When enabled, httpd will use the kernel sendfile() function
+	  instead of read/write loop.
+
 config FEATURE_HTTPD_SETUID
 	bool "Enable -u <user> option"
 	default y
@@ -209,22 +195,14 @@ config FEATURE_HTTPD_BASIC_AUTH
 	help
 	  Utilizes password settings from /etc/httpd.conf for basic
 	  authentication on a per url basis.
-	  Example for httpd.conf file:
-	  /adm:toor:PaSsWd
 
 config FEATURE_HTTPD_AUTH_MD5
 	bool "Support MD5 crypted passwords for http Authentication"
 	default y
 	depends on FEATURE_HTTPD_BASIC_AUTH
 	help
-	  Enables encrypted passwords, and wildcard user/passwords
-	  in httpd.conf file.
-	  User '*' means 'any system user name is ok',
-	  password of '*' means 'use system password for this user'
-	  Examples:
-	  /adm:toor:$1$P/eKnWXS$aI1aPGxT.dJD5SzqAKWrF0
-	  /adm:root:*
-	  /wiki:*:*
+	  Enables basic per URL authentication from /etc/httpd.conf
+	  using md5 passwords.
 
 config FEATURE_HTTPD_CGI
 	bool "Support Common Gateway Interface (CGI)"
@@ -241,8 +219,8 @@ config FEATURE_HTTPD_CONFIG_WITH_SCRIPT_INTERPR
 	help
 	  This option enables support for running scripts through an
 	  interpreter. Turn this on if you want PHP scripts to work
-	  properly. You need to supply an additional line in your
-	  httpd.conf file:
+	  properly. You need to supply an additional line in your httpd
+	  config file:
 	  *.php:/path/to/your/php
 
 config FEATURE_HTTPD_SET_REMOTE_PORT_TO_ENV
@@ -288,18 +266,9 @@ config FEATURE_HTTPD_PROXY
 	  Then a request to /url/myfile will be forwarded to
 	  http://hostname[:port]/new/path/myfile.
 
-config FEATURE_HTTPD_GZIP
-	bool "Support for GZIP content encoding"
-	default y
-	depends on HTTPD
-	help
-	  Makes httpd send files using GZIP content encoding if the
-	  client supports it and a pre-compressed <file>.gz exists.
-
 config IFCONFIG
 	bool "ifconfig"
 	default y
-	select PLATFORM_LINUX
 	help
 	  Ifconfig is used to configure the kernel-resident network interfaces.
 
@@ -347,7 +316,6 @@ config FEATURE_IFCONFIG_BROADCAST_PLUS
 config IFENSLAVE
 	bool "ifenslave"
 	default y
-	select PLATFORM_LINUX
 	help
 	  Userspace application to bind several interfaces
 	  to a logical interface (use with kernel bonding driver).
@@ -355,7 +323,6 @@ config IFENSLAVE
 config IFPLUGD
 	bool "ifplugd"
 	default y
-	select PLATFORM_LINUX
 	help
 	  Network interface plug detection daemon.
 
@@ -398,7 +365,6 @@ config FEATURE_IFUPDOWN_IP_BUILTIN
 	bool "Use busybox ip applet"
 	default y
 	depends on FEATURE_IFUPDOWN_IP
-	select PLATFORM_LINUX
 	select IP
 	select FEATURE_IP_ADDRESS
 	select FEATURE_IP_LINK
@@ -508,7 +474,7 @@ config FEATURE_INETD_SUPPORT_BUILTIN_CHARGEN
 
 config FEATURE_INETD_RPC
 	bool "Support RPC services"
-	default n  # very rarely used, and needs Sun RPC support in libc
+	default y
 	depends on INETD
 	select FEATURE_HAVE_RPC
 	help
@@ -517,7 +483,6 @@ config FEATURE_INETD_RPC
 config IP
 	bool "ip"
 	default y
-	select PLATFORM_LINUX
 	help
 	  The "ip" applet is a TCP/IP interface configuration and routing
 	  utility. You generally don't need "ip" to use busybox with
@@ -544,13 +509,6 @@ config FEATURE_IP_ROUTE
 	help
 	  Add support for routing table management to "ip".
 
-config FEATURE_IP_ROUTE_DIR
-	string "ip route configuration directory"
-	default "/etc/iproute2"
-	depends on FEATURE_IP_ROUTE
-	help
-	  Location of the "ip" applet routing configuration.
-
 config FEATURE_IP_TUNNEL
 	bool "ip tunnel"
 	default y
@@ -565,13 +523,6 @@ config FEATURE_IP_RULE
 	help
 	  Add support for rule commands to "ip".
 
-config FEATURE_IP_NEIGH
-	bool "ip neighbor"
-	default y
-	depends on IP
-	help
-	  Add support for neighbor commands to "ip".
-
 config FEATURE_IP_SHORT_FORMS
 	bool "Support short forms of ip commands"
 	default y
@@ -583,7 +534,6 @@ config FEATURE_IP_SHORT_FORMS
 	  ip route  -> iproute
 	  ip tunnel -> iptunnel
 	  ip rule   -> iprule
-	  ip neigh  -> ipneigh
 
 	  Say N unless you desparately need the short form of the ip
 	  object commands.
@@ -623,11 +573,6 @@ config IPRULE
 	default y
 	depends on FEATURE_IP_SHORT_FORMS && FEATURE_IP_RULE
 
-config IPNEIGH
-	bool
-	default y
-	depends on FEATURE_IP_SHORT_FORMS && FEATURE_IP_NEIGH
-
 config IPCALC
 	bool "ipcalc"
 	default y
@@ -650,10 +595,37 @@ config FEATURE_IPCALC_LONG_OPTIONS
 	help
 	  Support long options for the ipcalc applet.
 
+config NAMEIF
+	bool "nameif"
+	default y
+	select FEATURE_SYSLOG
+	help
+	  nameif is used to rename network interface by its MAC address.
+	  Renamed interfaces MUST be in the down state.
+	  It is possible to use a file (default: /etc/mactab)
+	  with list of new interface names and MACs.
+	  Maximum interface name length: IFNAMSIZ = 16
+	  File fields are separated by space or tab.
+	  File format:
+	  # Comment
+	  new_interface_name    XX:XX:XX:XX:XX:XX
+
+config FEATURE_NAMEIF_EXTENDED
+	bool "Extended nameif"
+	default y
+	depends on NAMEIF
+	help
+	  This extends the nameif syntax to support the bus_info and driver
+	  checks. The syntax is compatible to the normal nameif.
+	  File format:
+	    new_interface_name  driver=asix bus=usb-0000:00:08.2-3
+	    new_interface_name  bus=usb-0000:00:08.2-3 00:80:C8:38:91:B5
+	    new_interface_name  mac=00:80:C8:38:91:B5
+	    new_interface_name  00:80:C8:38:91:B5
+
 config NETSTAT
 	bool "netstat"
 	default y
-	select PLATFORM_LINUX
 	help
 	  netstat prints information about the Linux networking subsystem.
 
@@ -679,24 +651,9 @@ config NSLOOKUP
 	help
 	  nslookup is a tool to query Internet name servers.
 
-config NSLOOKUP_LEDE
-	bool "nslookup_lede"
-	default y
-	depends on !NSLOOKUP
-	help
-	nslookup is a tool to query Internet name servers (LEDE flavor).
-
-config FEATURE_NSLOOKUP_LEDE_LONG_OPTIONS
-	bool "Enable long options"
-	default y
-	depends on NSLOOKUP_LEDE && LONG_OPTS
-	help
-	Support long options for the nslookup applet.
-
 config NTPD
 	bool "ntpd"
 	default y
-	select PLATFORM_LINUX
 	help
 	  The NTP client/server daemon.
 
@@ -708,13 +665,27 @@ config FEATURE_NTPD_SERVER
 	  Make ntpd usable as a NTP server. If you disable this option
 	  ntpd will be usable only as a NTP client.
 
-config FEATURE_NTPD_CONF
-	bool "Make ntpd understand /etc/ntp.conf"
+config PING
+	bool "ping"
 	default y
-	depends on NTPD
 	help
-	  Make ntpd look in /etc/ntp.conf for peers. Only "server address"
-	  is supported.
+	  ping uses the ICMP protocol's mandatory ECHO_REQUEST datagram to
+	  elicit an ICMP ECHO_RESPONSE from a host or gateway.
+
+config PING6
+	bool "ping6"
+	default y
+	depends on FEATURE_IPV6 && PING
+	help
+	  This will give you a ping that can talk IPv6.
+
+config FEATURE_FANCY_PING
+	bool "Enable fancy ping output"
+	default y
+	depends on PING
+	help
+	  Make the output from the ping applet include statistics, and at the
+	  same time provide full support for ICMP packets.
 
 config PSCAN
 	bool "pscan"
@@ -725,14 +696,12 @@ config PSCAN
 config ROUTE
 	bool "route"
 	default y
-	select PLATFORM_LINUX
 	help
 	  Route displays or manipulates the kernel's IP routing tables.
 
 config SLATTACH
 	bool "slattach"
 	default y
-	select PLATFORM_LINUX
 	help
 	  slattach is a small utility to attach network interfaces to serial
 	  lines.
@@ -795,7 +764,8 @@ config TELNETD
 
 	  Note that for busybox telnetd to work you need several things:
 	  First of all, your kernel needs:
-		  CONFIG_UNIX98_PTYS=y
+		  UNIX98_PTYS=y
+		  DEVPTS_FS=y
 
 	  Next, you need a /dev/pts directory on your root filesystem:
 
@@ -812,7 +782,7 @@ config TELNETD
 
 		  mount -t devpts devpts /dev/pts
 
-	  You need to be sure that busybox has LOGIN and
+	  You need to be sure that Busybox has LOGIN and
 	  FEATURE_SUID enabled. And finally, you should make
 	  certain that Busybox has been installed setuid root:
 
@@ -925,7 +895,6 @@ config TFTP_DEBUG
 config TRACEROUTE
 	bool "traceroute"
 	default y
-	select PLATFORM_LINUX
 	help
 	  Utility to trace the route of IP packets.
 
@@ -962,7 +931,6 @@ config FEATURE_TRACEROUTE_USE_ICMP
 config TUNCTL
 	bool "tunctl"
 	default y
-	select PLATFORM_LINUX
 	help
 	  tunctl creates or deletes tun devices.
 
@@ -995,14 +963,52 @@ config UDPSVD
 config VCONFIG
 	bool "vconfig"
 	default y
-	select PLATFORM_LINUX
 	help
 	  Creates, removes, and configures VLAN interfaces
+
+config WGET
+	bool "wget"
+	default y
+	help
+	  wget is a utility for non-interactive download of files from HTTP,
+	  HTTPS, and FTP servers.
+
+config FEATURE_WGET_STATUSBAR
+	bool "Enable a nifty process meter (+2k)"
+	default y
+	depends on WGET
+	help
+	  Enable the transfer progress bar for wget transfers.
+
+config FEATURE_WGET_AUTHENTICATION
+	bool "Enable HTTP authentication"
+	default y
+	depends on WGET
+	help
+	  Support authenticated HTTP transfers.
+
+config FEATURE_WGET_LONG_OPTIONS
+	bool "Enable long options"
+	default y
+	depends on WGET && LONG_OPTS
+	help
+	  Support long options for the wget applet.
+
+config FEATURE_WGET_TIMEOUT
+	bool "Enable read timeout option -T SEC"
+	default y
+	depends on WGET
+	help
+	  Supports network read timeout for wget, so that wget will give
+	  up and timeout when reading network data, through the -T command
+	  line option.  Currently only network data read timeout is
+	  supported (i.e., timeout is not applied to the DNS nor TCP
+	  connection initialization).  When FEATURE_WGET_LONG_OPTIONS is
+	  also enabled, the --timeout option will work in addition to -T.
 
 config ZCIP
 	bool "zcip"
 	default y
-	select PLATFORM_LINUX
 	select FEATURE_SYSLOG
 	help
 	  ZCIP provides ZeroConf IPv4 address selection, according to RFC 3927.
