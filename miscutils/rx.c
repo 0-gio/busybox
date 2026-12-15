@@ -108,10 +108,12 @@ static int receive(/*int read_fd, */int file_fd)
 			}
 		}
 		/* Write previously received block */
-		errno = 0;
-		if (full_write(file_fd, blockBuf, blockLength) != blockLength) {
-			bb_perror_msg(bb_msg_write_error);
-			goto fatal;
+		if (blockLength) {
+			errno = 0;
+			if (full_write(file_fd, blockBuf, blockLength) != blockLength) {
+				bb_perror_msg("can't write to file");
+				goto fatal;
+			}
 		}
 
 		timeout = TIMEOUT;
@@ -153,11 +155,15 @@ static int receive(/*int read_fd, */int file_fd)
 			blockBuf[i] = cc;
 		}
 
-		cksum_or_crc = read_byte(TIMEOUT);
-		if (cksum_or_crc < 0)
-			goto timeout;
 		if (do_crc) {
+			cksum_or_crc = read_byte(TIMEOUT);
+			if (cksum_or_crc < 0)
+				goto timeout;
 			cksum_or_crc = (cksum_or_crc << 8) | read_byte(TIMEOUT);
+			if (cksum_or_crc < 0)
+				goto timeout;
+		} else {
+			cksum_or_crc = read_byte(TIMEOUT);
 			if (cksum_or_crc < 0)
 				goto timeout;
 		}
@@ -166,7 +172,6 @@ static int receive(/*int read_fd, */int file_fd)
 			/* a repeat of the last block is ok, just ignore it. */
 			/* this also ignores the initial block 0 which is */
 			/* meta data. */
-			blockLength = 0;
 			goto next;
 		}
 		if (blockNo != (wantBlockNo & 0xff)) {
@@ -207,7 +212,6 @@ static int receive(/*int read_fd, */int file_fd)
 		continue;
  error:
  timeout:
-		blockLength = 0;
 		errors++;
 		if (errors == MAXERRORS) {
 			/* Abort */
