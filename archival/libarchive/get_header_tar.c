@@ -198,13 +198,13 @@ char FAST_FUNC get_header_tar(archive_handle_t *archive_handle)
 	 * the message and we don't check whether we indeed
 	 * saw zero block directly before this. */
 	if (i == 0) {
-		bb_error_msg("short read");
-		/* this merely signals end of archive, not exit(1): */
-		return EXIT_FAILURE;
+		xfunc_error_retval = 0;
+ short_read:
+		bb_error_msg_and_die("short read");
 	}
 	if (i != 512) {
 		IF_FEATURE_TAR_AUTODETECT(goto autodetect;)
-		bb_error_msg_and_die("short read");
+		goto short_read;
 	}
 
 #else
@@ -221,10 +221,10 @@ char FAST_FUNC get_header_tar(archive_handle_t *archive_handle)
 			 */
 			while (full_read(archive_handle->src_fd, &tar, 512) == 512)
 				continue;
-			return EXIT_FAILURE; /* "end of archive" */
+			return EXIT_FAILURE;
 		}
 		archive_handle->tar__end = 1;
-		return EXIT_SUCCESS; /* "decoded one header" */
+		return EXIT_SUCCESS;
 	}
 	archive_handle->tar__end = 0;
 
@@ -452,11 +452,9 @@ char FAST_FUNC get_header_tar(archive_handle_t *archive_handle)
 		if (cp)
 			*cp = '\0';
 		archive_handle->action_data(archive_handle);
-		if (archive_handle->accept || archive_handle->reject
-		 || (archive_handle->ah_flags & ARCHIVE_REMEMBER_NAMES)
-		) {
+		if (archive_handle->accept || archive_handle->reject)
 			llist_add_to(&archive_handle->passed, file_header->name);
-		} else /* Caller isn't interested in list of unpacked files */
+		else /* Caller isn't interested in list of unpacked files */
 			free(file_header->name);
 	} else {
 		data_skip(archive_handle);
@@ -471,5 +469,5 @@ char FAST_FUNC get_header_tar(archive_handle_t *archive_handle)
 	free(file_header->tar__uname);
 	free(file_header->tar__gname);
 #endif
-	return EXIT_SUCCESS; /* "decoded one header" */
+	return EXIT_SUCCESS;
 }

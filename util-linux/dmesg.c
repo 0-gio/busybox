@@ -59,15 +59,16 @@ int dmesg_main(int argc UNUSED_PARAM, char **argv)
 		int last = '\n';
 		int in = 0;
 
-		/* Skip <[0-9]+> at the start of lines */
+		/* Skip <#> at the start of lines */
 		while (1) {
 			if (last == '\n' && buf[in] == '<') {
-				while (buf[in++] != '>' && in < len)
-					;
-			} else {
-				last = buf[in++];
-				putchar(last);
+				in += 3;
+				if (in >= len)
+					break;
 			}
+			last = buf[in];
+			putchar(last);
+			in++;
 			if (in >= len)
 				break;
 		}
