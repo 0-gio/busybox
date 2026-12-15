@@ -8,3 +8,4 @@
 0007-seedrng-fix-getrandom-detection-for-non-glibc-libc.patch
 0007-sysctl-ignore-EIO-of-stable_secret-below-proc-sys-ne.patch
 0008-shell-fix-SIGWINCH-and-SIGCHLD-in-hush-interrupting-.patch
+0008-TFTP-support-for-Docsis-specification.patch
