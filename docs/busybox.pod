@@ -81,12 +81,11 @@ been enabled, more detailed usage information will also be available.
 
 Currently available applets include:
 
-	[, [[, arping, ash, basename, blkid, brctl, cat, chmod, cp, date,
-	df, echo, env, free, getty, gzip, halt, ifconfig, init, insmod,
-	ipcrm, ipcs, kill, killall, linuxrc, ln, logger, login, ls, lsmod,
-	mkdir, mount, netstat, pidof, ping, ping6, poweroff, ps, reboot, rm,
-	rmmod, route, sed, sh, sleep, tar, taskset, telnetd, test, tftp,
-	umount, uname, vconfig
+	arping, ash, brctl, cat, chmod, cp, date, df, echo, free, getty,
+	halt, ifconfig, init, insmod, ipcrm, ipcs, kill, killall, linuxrc,
+	login, ls, lsmod, mkdir, mount, netstat, pidof, ping, ping6,
+	poweroff, ps, reboot, rm, rmmod, route, sh, sleep, telnetd, tftp,
+	top, umount, vconfig
 
 =head1 COMMAND DESCRIPTIONS
 
@@ -99,14 +98,6 @@ arping [-fqbDUA] [-c CNT] [-w TIMEOUT] [-I IFACE] [-s SRC_IP] DST_IP
 =item B<ash>
 
 ash [-/+OPTIONS] [-/+o OPT]... [-c 'SCRIPT' [ARG0 [ARGS]] / FILE [ARGS]]
-
-=item B<basename>
-
-basename FILE [SUFFIX]
-
-=item B<blkid>
-
-blkid
 
 =item B<brctl>
 
@@ -136,10 +127,6 @@ df [-Pk] [FILESYSTEM]...
 
 echo [ARG]...
 
-=item B<env>
-
-env [-iu] [-] [name=value]... [PROG ARGS]
-
 =item B<free>
 
 free
@@ -147,10 +134,6 @@ free
 =item B<getty>
 
 getty [OPTIONS] BAUD_RATE[,BAUD_RATE]... TTY [TERMTYPE]
-
-=item B<gzip>
-
-gzip [-cfd] [FILE]...
 
 =item B<halt>
 
@@ -183,14 +166,6 @@ kill [-l] [-SIG] PID...
 =item B<killall>
 
 killall [-l] [-q] [-SIG] PROCESS_NAME...
-
-=item B<ln>
-
-ln [OPTIONS] TARGET... LINK|DIR
-
-=item B<logger>
-
-logger [OPTIONS] [MESSAGE]
 
 =item B<login>
 
@@ -252,10 +227,6 @@ rmmod [-wfa] [MODULE]...
 
 route [{add|del|delete}]
 
-=item B<sed>
-
-sed [-efinr] SED_CMD [FILE]...
-
 =item B<sh>
 
 sh [-/+OPTIONS] [-/+o OPT]... [-c 'SCRIPT' [ARG0 [ARGS]] / FILE [ARGS]]
@@ -264,33 +235,21 @@ sh [-/+OPTIONS] [-/+o OPT]... [-c 'SCRIPT' [ARG0 [ARGS]] / FILE [ARGS]]
 
 sleep N
 
-=item B<tar>
-
-tar -[cxtzhmvO] [-X FILE] [-T FILE] [-f TARFILE] [-C DIR] [FILE]...
-
-=item B<taskset>
-
-taskset [-p] [MASK] [PID | PROG ARGS]
-
 =item B<telnetd>
 
 telnetd [OPTIONS]
-
-=item B<test>
-
-test EXPRESSION ]
 
 =item B<tftp>
 
 tftp [OPTIONS] HOST [PORT]
 
+=item B<top>
+
+top [-b] [-nCOUNT] [-dSECONDS] [-m]
+
 =item B<umount>
 
 umount [OPTIONS] FILESYSTEM|DIRECTORY
-
-=item B<uname>
-
-uname [-amnrspv]
 
 =item B<vconfig>
 

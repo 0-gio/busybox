@@ -1,14 +1,10 @@
 /* This is a generated file, don't edit */
 
-#define NUM_APPLETS 54
+#define NUM_APPLETS 42
 
 const char applet_names[] ALIGN1 = ""
-"[" "\0"
-"[[" "\0"
 "arping" "\0"
 "ash" "\0"
-"basename" "\0"
-"blkid" "\0"
 "brctl" "\0"
 "cat" "\0"
 "chmod" "\0"
@@ -16,10 +12,8 @@ const char applet_names[] ALIGN1 = ""
 "date" "\0"
 "df" "\0"
 "echo" "\0"
-"env" "\0"
 "free" "\0"
 "getty" "\0"
-"gzip" "\0"
 "halt" "\0"
 "ifconfig" "\0"
 "init" "\0"
@@ -29,8 +23,6 @@ const char applet_names[] ALIGN1 = ""
 "kill" "\0"
 "killall" "\0"
 "linuxrc" "\0"
-"ln" "\0"
-"logger" "\0"
 "login" "\0"
 "ls" "\0"
 "lsmod" "\0"
@@ -46,27 +38,19 @@ const char applet_names[] ALIGN1 = ""
 "rm" "\0"
 "rmmod" "\0"
 "route" "\0"
-"sed" "\0"
 "sh" "\0"
 "sleep" "\0"
-"tar" "\0"
-"taskset" "\0"
 "telnetd" "\0"
-"test" "\0"
 "tftp" "\0"
+"top" "\0"
 "umount" "\0"
-"uname" "\0"
 "vconfig" "\0"
 ;
 
 #ifndef SKIP_applet_main
 int (*const applet_main[])(int argc, char **argv) = {
-test_main,
-test_main,
 arping_main,
 ash_main,
-basename_main,
-blkid_main,
 brctl_main,
 cat_main,
 chmod_main,
@@ -74,10 +58,8 @@ cp_main,
 date_main,
 df_main,
 echo_main,
-env_main,
 free_main,
 getty_main,
-gzip_main,
 halt_main,
 ifconfig_main,
 init_main,
@@ -87,8 +69,6 @@ ipcs_main,
 kill_main,
 kill_main,
 init_main,
-ln_main,
-logger_main,
 login_main,
 ls_main,
 lsmod_main,
@@ -104,75 +84,59 @@ halt_main,
 rm_main,
 rmmod_main,
 route_main,
-sed_main,
 ash_main,
 sleep_main,
-tar_main,
-taskset_main,
 telnetd_main,
-test_main,
 tftp_main,
+top_main,
 umount_main,
-uname_main,
 vconfig_main,
 };
 #endif
 
 const uint16_t applet_nameofs[] ALIGN2 = {
 0x0000,
-0x0002,
-0x0005,
-0x000c,
-0x0010,
-0x0019,
-0x001f,
-0x0025,
-0x0029,
-0x002f,
-0x0032,
-0x0037,
-0x003a,
-0x003f,
-0x0043,
-0x0048,
-0x004e,
-0x0053,
-0x0058,
-0x0061,
-0x0066,
-0x006d,
-0x0073,
-0x0078,
-0x007d,
+0x0007,
+0x000b,
+0x0011,
+0x0015,
+0x001b,
+0x001e,
+0x0023,
+0x0026,
+0x002b,
+0x0030,
+0x0036,
+0x003b,
+0x0044,
+0x0049,
+0x0050,
+0x0056,
+0x005b,
+0x0060,
+0x0068,
+0x0070,
+0x0076,
+0x0079,
+0x007f,
 0x0085,
-0x008d,
-0x0090,
-0x0097,
-0x009d,
-0x00a0,
-0x00a6,
-0x00ac,
-0x00b2,
+0x008b,
+0x0093,
+0x0099,
+0x009e,
+0x00a4,
+0x00ad,
+0x00b0,
+0x00b7,
 0x00ba,
 0x00c0,
-0x00c5,
-0x00cb,
-0x00d4,
+0x00c6,
+0x00c9,
+0x00cf,
 0x00d7,
-0x00de,
-0x00e1,
+0x00dc,
+0x00e0,
 0x00e7,
-0x00ed,
-0x00f1,
-0x00f4,
-0x00fa,
-0x00fe,
-0x0106,
-0x010e,
-0x0113,
-0x0118,
-0x011f,
-0x0125,
 };
 
 

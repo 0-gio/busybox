@@ -76,12 +76,11 @@ COMMON OPTIONS
 COMMANDS
     Currently available applets include:
 
-            [, [[, arping, ash, basename, blkid, brctl, cat, chmod, cp, date,
-            df, echo, env, free, getty, gzip, halt, ifconfig, init, insmod,
-            ipcrm, ipcs, kill, killall, linuxrc, ln, logger, login, ls, lsmod,
-            mkdir, mount, netstat, pidof, ping, ping6, poweroff, ps, reboot, rm,
-            rmmod, route, sed, sh, sleep, tar, taskset, telnetd, test, tftp,
-            umount, uname, vconfig
+            arping, ash, brctl, cat, chmod, cp, date, df, echo, free, getty,
+            halt, ifconfig, init, insmod, ipcrm, ipcs, kill, killall, linuxrc,
+            login, ls, lsmod, mkdir, mount, netstat, pidof, ping, ping6,
+            poweroff, ps, reboot, rm, rmmod, route, sh, sleep, telnetd, tftp,
+            top, umount, vconfig
 
 COMMAND DESCRIPTIONS
     arping
@@ -89,12 +88,6 @@ COMMAND DESCRIPTIONS
 
     ash ash [-/+OPTIONS] [-/+o OPT]... [-c 'SCRIPT' [ARG0 [ARGS]] / FILE
         [ARGS]]
-
-    basename
-        basename FILE [SUFFIX]
-
-    blkid
-        blkid
 
     brctl
         brctl COMMAND [BRIDGE [INTERFACE]]
@@ -114,16 +107,11 @@ COMMAND DESCRIPTIONS
     echo
         echo [ARG]...
 
-    env env [-iu] [-] [name=value]... [PROG ARGS]
-
     free
         free
 
     getty
         getty [OPTIONS] BAUD_RATE[,BAUD_RATE]... TTY [TERMTYPE]
-
-    gzip
-        gzip [-cfd] [FILE]...
 
     halt
         halt [-d DELAY] [-n] [-f]
@@ -148,11 +136,6 @@ COMMAND DESCRIPTIONS
 
     killall
         killall [-l] [-q] [-SIG] PROCESS_NAME...
-
-    ln  ln [OPTIONS] TARGET... LINK|DIR
-
-    logger
-        logger [OPTIONS] [MESSAGE]
 
     login
         login [-p] [-h HOST] [[-f] USER]
@@ -196,33 +179,22 @@ COMMAND DESCRIPTIONS
     route
         route [{add|del|delete}]
 
-    sed sed [-efinr] SED_CMD [FILE]...
-
     sh  sh [-/+OPTIONS] [-/+o OPT]... [-c 'SCRIPT' [ARG0 [ARGS]] / FILE
         [ARGS]]
 
     sleep
         sleep N
 
-    tar tar -[cxtzhmvO] [-X FILE] [-T FILE] [-f TARFILE] [-C DIR] [FILE]...
-
-    taskset
-        taskset [-p] [MASK] [PID | PROG ARGS]
-
     telnetd
         telnetd [OPTIONS]
-
-    test
-        test EXPRESSION ]
 
     tftp
         tftp [OPTIONS] HOST [PORT]
 
+    top top [-b] [-nCOUNT] [-dSECONDS] [-m]
+
     umount
         umount [OPTIONS] FILESYSTEM|DIRECTORY
-
-    uname
-        uname [-amnrspv]
 
     vconfig
         vconfig COMMAND [OPTIONS]
