@@ -21,6 +21,11 @@
 #include <syslog.h>
 #include <sys/klog.h>
 
+// brcm begin
+#include "cms_util.h"
+#include "cms_msg.h"
+// brcm end
+
 static void klogd_signal(int sig)
 {
 	/* FYI: cmd 7 is equivalent to setting console_loglevel to 7
@@ -31,7 +36,7 @@ static void klogd_signal(int sig)
 	kill_myself_with_sig(sig);
 }
 
-char log_buffer[6 * 1024 + 1];	/* Big enough to not lose msgs at bootup */
+#define log_buffer bb_common_bufsiz1
 enum {
 	KLOGD_LOGBUF_SIZE = sizeof(log_buffer),
 	OPT_LEVEL      = (1 << 0),
@@ -44,9 +49,12 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 	int i = 0;
 	char *opt_c;
 	int opt;
-	int used;
-	unsigned int cnt;
+	int used = 0;
 
+#ifdef BRCM_CMS_BUILD
+    cmsLog_init(EID_KLOGD);
+    cmsLog_setLevel(DEFAULT_LOG_LEVEL);
+#endif
 	opt = getopt32(argv, "c:n", &opt_c);
 	if (opt & OPT_LEVEL) {
 		/* Valid levels are between 1 and 8 */
@@ -60,6 +68,23 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 
 	bb_signals(BB_FATAL_SIGS, klogd_signal);
 	signal(SIGHUP, SIG_IGN);
+// brcm begin
+#ifdef BRCM_CMS_BUILD
+    if (setsid() == -1)
+    {
+       cmsLog_error("Could not detach from terminal");
+    }
+    else
+    {
+       cmsLog_debug("detached from terminal");
+    }
+    /* In CMS, daemons should ignore SIGINT */
+    signal(SIGINT, SIG_IGN);
+    /* set signal masks */
+    signal(SIGPIPE, SIG_IGN); /* Ignore SIGPIPE signals */
+#endif
+// brcm end
+
 
 	/* "Open the log. Currently a NOP" */
 	klogctl(1, NULL, 0);
@@ -71,13 +96,10 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 
 	syslog(LOG_NOTICE, "klogd started: %s", bb_banner);
 
-	used = 0;
-	cnt = 0;
 	while (1) {
 		int n;
 		int priority;
 		char *start;
-		char *eor;
 
 		/* "2 -- Read from the log." */
 		start = log_buffer + used;
@@ -90,24 +112,23 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 			break;
 		}
 		start[n] = '\0';
-		eor = &start[n];
 
+		/* klogctl buffer parsing modelled after code in dmesg.c */
 		/* Process each newline-terminated line in the buffer */
 		start = log_buffer;
 		while (1) {
 			char *newline = strchrnul(start, '\n');
 
 			if (*newline == '\0') {
-				/* This line is incomplete */
-
-				/* move it to the front of the buffer */
-				overlapping_strcpy(log_buffer, start);
-				used = newline - start;
-				if (used < KLOGD_LOGBUF_SIZE-1) {
-					/* buffer isn't full */
+				/* This line is incomplete... */
+				if (start != log_buffer) {
+					/* move it to the front of the buffer */
+					overlapping_strcpy(log_buffer, start);
+					used = newline - start;
+					/* don't log it yet */
 					break;
 				}
-				/* buffer is full, log it anyway */
+				/* ...but if buffer is full, log it anyway */
 				used = 0;
 				newline = NULL;
 			} else {
@@ -127,13 +148,8 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 					start++;
 			}
 			/* Log (only non-empty lines) */
-			if (*start) {
+			if (*start)
 				syslog(priority, "%s", start);
-				/* give syslog time to catch up */
-				++cnt;
-				if ((cnt & 0x07) == 0 && (cnt < 300 || (eor - start) > 200))
-					usleep(50 * 1000);
-			}
 
 			if (!newline)
 				break;

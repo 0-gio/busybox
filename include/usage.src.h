@@ -115,6 +115,23 @@ INSERT
      "\n	-s SRC_IP	Sender IP address" \
      "\n	DST_IP		Target IP address" \
 
+// brcm begin
+#define sendarp_trivial_usage \
+       "-s <src device name> -d <dst device name>"
+#define sendarp_full_usage "\n\n" \
+       "Send ARP packet with src device's IP and Hardware address to dst device.\n" \
+     "\nOptions:" \
+     "\n	-s DEVNAME	src device name." \
+     "\n	-d DEVNAME	dst device name." \
+
+#define sysinfo_trivial_usage \
+	"System status report"
+#define sysinfo_full_usage \
+	"System status report\n\n" 
+#define sysinfo_example_usage \
+	"$ sysinfo\n"
+// brcm end
+
 #define sh_trivial_usage NOUSAGE_STR
 #define sh_full_usage ""
 #define ash_trivial_usage NOUSAGE_STR
@@ -1059,6 +1076,22 @@ INSERT
 #define dumpkmap_example_usage \
        "$ dumpkmap > keymap\n"
 
+#define dumpleases_trivial_usage \
+       "[-r|-a] [-f LEASEFILE]"
+#define dumpleases_full_usage "\n\n" \
+       "Display DHCP leases granted by udhcpd\n" \
+     "\nOptions:" \
+	IF_LONG_OPTS( \
+     "\n	-f,--file=FILE	Lease file" \
+     "\n	-r,--remaining	Show remaining time" \
+     "\n	-a,--absolute	Show expiration time" \
+	) \
+	IF_NOT_LONG_OPTS( \
+     "\n	-f FILE	Lease file" \
+     "\n	-r	Show remaining time" \
+     "\n	-a	Show expiration time" \
+	)
+
 /*
 #define e2fsck_trivial_usage \
        "[-panyrcdfvstDFSV] [-b superblock] [-B blocksize] " \
@@ -1388,6 +1421,28 @@ INSERT
 
 #define ftpget_trivial_usage \
        "[OPTIONS] HOST [LOCAL_FILE] REMOTE_FILE"
+// brcm begin
+#if 1
+#define ftpget_full_usage "\n\n" \
+       "Retrieve a remote file via FTP\n" \
+     "\nOptions:" \
+	IF_FEATURE_FTPGETPUT_LONG_OPTIONS( \
+     "\n	-c,--continue	Continue previous transfer" \
+     "\n	-v,--verbose	Verbose" \
+     "\n	-u,--username	Username" \
+     "\n	-p,--password	Password" \
+     "\n	-P,--port	Port number" \
+	) \
+	IF_NOT_FEATURE_FTPGETPUT_LONG_OPTIONS( \
+     "\n	-c	Continue previous transfer" \
+     "\n	-v	Verbose" \
+     "\n	-u	Username" \
+     "\n	-p	Password" \
+     "\n	-P	Port number" \
+	) \
+     "\n	-f Get (flash) broadcom, whole image or config file to modem" \
+     "\n	   ex. -f -u username -p password server_ip filename" 
+#else
 #define ftpget_full_usage "\n\n" \
        "Retrieve a remote file via FTP\n" \
      "\nOptions:" \
@@ -1405,6 +1460,8 @@ INSERT
      "\n	-p	Password" \
      "\n	-P	Port number" \
 	)
+#endif
+// brcm end
 
 #define ftpput_trivial_usage \
        "[OPTIONS] HOST [REMOTE_FILE] LOCAL_FILE"
@@ -2309,7 +2366,6 @@ INSERT
        "Write MESSAGE (or stdin) to syslog\n" \
      "\nOptions:" \
      "\n	-s	Log to stderr as well as the system log" \
-     "\n	-c	Log to console as well as the system log" \
      "\n	-t TAG	Log using the specified tag (defaults to user name)" \
      "\n	-p PRIO	Priority (numeric or facility.level pair)" \
 
@@ -3157,9 +3213,7 @@ INSERT
      "\n	-4, -6		Force IP or IPv6 name resolution" \
      "\n	-c CNT		Send only CNT pings" \
      "\n	-s SIZE		Send SIZE data bytes in packets (default:56)" \
-     "\n	-t TTL		Set TTL" \
      "\n	-I IFACE/IP	Use interface or IP address as source" \
-     "\n	-M hint		Path MTU Discovery strategy [do|want|dont]" \
      "\n	-W SEC		Seconds to wait for the first response (default:10)" \
      "\n			(after all -c CNT packets are sent)" \
      "\n	-w SEC		Seconds until ping exits (default:infinite)" \
@@ -3174,9 +3228,7 @@ INSERT
      "\nOptions:" \
      "\n	-c CNT		Send only CNT pings" \
      "\n	-s SIZE		Send SIZE data bytes in packets (default:56)" \
-     "\n	-t TTL		Set TTL" \
      "\n	-I IFACE/IP	Use interface or IP address as source" \
-     "\n	-M hint		Path MTU Discovery strategy [do|want|dont]" \
      "\n	-q		Quiet, only displays output at start" \
      "\n			and when finished" \
 
@@ -4323,7 +4375,27 @@ INSERT
 
 #define tftp_trivial_usage \
        "[OPTIONS] HOST [PORT]"
-#define tftp_full_usage "\n\n" \
+// brcm begin
+#if 1
+# define tftp_full_usage "\n\n" \
+       "Transfer a file from/to tftp server\n" \
+     "\nOptions:" \
+     "\n	-l FILE	Local FILE" \
+     "\n	-r FILE	Remote FILE" \
+	IF_FEATURE_TFTP_GET( \
+     "\n	-g	Get file" \
+	) \
+	IF_FEATURE_TFTP_PUT( \
+     "\n	-p	Put file" \
+	) \
+	IF_FEATURE_TFTP_BLOCKSIZE( \
+     "\n	-b SIZE	Transfer blocks of SIZE octets" \
+	) \
+     "\n	-g -t i -f filename server_ip   Get (flash) broadcom or whole image to modem" \
+     "\n	-g -t c -f filename server_ip   Get (flash) config file to modem" \
+     "\n	-p -t f -f filename server_ip   Put (backup) config file to tftpd server" 
+#else
+# define tftp_full_usage "\n\n" \
        "Transfer a file from/to tftp server\n" \
      "\nOptions:" \
      "\n	-l FILE	Local FILE" \
@@ -4337,6 +4409,8 @@ INSERT
 	IF_FEATURE_TFTP_BLOCKSIZE( \
      "\n	-b SIZE	Transfer blocks of SIZE octets" \
 	)
+#endif
+// brcm end
 
 #define tftpd_trivial_usage \
        "[-cr] [-u USER] [DIR]"
@@ -4371,7 +4445,15 @@ INSERT
 #define top_full_usage "\n\n" \
        "Provide a view of process activity in real time.\n" \
        "Read the status of all processes from /proc each SECONDS\n" \
-       "and display a screenful of them." \
+       "and display a screenful of them.\n" \
+       "BCM options:\n" \
+       "  -a enable alt display mode\n" \
+       "  -c0|1 filter output by CPU\n" \
+       "  -lNUM set max lines for output (default is 24)\n" \
+       "While top is running:\n" \
+       "--press c to toggle between per-cpu and aggregate CPU modes.\n" \
+       "--press p to sort by cpu percentage.\n" \
+       "--press y to sort by priority (BCM). " \
 //TODO: add options and keyboard commands
 
 #define touch_trivial_usage \
@@ -4489,6 +4571,96 @@ INSERT
 #define tunctl_example_usage \
        "# tunctl\n" \
        "# tunctl -d tun0\n"
+
+#define tune2fs_trivial_usage \
+/*     "[-c max-mounts-count] [-e errors-behavior] [-g group] " */ \
+/*     "[-i interval[d|m|w]] [-j] [-J journal-options] [-l] [-s sparse-flag] " */ \
+/*     "[-m reserved-blocks-percent] [-o [^]mount-options[,...]] " */ \
+/*     "[-r reserved-blocks-count] [-u user] [-C mount-count] " */ \
+       "[-L LABEL] " \
+/*     "[-M last-mounted-dir] [-O [^]feature[,...]] " */ \
+/*     "[-T last-check-time] [-U UUID] " */ \
+       "BLOCKDEV"
+#define tune2fs_full_usage "\n\n" \
+       "Adjust filesystem options on ext[23] filesystems"
+
+#define udhcpc_trivial_usage \
+       "[-fbnqvoCR] [-i IFACE] [-r IP] [-s PROG] [-p PIDFILE]\n" \
+       "	[-H HOSTNAME] [-c CID] [-V VENDOR] [-O DHCP_OPT]..." IF_FEATURE_UDHCP_PORT(" [-P N]")
+#define udhcpc_full_usage "\n" \
+	IF_LONG_OPTS( \
+     "\n	-i,--interface IFACE	Interface to use (default eth0)" \
+     "\n	-p,--pidfile FILE	Create pidfile" \
+     "\n	-r,--request IP		IP address to request" \
+     "\n	-s,--script PROG	Run PROG at DHCP events (default "CONFIG_UDHCPC_DEFAULT_SCRIPT")" \
+     "\n	-t,--retries N		Send up to N discover packets" \
+     "\n	-T,--timeout N		Pause between packets (default 3 seconds)" \
+     "\n	-A,--tryagain N		Wait N seconds after failure (default 20)" \
+     "\n	-f,--foreground		Run in foreground" \
+	USE_FOR_MMU( \
+     "\n	-b,--background		Background if lease is not obtained" \
+	) \
+     "\n	-S,--syslog		Log to syslog too" \
+     "\n	-n,--now		Exit if lease is not obtained" \
+     "\n	-q,--quit		Exit after obtaining lease" \
+     "\n	-R,--release		Release IP on exit" \
+	IF_FEATURE_UDHCP_PORT( \
+     "\n	-P,--client-port N	Use port N (default 68)" \
+	) \
+	IF_FEATURE_UDHCPC_ARPING( \
+     "\n	-a,--arping		Use arping to validate offered address" \
+	) \
+     "\n	-O,--request-option OPT	Request DHCP option OPT (cumulative)" \
+     "\n	-o,--no-default-options	Don't request any options (unless -O is given)" \
+     "\n	-x OPT:VAL		Include option OPT in sent packets (cumulative)" \
+     "\n	-F,--fqdn NAME		Ask server to update DNS mapping for NAME" \
+     "\n	-H,-h,--hostname NAME	Send NAME as client hostname (default none)" \
+     "\n	-V,--vendorclass VENDOR	Vendor identifier (default 'udhcp VERSION')" \
+     "\n	-c,--clientid CLIENTID	Client identifier (default own MAC)" \
+     "\n	-C,--clientid-none	Don't send client identifier" \
+	) \
+	IF_NOT_LONG_OPTS( \
+     "\n	-i IFACE	Interface to use (default eth0)" \
+     "\n	-p FILE		Create pidfile" \
+     "\n	-r IP		IP address to request" \
+     "\n	-s PROG		Run PROG at DHCP events (default "CONFIG_UDHCPC_DEFAULT_SCRIPT")" \
+     "\n	-t N		Send up to N discover packets" \
+     "\n	-T N		Pause between packets (default 3 seconds)" \
+     "\n	-A N		Wait N seconds (default 20) after failure" \
+     "\n	-x OPT:VAL	Include option OPT in sent packets" \
+     "\n	-O OPT		Request DHCP option OPT (cumulative)" \
+     "\n	-o		Don't request any options (unless -O is given)" \
+     "\n	-f		Run in foreground" \
+	USE_FOR_MMU( \
+     "\n	-b		Background if lease is not obtained" \
+	) \
+     "\n	-S		Log to syslog too" \
+     "\n	-n		Exit if lease is not obtained" \
+     "\n	-q		Exit after obtaining lease" \
+     "\n	-R		Release IP on exit" \
+	IF_FEATURE_UDHCP_PORT( \
+     "\n	-P N		Use port N (default 68)" \
+	) \
+	IF_FEATURE_UDHCPC_ARPING( \
+     "\n	-a		Use arping to validate offered address" \
+	) \
+     "\n	-F NAME		Ask server to update DNS mapping for NAME" \
+     "\n	-H,-h NAME	Send NAME as client hostname (default none)" \
+     "\n	-V VENDOR	Vendor identifier (default 'udhcp VERSION')" \
+     "\n	-c CLIENTID	Client identifier (default own MAC)" \
+     "\n	-C		Don't send client identifier" \
+	)
+
+#define udhcpd_trivial_usage \
+       "[-fS]" IF_FEATURE_UDHCP_PORT(" [-P N]") " [configfile]" \
+
+#define udhcpd_full_usage "\n\n" \
+       "DHCP server\n" \
+     "\n	-f	Run in foreground" \
+     "\n	-S	Log to syslog too" \
+	IF_FEATURE_UDHCP_PORT( \
+     "\n	-P N	Use port N (default 67)" \
+	)
 
 #define umount_trivial_usage \
        "[OPTIONS] FILESYSTEM|DIRECTORY"
@@ -4694,20 +4866,40 @@ INSERT
      "\n" \
      "\nUse 500ms to specify period in milliseconds" \
 
-#define md_trivial_usage \
-       "md address [count]"
-#define md_full_usage "\n\n" \
-       "md address [count]\n"
+#define wc_trivial_usage \
+       "[OPTIONS] [FILE]..."
+#define wc_full_usage "\n\n" \
+       "Print line, word, and byte counts for each FILE (or stdin),\n" \
+       "and a total line if more than one FILE is specified\n" \
+     "\nOptions:" \
+     "\n	-c	Print the byte counts" \
+     "\n	-l	Print the newline counts" \
+     "\n	-L	Print the length of the longest line" \
+     "\n	-w	Print the word counts" \
 
-#define mm_trivial_usage \
-       "mm address value"
-#define mm_full_usage "\n\n" \
-       "mm address value\n"
+#define wc_example_usage \
+       "$ wc /etc/passwd\n" \
+       "     31      46    1365 /etc/passwd\n"
 
-#define ethreg_trivial_usage \
-       "ethreg ......"
-#define ethreg_full_usage "\n\n" \
-       "ethreg ......\n"
+#define wget_trivial_usage \
+	IF_FEATURE_WGET_LONG_OPTIONS( \
+       "[-c|--continue] [-s|--spider] [-q|--quiet] [-O|--output-document FILE]\n" \
+       "	[--header 'header: value'] [-Y|--proxy on/off] [-P DIR]\n" \
+       "	[--no-check-certificate] [-U|--user-agent AGENT] URL" \
+	) \
+	IF_NOT_FEATURE_WGET_LONG_OPTIONS( \
+       "[-csq] [-O FILE] [-Y on/off] [-P DIR] [-U AGENT] URL" \
+	)
+#define wget_full_usage "\n\n" \
+       "Retrieve files via HTTP or FTP\n" \
+     "\nOptions:" \
+     "\n	-s	Spider mode - only check file existence" \
+     "\n	-c	Continue retrieval of aborted transfer" \
+     "\n	-q	Quiet" \
+     "\n	-P	Set directory prefix to DIR" \
+     "\n	-O FILE	Save to FILE ('-' for stdout)" \
+     "\n	-U STR	Use STR for User-Agent header" \
+     "\n	-Y	Use proxy ('on' or 'off')" \
 
 #define which_trivial_usage \
        "[COMMAND]..."
@@ -4733,5 +4925,19 @@ INSERT
        "FILE"
 #define zcat_full_usage "\n\n" \
        "Decompress to stdout"
+
+#define zcip_trivial_usage \
+       "[OPTIONS] IFACE SCRIPT"
+#define zcip_full_usage "\n\n" \
+       "Manage a ZeroConf IPv4 link-local address\n" \
+     "\nOptions:" \
+     "\n	-f		Run in foreground" \
+     "\n	-q		Quit after obtaining address" \
+     "\n	-r 169.254.x.x	Request this address first" \
+     "\n	-v		Verbose" \
+     "\n" \
+     "\nWith no -q, runs continuously monitoring for ARP conflicts," \
+     "\nexits only on I/O errors (link down etc)" \
+
 
 #endif

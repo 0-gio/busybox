@@ -47,6 +47,11 @@ typedef struct top_status_t {
 #if ENABLE_FEATURE_TOP_SMP_PROCESS
 	int last_seen_on_cpu;
 #endif
+#ifdef BRCM_CMS_BUILD
+	int cpu_affinity;
+	int priority;
+	int sched_policy;
+#endif
 } top_status_t;
 
 typedef struct jiffy_counts_t {
@@ -100,7 +105,7 @@ struct globals {
 	int num_cpus;
 #endif
 	char line_buf[80];
-}; //FIX_ALIASING; - large code growth
+} FIX_ALIASING;
 enum { LINE_BUF_SIZE = COMMON_BUFSIZE - offsetof(struct globals, line_buf) };
 #define G (*(struct globals*)&bb_common_bufsiz1)
 struct BUG_bad_size {
@@ -125,6 +130,21 @@ struct BUG_bad_size {
 #define total_pcpu       (G.total_pcpu        )
 #define line_buf         (G.line_buf          )
 
+
+#ifdef BRCM_CMS_BUILD
+int cpufilter=-1;
+int altdisplay=0;
+enum {
+	OPT_d = (1 << 0),
+	OPT_n = (1 << 1),
+	OPT_c = (1 << 2),
+	OPT_l = (1 << 3),
+	OPT_a = (1 << 4),
+	OPT_b = (1 << 5),
+	OPT_m = (1 << 6),
+	OPT_EOF = (1 << 7), /* pseudo: "we saw EOF in stdin" */
+};
+#else
 enum {
 	OPT_d = (1 << 0),
 	OPT_n = (1 << 1),
@@ -132,8 +152,20 @@ enum {
 	OPT_m = (1 << 3),
 	OPT_EOF = (1 << 4), /* pseudo: "we saw EOF in stdin" */
 };
+#endif /* BRCM_CMS_BUILD */
 #define OPT_BATCH_MODE (option_mask32 & OPT_b)
 
+#ifdef BRCM_CMS_BUILD
+static int prio_sort(top_status_t *P, top_status_t *Q)
+{
+	return (P->priority - Q->priority);
+}
+
+static int affinity_sort(top_status_t *P, top_status_t *Q)
+{
+	return (Q->cpu_affinity - P->cpu_affinity);
+}
+#endif  /* BRCM_CMS_BUILD */
 
 #if ENABLE_FEATURE_USE_TERMIOS
 static int pid_sort(top_status_t *P, top_status_t *Q)
@@ -518,6 +550,16 @@ static NOINLINE void display_process_list(int lines_rem, int scr_width)
 #endif
 
 	/* what info of the processes is shown */
+#ifdef BRCM_CMS_BUILD
+	int local_ntops;
+	if (altdisplay)
+		printf(OPT_BATCH_MODE ? "%.*s" : "\033[7m%.*s\033[0m", scr_width,
+			"  PID  PPID USER     STAT  INFO PRIO"
+			IF_FEATURE_TOP_SMP_PROCESS(" CPU")
+			IF_FEATURE_TOP_CPU_USAGE_PERCENTAGE(" %CPU")
+			" COMMAND");
+	else
+#endif
 	printf(OPT_BATCH_MODE ? "%.*s" : "\033[7m%.*s\033[0m", scr_width,
 		"  PID  PPID USER     STAT   VSZ %MEM"
 		IF_FEATURE_TOP_SMP_PROCESS(" CPU")
@@ -586,18 +628,56 @@ static NOINLINE void display_process_list(int lines_rem, int scr_width)
 	if (lines_rem > ntop)
 		lines_rem = ntop;
 	s = top;
+#ifdef BRCM_CMS_BUILD
+	if (altdisplay && cpufilter >= 0)
+		pcpu_shift--;
+
+	local_ntops = ntop;
+	while (lines_rem > 0 && local_ntops > 0) {
+#else
 	while (--lines_rem >= 0) {
+#endif
 		unsigned col;
 		CALC_STAT(pmem, (s->vsz*pmem_scale + pmem_half) >> pmem_shift);
 #if ENABLE_FEATURE_TOP_CPU_USAGE_PERCENTAGE
 		CALC_STAT(pcpu, (s->pcpu*pcpu_scale + pcpu_half) >> pcpu_shift);
 #endif
-
+#ifdef BRCM_CMS_BUILD
+		local_ntops--;
+		if (cpufilter >= 0 && cpufilter != s->last_seen_on_cpu) {
+			s++;
+			continue;
+		}
+		lines_rem--;
+#endif
 		if (s->vsz >= 100000)
 			sprintf(vsz_str_buf, "%6ldm", s->vsz/1024);
 		else
 			sprintf(vsz_str_buf, "%7ld", s->vsz);
 		/* PID PPID USER STAT VSZ %MEM [%CPU] COMMAND */
+#ifdef BRCM_CMS_BUILD
+		if (altdisplay) {
+			sprintf(vsz_str_buf, "       ");
+			if (SCHED_OTHER == s->sched_policy)
+				vsz_str_buf[6] = 'O';
+			else if (SCHED_FIFO == s->sched_policy)
+				vsz_str_buf[6] = 'F';
+			else if (SCHED_RR == s->sched_policy)
+				vsz_str_buf[6] = 'R';
+			else
+				vsz_str_buf[6] = '?';
+			col = snprintf(line_buf, scr_width,
+					"\n" "%5u%6u %-8.8s %s%s" "%5d %d:%d"
+					IF_FEATURE_TOP_CPU_USAGE_PERCENTAGE(FMT)
+					" ",
+					s->pid, s->ppid, get_cached_username(s->uid),
+					s->state, vsz_str_buf,
+					s->priority, s->cpu_affinity, s->last_seen_on_cpu
+					IF_FEATURE_TOP_CPU_USAGE_PERCENTAGE(, SHOW_STAT(pcpu))
+				);
+		}
+		else
+#endif
 		col = snprintf(line_buf, scr_width,
 				"\n" "%5u%6u %-8.8s %s%s" FMT
 				IF_FEATURE_TOP_SMP_PROCESS(" %3d")
@@ -649,9 +729,8 @@ static void reset_term(void)
 static void sig_catcher(int sig UNUSED_PARAM)
 {
 	reset_term();
-	_exit(EXIT_FAILURE);
+	exit(EXIT_FAILURE);
 }
-
 #endif /* FEATURE_USE_TERMIOS */
 
 /*
@@ -841,6 +920,10 @@ int top_main(int argc UNUSED_PARAM, char **argv)
 	int lines_rem;
 	unsigned interval;
 	char *str_interval, *str_iterations;
+#ifdef BRCM_CMS_BUILD
+	char *str_cpufilter, *str_xlines;
+	int xlines=0;
+#endif
 	unsigned scan_mask = TOP_MASK;
 #if ENABLE_FEATURE_USE_TERMIOS
 	struct termios new_settings;
@@ -864,7 +947,11 @@ int top_main(int argc UNUSED_PARAM, char **argv)
 
 	/* all args are options; -n NUM */
 	opt_complementary = "-"; /* options can be specified w/o dash */
+#ifdef BRCM_CMS_BUILD
+	col = getopt32(argv, "d:n:c:l:ab"IF_FEATURE_TOPMEM("m"), &str_interval, &str_iterations, &str_cpufilter, &str_xlines);
+#else
 	col = getopt32(argv, "d:n:b"IF_FEATURE_TOPMEM("m"), &str_interval, &str_iterations);
+#endif
 #if ENABLE_FEATURE_TOPMEM
 	if (col & OPT_m) /* -m (busybox specific) */
 		scan_mask = TOPMEM_MASK;
@@ -882,6 +969,20 @@ int top_main(int argc UNUSED_PARAM, char **argv)
 			str_iterations++;
 		iterations = xatou(str_iterations);
 	}
+
+#ifdef BRCM_CMS_BUILD
+	if (col & OPT_c) {
+		cpufilter = xatou(str_cpufilter);
+		if (cpufilter != 0 && cpufilter != 1) {
+			printf("cpufilter must be 0 or 1\n");
+			exit(0);
+		}
+	}
+	if (col & OPT_l)
+		xlines = xatou(str_xlines);
+	if (col & OPT_a)
+		altdisplay = 1;;
+#endif
 
 	/* change to /proc */
 	xchdir("/proc");
@@ -916,6 +1017,10 @@ int top_main(int argc UNUSED_PARAM, char **argv)
 			continue;
 		}
 #endif
+#ifdef BRCM_CMS_BUILD
+		if (xlines > 0)
+			lines = xlines;
+#endif
 		if (col > LINE_BUF_SIZE-2) /* +2 bytes for '\n', NUL, */
 			col = LINE_BUF_SIZE-2;
 
@@ -939,6 +1044,11 @@ int top_main(int argc UNUSED_PARAM, char **argv)
 				strcpy(top[n].comm, p->comm);
 #if ENABLE_FEATURE_TOP_SMP_PROCESS
 				top[n].last_seen_on_cpu = p->last_seen_on_cpu;
+#endif
+#ifdef BRCM_CMS_BUILD
+				top[n].priority = p->priority;
+				top[n].cpu_affinity = p->cpu_affinity;
+				top[n].sched_policy = p->sched_policy;
 #endif
 			}
 #if ENABLE_FEATURE_TOPMEM
@@ -1014,6 +1124,13 @@ int top_main(int argc UNUSED_PARAM, char **argv)
 			c |= 0x20; /* lowercase */
 			if (c == 'q')
 				break;
+#ifdef BRCM_CMS_BUILD
+			if (c == 'y') {
+				sort_function[0] = prio_sort;
+				sort_function[1] = affinity_sort;
+				sort_function[2] = pid_sort;
+			}
+#endif /* BRCM_CMS_BUILD */
 			if (c == 'n') {
 				IF_FEATURE_TOPMEM(scan_mask = TOP_MASK;)
 				sort_function[0] = pid_sort;

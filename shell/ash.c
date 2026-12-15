@@ -94,8 +94,7 @@ static const char *const optletters_optnames[] = {
 	"a"   "allexport",
 	"b"   "notify",
 	"u"   "nounset",
-	"\0"  "vi",
-	"p"   "prevcmdsub"
+	"\0"  "vi"
 #if ENABLE_ASH_BASH_COMPAT
 	,"\0"  "pipefail"
 #endif
@@ -128,7 +127,6 @@ struct jmploc {
 	jmp_buf loc;
 };
 
-static int prevent_cmd_sub = 0;
 struct globals_misc {
 	/* pid of main shell */
 	int rootpid;
@@ -175,15 +173,14 @@ struct globals_misc {
 #define bflag optlist[11]
 #define uflag optlist[12]
 #define viflag optlist[13]
-#define prflag optlist[14]
 #if ENABLE_ASH_BASH_COMPAT
-# define pipefail optlist[15]
+# define pipefail optlist[14]
 #else
 # define pipefail 0
 #endif
 #if DEBUG
-# define nolog optlist[15 + ENABLE_ASH_BASH_COMPAT]
-# define debug optlist[16 + ENABLE_ASH_BASH_COMPAT]
+# define nolog optlist[14 + ENABLE_ASH_BASH_COMPAT]
+# define debug optlist[15 + ENABLE_ASH_BASH_COMPAT]
 #endif
 
 	/* trap handler commands */
@@ -283,9 +280,6 @@ static const char *var_end(const char *var)
 
 
 /* ============ Interrupts / exceptions */
-
-static void exitshell(void) NORETURN;
-
 /*
  * These macros allow the user to suspend the handling of interrupt signals
  * over a period of time.  This is similar to SIGHOLD or to sigblock, but
@@ -5972,15 +5966,11 @@ argstr(char *p, int flags, struct strlist *var_str_list)
 			length++;
 			goto addquote;
 		case CTLVAR:
-			if (prevent_cmd_sub)
-				p = strchr(p, '=') + 1; //TODO: use var_end(p)?
-			else
 			p = evalvar(p, flags, var_str_list);
 			goto start;
 		case CTLBACKQ:
 			c = '\0';
 		case CTLBACKQ|CTLQUOTE:
-			if (!prevent_cmd_sub)
 			expbackq(argbackq->n, c, quotes);
 			argbackq = argbackq->next;
 			goto start;
@@ -8128,7 +8118,7 @@ static int evalstring(char *s, int mask);
 
 /* Called to execute a trap.
  * Single callsite - at the end of evaltree().
- * If we return non-zero, evaltree raises EXEXIT exception.
+ * If we return non-zero, exaltree raises EXEXIT exception.
  *
  * Perhaps we should avoid entering new trap handlers
  * while we are executing a trap handler. [is it a TODO?]
@@ -8318,15 +8308,11 @@ evaltree(union node *n, int flags)
 
  out:
 	exception_handler = savehandler;
-
  out1:
-	/* Order of checks below is important:
-	 * signal handlers trigger before exit caused by "set -e".
-	 */
-	if (pending_sig && dotrap())
-		goto exexit;
 	if (checkexit & exitstatus)
 		evalskip |= SKIPEVAL;
+	else if (pending_sig && dotrap())
+		goto exexit;
 
 	if (flags & EV_EXIT) {
  exexit:
@@ -8658,7 +8644,7 @@ poplocalvars(void)
 	while ((lvp = localvars) != NULL) {
 		localvars = lvp->next;
 		vp = lvp->vp;
-		TRACE(("poplocalvar %s\n", vp ? vp->var_text : "-"));
+		TRACE(("poplocalvar %s\n", vp ? vp->text : "-"));
 		if (vp == NULL) {       /* $- saved */
 			memcpy(optlist, lvp->text, sizeof(optlist));
 			free((char*)lvp->text);
@@ -9468,21 +9454,10 @@ preadfd(void)
 	if (!iflag || g_parsefile->pf_fd != STDIN_FILENO)
 		nr = nonblock_safe_read(g_parsefile->pf_fd, buf, IBUFSIZ - 1);
 	else {
-		int timeout = -1;
-# if ENABLE_ASH_IDLE_TIMEOUT
-		if (iflag) {
-			const char *tmout_var = lookupvar("TMOUT");
-			if (tmout_var) {
-				timeout = atoi(tmout_var) * 1000;
-				if (timeout <= 0)
-					timeout = -1;
-			}
-		}
-# endif
 #if ENABLE_FEATURE_TAB_COMPLETION
 		line_input_state->path_lookup = pathval();
 #endif
-		nr = read_line_input(line_input_state, cmdedit_prompt, buf, IBUFSIZ, timeout);
+		nr = read_line_input(cmdedit_prompt, buf, IBUFSIZ, line_input_state);
 		if (nr == 0) {
 			/* Ctrl+C pressed */
 			if (trap[SIGINT]) {
@@ -9493,17 +9468,9 @@ preadfd(void)
 			}
 			goto retry;
 		}
-		if (nr < 0) {
-			if (errno == 0) {
-				/* Ctrl+D pressed */
-				nr = 0;
-			}
-# if ENABLE_ASH_IDLE_TIMEOUT
-			else if (errno == EAGAIN && timeout > 0) {
-				printf("\007timed out waiting for input: auto-logout\n");
-				exitshell();
-			}
-# endif
+		if (nr < 0 && errno == 0) {
+			/* Ctrl+D pressed */
+			nr = 0;
 		}
 	}
 #else
@@ -12462,17 +12429,8 @@ exportcmd(int argc UNUSED_PARAM, char **argv)
 	const char *p;
 	char **aptr;
 	int flag = argv[0][0] == 'r' ? VREADONLY : VEXPORT;
-	int mask = ~0;
-	int nopt;
-	while ((nopt = nextopt("np"))) {
-		if (nopt == 'n') {
-				mask = ~flag;
-		} else { /* p */
-			break;
-		}
-	}
 
-	if (nopt != 'p') {
+	if (nextopt("p") != 'p') {
 		aptr = argptr;
 		name = *aptr;
 		if (name) {
@@ -12484,12 +12442,10 @@ exportcmd(int argc UNUSED_PARAM, char **argv)
 					vp = *findvar(hashvar(name), name);
 					if (vp) {
 						vp->flags |= flag;
-						vp->flags &= mask;
 						continue;
 					}
 				}
 				setvar(name, p, flag);
-				setvar(name, p, flag & mask);
 			} while ((name = *++aptr) != NULL);
 			return 0;
 		}
@@ -12743,6 +12699,7 @@ ulimitcmd(int argc UNUSED_PARAM, char **argv)
 /*
  * Called to exit the shell.
  */
+static void exitshell(void) NORETURN;
 static void
 exitshell(void)
 {
@@ -12960,12 +12917,10 @@ int ash_main(int argc UNUSED_PARAM, char **argv)
 		if (e == EXERROR)
 			exitstatus = 2;
 		s = state;
-		if (e == EXEXIT || s == 0 || iflag == 0 || shlvl) {
+		if (e == EXEXIT || s == 0 || iflag == 0 || shlvl)
 			exitshell();
-		}
-		if (e == EXINT) {
+		if (e == EXINT)
 			outcslow('\n', stderr);
-		}
 
 		popstackmark(&smark);
 		FORCE_INT_ON; /* enable interrupts */
@@ -13047,9 +13002,6 @@ int ash_main(int argc UNUSED_PARAM, char **argv)
 		}
 #endif
  state4: /* XXX ??? - why isn't this before the "if" statement */
-		if (prflag) {
-				prevent_cmd_sub = 1; /* turn on prevent flag */
-		}
 		cmdloop(1);
 	}
 #if PROFILE
@@ -13061,7 +13013,6 @@ int ash_main(int argc UNUSED_PARAM, char **argv)
 		_mcleanup();
 	}
 #endif
-	TRACE(("End of main reached\n"));
 	exitshell();
 	/* NOTREACHED */
 }

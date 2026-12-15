@@ -14,6 +14,14 @@
  */
 
 #include "libbb.h"
+#include "cms_util.h" // brcm
+#include "cms_msg.h"
+
+
+#include "bcm_imgif.h"
+
+static IMGIF_HANDLE imgifHandle = NULL;
+
 
 struct globals {
 	const char *user;
@@ -22,6 +30,7 @@ struct globals {
 	FILE *control_stream;
 	int verbose_flag;
 	int do_continue;
+	int ftp_upgrade;
 	char buf[1]; /* actually [BUFSZ] */
 } FIX_ALIASING;
 #define G (*(struct globals*)&bb_common_bufsiz1)
@@ -35,8 +44,34 @@ struct BUG_G_too_big {
 #define control_stream (G.control_stream)
 #define verbose_flag   (G.verbose_flag  )
 #define do_continue    (G.do_continue   )
+#define ftp_upgrade    (G.ftp_upgrade   )
 #define buf            (G.buf           )
 #define INIT_G() do { } while (0)
+
+
+// brcm begin
+#define CPE_FTP_OPER_STATUS_NORMAL           1
+#define CPE_FTP_OPER_STATUS_CONNECT_SUCCESS  2
+#define CPE_FTP_OPER_STATUS_CONECT_FAILURE   3
+#define CPE_FTP_OPER_STATUS_DOWNLOADING      4
+#define CPE_FTP_OPER_STATUS_DOWNLOAD_SUCCESS 5
+#define CPE_FTP_OPER_STATUS_DOWNLOAD_FAILURE 6
+#define CPE_FTP_OPER_STATUS_SAVING           7
+#define CPE_FTP_OPER_STATUS_SAVE_FAILURE     8
+#define CPE_FTP_OPER_STATUS_UPGRADE_SUCCESS  9
+#define CPE_FTP_OPER_STATUS_UPGRADE_FAIL     10
+static char *glbImagePtr = NULL;
+static int glbUploadSize = 0;
+static char *glbCurPtr = NULL;
+static int glbStartTime;
+static int glbTotal_size = 0;
+static int glbRead_total = 0;
+
+static void *msgHandle=NULL;
+
+static UBOOL8 glbImgIfEnabled = FALSE;
+
+// brcm end
 
 
 static void ftp_die(const char *msg) NORETURN;
@@ -176,6 +211,199 @@ static int pump_data_and_QUIT(int from, int to)
 	return EXIT_SUCCESS;
 }
 
+// brcm begin
+static void ftp_log(int status, int totalSize, int doneSize, int elapseTime)
+{
+   static FILE *ftpFile = NULL;    // store ftp statistics
+   ftpFile = fopen ("/var/ftpStats", "w");
+   if (ftpFile == NULL)
+   {
+      bb_error_msg_and_die("ftp error: failed to open file\n");
+   }
+  
+   fprintf(ftpFile, "operStatus = %d totalSize = %d doneSize = %d elapseTime = %d\n", 
+                     status, totalSize/1024, doneSize/1024, elapseTime);
+   fclose(ftpFile);
+}
+static int myWrite(char *inBuf, int inBufLen)
+{
+	static SINT32 allocSize = 0;
+	int byteCount;
+
+	if (glbImgIfEnabled == TRUE)
+	{
+	if (imgifHandle == NULL)
+	{
+		imgifHandle = imgif_open(cmsImg_parseImgHdr, NULL);
+		if (imgifHandle == NULL)
+		{
+			bb_error_msg("imgif_open() failed.");   
+			return -1;
+		}
+		allocSize = cmsImg_getImageFlashSize() + cmsImg_getBroadcomImageTagSize();
+                allocSize = (allocSize > CMS_IMAGE_MAX_ALLOC_LEN) ? CMS_IMAGE_MAX_ALLOC_LEN : allocSize;
+	}
+	}
+	else
+	{
+	if (glbCurPtr == NULL) 
+	{
+		if (inBufLen < 512)   // not enough data for a valid first packet and exit
+		{
+			bb_error_msg("ftpgetput myWrite exit inBufLen=%d\n", inBufLen);
+			return -1;   
+		}
+		// Allocate maximum flash image size + possible broadcom header TAG.
+		// (Don't bother getting the length from the broadcom TAG, we don't
+		// get a TAG if it is a whole image anyways.)
+		// The Linux kernel will not assign physical pages to the buffer
+		// until we write to it, so it is OK if we allocate a little more
+		// than we really need.
+		allocSize = cmsImg_getImageFlashSize() + cmsImg_getBroadcomImageTagSize();
+                allocSize = (allocSize > CMS_IMAGE_MAX_ALLOC_LEN) ? CMS_IMAGE_MAX_ALLOC_LEN : allocSize;
+		bb_error_msg("Allocating %d bytes for flash image.\n", allocSize);
+		if ((glbCurPtr = (char *) malloc(allocSize)) == NULL)
+		{
+			bb_error_msg("Not enough memory error.  Could not allocate %u bytes.", allocSize);   
+			return -1;
+		}
+		bb_error_msg("Memory allocated\n");
+		glbImagePtr = glbCurPtr;
+	}
+	}
+
+	if (glbImgIfEnabled == TRUE)
+	{
+	if (glbUploadSize + inBufLen <= allocSize)
+	{
+		byteCount = imgif_write(imgifHandle, (UINT8*)inBuf, inBufLen);
+		if ((byteCount < 0) || (byteCount != (int)inBufLen))
+		{
+			bb_error_msg("imgif_write() failed, towrite=%d, ret=%d", inBufLen, byteCount);
+        		return -1;
+		}
+		glbUploadSize += inBufLen;
+	}
+	else
+	{
+		bb_error_msg("Image bigger than estimated size %u byte.\n", allocSize);
+		return -1;
+	}
+	}
+	else
+	{
+	// copy the data from the current packet into our buffer
+	if (glbUploadSize + inBufLen < allocSize)
+	{
+		memcpy(glbCurPtr, inBuf, inBufLen);
+		glbCurPtr += inBufLen;
+		glbUploadSize += inBufLen;
+	}
+	else
+	{
+		bb_error_msg("Image could not fit into %u byte buffer.\n", allocSize);
+		return -1;
+	}
+	}
+	
+	return inBufLen;
+}
+
+// from copyfd.c function bb_full_fd_action
+static size_t brcm_get_ftp_data(int src_fd, const size_t size)
+{
+	size_t read_total = 0;
+	struct timeval tim;
+	int ftp_status = CPE_FTP_OPER_STATUS_NORMAL;
+	FILE *ftpPid = NULL;
+	int elapseTime, currentTime;
+	
+   RESERVE_CONFIG_BUFFER(buffer,BUFSIZ);
+	
+	gettimeofday(&tim, NULL);
+	glbStartTime = (int) tim.tv_sec;
+	
+	// init ftp log
+	ftp_log(ftp_status, (int)size, 0,  0);
+	
+	if ((ftpPid = fopen ("/var/ftpPid", "w")) != NULL) 
+	{
+		fprintf(ftpPid,"%d\n",getpid()); (void)fclose(ftpPid);
+	}
+	else 
+	{
+		bb_perror_msg(bb_msg_write_error);
+		return read_total;
+	}
+	
+	glbTotal_size = (int) size;
+	currentTime = glbStartTime;
+
+	glbImgIfEnabled = imgif_get_enable_mode();
+
+	while ((size == 0) || (read_total < size)) 
+	{
+		size_t read_try;
+		ssize_t read_actual;
+	
+		if ((size == 0) || (size - read_total > BUFSIZ)) 
+		{
+			read_try = BUFSIZ;
+		} 
+		else 
+		{
+			read_try = size - read_total;
+		}
+		
+		read_actual = safe_read(src_fd, buffer, read_try);
+		if (read_actual > 0) 
+		{
+			if (myWrite(buffer, (int)read_actual) != (int) read_actual) 
+			{
+				bb_perror_msg(bb_msg_write_error);	/* match Read error below */
+				break;
+			}
+		}
+		else if (read_actual == 0) 
+		{
+			if (size) 
+			{
+			   bb_error_msg("Unable to read all data");
+			}
+			break;
+		} 
+		else 
+		{
+			/* read_actual < 0 */
+			bb_perror_msg("Read error");
+			break;
+		}
+	
+		read_total += read_actual;
+		glbRead_total = (int) read_total;
+		gettimeofday(&tim, NULL);
+		if (currentTime < (int) tim.tv_sec) 
+		{
+			currentTime = (int) tim.tv_sec;
+			ftp_log(CPE_FTP_OPER_STATUS_DOWNLOADING, glbTotal_size, glbRead_total, (currentTime - glbStartTime));
+		}
+	}
+	
+	RELEASE_CONFIG_BUFFER(buffer);
+	
+	gettimeofday(&tim, NULL);
+	elapseTime = (int) tim.tv_sec - glbStartTime;
+	printf(" *** received ftp size = %d, need size = %d and %d seconds elapsed\n", read_total, size, elapseTime);
+	if (read_total != size) 
+	{
+		ftp_log(CPE_FTP_OPER_STATUS_DOWNLOAD_FAILURE, (int)size, read_total, elapseTime);
+		return(read_total);
+	}
+	
+	return(read_total);
+}
+// brcm end
+
 #if !ENABLE_FTPGET
 int ftp_receive(const char *local_path, char *server_path);
 #else
@@ -185,12 +413,19 @@ int ftp_receive(const char *local_path, char *server_path)
 	int fd_data;
 	int fd_local = -1;
 	off_t beg_range = 0;
+	off_t filesize = 0;
+	CmsRet ret;
 
 	/* connect to the data socket */
 	fd_data = xconnect_ftpdata();
 
 	if (ftpcmd("SIZE", server_path) != 213) {
 		do_continue = 0;
+	}
+	else
+	{
+		// filesize = XATOOFF(buf + 4);
+		filesize = strtoul(buf+4, NULL, 0);
 	}
 
 	if (LONE_DASH(local_path)) {
@@ -216,21 +451,119 @@ int ftp_receive(const char *local_path, char *server_path)
 		if (ftpcmd(buf, NULL) != 350) {
 			do_continue = 0;
 		}
+		else 
+		{
+			filesize -= beg_range;
+		}
 	}
 
 	if (ftpcmd("RETR", server_path) > 150) {
 		ftp_die("RETR");
 	}
 
-	/* create local file _after_ we know that remote file exists */
-	if (fd_local == -1) {
-		fd_local = xopen(local_path,
-			do_continue ? (O_APPEND | O_WRONLY)
-			            : (O_CREAT | O_TRUNC | O_WRONLY)
-		);
-	}
 
-	return pump_data_and_QUIT(fd_data, fd_local);
+
+// brcm begin
+	if (ftp_upgrade)
+	{
+		char connIfName[CMS_IFNAME_LENGTH]={0};
+
+		if (filesize == 0) 
+		{     // not getting it from SIZE command, try it on RETR buf
+			char *ptr = NULL, *ptr2 = NULL;
+			ptr = strchr(buf, '(');
+			if (ptr) 
+			{
+				ptr2 = strchr(ptr, ' ');
+				if (ptr2)
+				{
+					*ptr2 = '\0';
+				}
+				filesize = strtoul(ptr+1, NULL, 0);
+			}
+			else
+				bb_error_msg("No size info in RETR command\n");
+		}
+	
+	
+	
+		/*
+		* There is a big image coming.  tftp is about to malloc a big buffer
+		* and start filling it.  Notify smd so it can do killAllApps or
+		* something to make memory available on the modem.
+		*/
+		if ((ret = cmsImg_saveIfNameFromSocket(fd_data, connIfName)) != CMSRET_SUCCESS)
+		{
+			cmsLog_error("could not get ifName for socket %d, ret=%d", fd_data, ret);
+			/*
+			* We can still go on even if we cannot get connIfName.  smd is able to
+			* handle a blank connIfName.
+			*/
+		}
+	
+		cmsImg_sendLoadStartingMsg(msgHandle, connIfName);
+	      
+	
+		/* get the file */
+		if (brcm_get_ftp_data(fd_data, filesize) != filesize) 
+		{
+			if (glbImgIfEnabled == TRUE)
+			{
+				imgif_close(imgifHandle, 1);
+				bb_error_msg("imgif_close() abort");
+			}
+			exit(EXIT_FAILURE);
+		}
+	
+		/* close it all down */
+		close(fd_data);
+	
+		if (ftpcmd(NULL, NULL) != 226) 
+		{
+			ftp_die(NULL);
+		}
+	
+	 	ftpcmd("QUIT", NULL);
+	
+		bb_error_msg("ftp image succeeds\n");
+	
+		if (glbImgIfEnabled == TRUE)
+		{
+			imgif_close(imgifHandle, 0);
+			bb_error_msg("imgif_close() ok, reboot");
+			cmsUtil_sendRequestRebootMsg(msgHandle);
+		}
+		else
+		{
+			/*
+			* cmsImg_writeImage will determine the image format and write
+			* to flash.  If successful, the system will do a sysMipsSoftReset
+			* immediately.  So we will not return from this function call.
+			* (But on the desktop, this call does return, so we still have to check the
+			* return value.)
+			*/
+			if ((ret = cmsImg_writeImage(glbImagePtr, glbUploadSize, msgHandle)) != CMSRET_SUCCESS)
+			{
+				bb_error_msg("Tftp Image failed: Illegal image.\n");
+			}
+		}
+	
+		cmsImg_sendLoadDoneMsg(msgHandle);
+	
+		cmsMsg_cleanup(&msgHandle);
+		return(EXIT_SUCCESS);
+	}else{
+// brcm end
+		/* create local file _after_ we know that remote file exists */
+		if (fd_local == -1) {
+			fd_local = xopen(local_path,
+				do_continue ? (O_APPEND | O_WRONLY)
+				            : (O_CREAT | O_TRUNC | O_WRONLY)
+			);
+		}
+		cmsMsg_cleanup(&msgHandle); // brcm
+		return pump_data_and_QUIT(fd_data, fd_local);
+	}
 }
 #endif
 
@@ -280,6 +613,8 @@ int ftpgetput_main(int argc UNUSED_PARAM, char **argv)
 {
 	unsigned opt;
 	const char *port = "ftp";
+	CmsLogLevel logLevel = DEFAULT_LOG_LEVEL; // brcm
+	CmsRet ret;
 	/* socket to ftp server */
 
 #if ENABLE_FTPPUT && !ENABLE_FTPGET
@@ -300,15 +635,26 @@ int ftpgetput_main(int argc UNUSED_PARAM, char **argv)
 	user = "anonymous";
 	password = "busybox@";
 
+// brcm begin
+	cmsLog_init(EID_FTP);
+	cmsLog_setLevel(logLevel);
+
+	if ((ret = cmsMsg_init(EID_FTP, &msgHandle)) != CMSRET_SUCCESS)
+	{
+		printf("failed to open comm link with smd, tftp failed.");
+		return 0;
+	}
+// brcm end
+
 	/*
 	 * Decipher the command line
 	 */
 #if ENABLE_FEATURE_FTPGETPUT_LONG_OPTIONS
 	applet_long_options = ftpgetput_longopts;
 #endif
-	opt_complementary = "-2:vv:cc"; /* must have 2 to 3 params; -v and -c count */
-	opt = getopt32(argv, "cvu:p:P:", &user, &password, &port,
-					&verbose_flag, &do_continue);
+	opt_complementary = "-2:vv:cc:ff"; /* must have 2 to 3 params; -v and -c count */
+	opt = getopt32(argv, "cvfu:p:P:", &user, &password, &port,
+					&verbose_flag, &do_continue, &ftp_upgrade);
 	argv += optind;
 
 	/* We want to do exactly _one_ DNS lookup, since some

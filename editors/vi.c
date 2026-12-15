@@ -2389,12 +2389,12 @@ static int file_write(char *fn, char *first, char *last)
 	 * but instead ftruncate() it _after_ successful write.
 	 * Might reduce amount of data lost on power fail etc.
 	 */
-	fd = open(fn, (O_WRONLY | O_CREAT | O_TRUNC), 0666);	// zzz
+	fd = open(fn, (O_WRONLY | O_CREAT), 0666);
 	if (fd < 0)
 		return -1;
 	cnt = last - first + 1;
 	charcnt = full_write(fd, first, cnt);
-/*	ftruncate(fd, charcnt);		 buggy for us	- zzz */
+	ftruncate(fd, charcnt);
 	if (charcnt == cnt) {
 		// good write
 		//file_modified = FALSE;
@@ -3242,7 +3242,7 @@ static void do_cmd(int c)
 		buf[1] = '\0';
 		q = get_input_line(buf);	// get input line- use "status line"
 		if (q[0] && !q[1]) {
-			if (last_search_pattern)
+			if (last_search_pattern[0])
 				last_search_pattern[0] = c;
 			goto dc3; // if no pat re-use old pat
 		}
@@ -3257,10 +3257,6 @@ static void do_cmd(int c)
 	case 'N':			// N- backward search for last pattern
 		if (--cmdcnt > 0) {
 			do_cmd(c);
-		}
-		if (last_search_pattern == 0) {
-			msg = "No previous regular expression";
-			goto dc2;
 		}
 		dir = BACK;		// assume BACKWARD search
 		p = dot - 1;

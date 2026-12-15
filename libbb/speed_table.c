@@ -54,6 +54,15 @@ static const struct speed_map speeds[] = {
 #ifdef B921600
 	{B921600, 921600/256 + 0x8000U},
 #endif
+#ifdef B1000000
+	{B1000000, 1000192/256 + 0x8000U},
+#endif
+#ifdef B2000000
+	{B2000000, 2000128/256 + 0x8000U},
+#endif
+#ifdef B3000000
+	{B3000000, 3000064/256 + 0x8000U},
+#endif
 };
 
 enum { NUM_SPEEDS = ARRAY_SIZE(speeds) };

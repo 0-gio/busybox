@@ -33,10 +33,7 @@ static int swap_enable_disable(char *device)
 	struct stat st;
 
 	resolve_mount_spec(&device);
-	if (stat(device, &st)) {
-		bb_perror_msg("warning: can't stat '%s'", device);
-		return 1;
-	}
+	xstat(device, &st);
 
 #if ENABLE_DESKTOP
 	/* test for holes */

@@ -34,6 +34,10 @@
 #include <sys/shm.h>
 #endif
 
+// brcm begin
+#include "cms_util.h"
+#include "cms_msg.h"
+// brcm end
 
 #define DEBUG 0
 
@@ -45,6 +49,12 @@
 /* Write locking does not seem to be useful either */
 #undef SYSLOGD_WRLOCK
 
+// brcm begin
+/* All the access to /dev/log will be redirected to /var/log/log
+ *  * which is TMPFS, memory file system.
+ **/
+#define BRCM_PATH_LOG "/var/log/log"
+// brcm end
 enum {
 	MAX_READ = CONFIG_FEATURE_SYSLOGD_READ_BUFFER_SIZE,
 	DNS_WAIT_SEC = 2 * 60,
@@ -74,6 +84,7 @@ typedef struct {
 	/*int markInterval;*/                   \
 	/* level of messages to be logged */    \
 	int logLevel;                           \
+	int remotelogLevel;                     \
 IF_FEATURE_ROTATE_LOGFILE( \
 	/* max size of file before rotation */  \
 	unsigned logFileSize;                   \
@@ -122,9 +133,10 @@ static const struct init_globals init_data = {
 	.logFilePath = "/var/log/messages",
 	.logFD = -1,
 #ifdef SYSLOGD_MARK
-	.markInterval = 20 * 60,
+	.markInterval = 60 * 60, // brcm
 #endif
-	.logLevel = 8,
+	.logLevel = -1,
+	.remotelogLevel = -1, // brcm
 #if ENABLE_FEATURE_ROTATE_LOGFILE
 	.logFileSize = 200 * 1024,
 	.logFileRotate = 1,
@@ -150,6 +162,7 @@ enum {
 	OPTBIT_nofork, // -n
 	OPTBIT_outfile, // -O
 	OPTBIT_loglevel, // -l
+	OPTBIT_remoteloglevel, // -r  // brcm
 	OPTBIT_small, // -S
 	IF_FEATURE_ROTATE_LOGFILE(OPTBIT_filesize   ,)	// -s
 	IF_FEATURE_ROTATE_LOGFILE(OPTBIT_rotatecnt  ,)	// -b
@@ -162,6 +175,7 @@ enum {
 	OPT_nofork      = 1 << OPTBIT_nofork  ,
 	OPT_outfile     = 1 << OPTBIT_outfile ,
 	OPT_loglevel    = 1 << OPTBIT_loglevel,
+	OPT_remoteloglevel    = 1 << OPTBIT_remoteloglevel, // brcm
 	OPT_small       = 1 << OPTBIT_small   ,
 	OPT_filesize    = IF_FEATURE_ROTATE_LOGFILE((1 << OPTBIT_filesize   )) + 0,
 	OPT_rotatecnt   = IF_FEATURE_ROTATE_LOGFILE((1 << OPTBIT_rotatecnt  )) + 0,
@@ -170,18 +184,18 @@ enum {
 	OPT_circularlog = IF_FEATURE_IPC_SYSLOG(    (1 << OPTBIT_circularlog)) + 0,
 	OPT_dup         = IF_FEATURE_SYSLOGD_DUP(   (1 << OPTBIT_dup        )) + 0,
 };
-#define OPTION_STR "m:nO:l:S" \
+#define OPTION_STR "m:nO:l:r:S" \
 	IF_FEATURE_ROTATE_LOGFILE("s:" ) \
 	IF_FEATURE_ROTATE_LOGFILE("b:" ) \
 	IF_FEATURE_REMOTE_LOG(    "R:" ) \
 	IF_FEATURE_REMOTE_LOG(    "L"  ) \
 	IF_FEATURE_IPC_SYSLOG(    "C::") \
 	IF_FEATURE_SYSLOGD_DUP(   "D"  )
-#define OPTION_DECL *opt_m, *opt_l \
+#define OPTION_DECL *opt_m, *opt_l, *opt_r \
 	IF_FEATURE_ROTATE_LOGFILE(,*opt_s) \
 	IF_FEATURE_ROTATE_LOGFILE(,*opt_b) \
 	IF_FEATURE_IPC_SYSLOG(    ,*opt_C = NULL)
-#define OPTION_PARAM &opt_m, &G.logFilePath, &opt_l \
+#define OPTION_PARAM &opt_m, &G.logFilePath, &opt_l , &opt_r\
 	IF_FEATURE_ROTATE_LOGFILE(,&opt_s) \
 	IF_FEATURE_ROTATE_LOGFILE(,&opt_b) \
 	IF_FEATURE_REMOTE_LOG(	  ,&remoteAddrList) \
@@ -296,7 +310,6 @@ static void log_locally(time_t now, char *msg)
 	struct flock fl;
 #endif
 	int len = strlen(msg);
-	const char *sav_logFilePath = G.logFilePath;
 
 #if ENABLE_FEATURE_IPC_SYSLOG
 	if ((option_mask32 & OPT_circularlog) && G.shbuf) {
@@ -322,16 +335,9 @@ static void log_locally(time_t now, char *msg)
 		G.logFD = open(G.logFilePath, O_WRONLY | O_CREAT
 					| O_NOCTTY | O_APPEND | O_NONBLOCK,
 					0666);
-		if (G.logFD < 0) {	/* fallback is to initial default. */
-			G.logFilePath = init_data.logFilePath;
-			G.logFD = open(G.logFilePath, O_WRONLY | O_CREAT
-					| O_NOCTTY | O_APPEND | O_NONBLOCK,
-					0666);
-		}
 		if (G.logFD < 0) {
 			/* cannot open logfile? - print to /dev/console then */
 			int fd = device_open(DEV_CONSOLE, O_WRONLY | O_NOCTTY | O_NONBLOCK);
-			G.logFilePath = sav_logFilePath;
 			if (fd < 0)
 				fd = 2; /* then stderr, dammit */
 			full_write(fd, msg, len);
@@ -359,14 +365,21 @@ static void log_locally(time_t now, char *msg)
 
 #if ENABLE_FEATURE_ROTATE_LOGFILE
 	if (G.logFileSize && G.isRegular && G.curFileSize > G.logFileSize) {
-		if (G.logFileRotate) { /* always 0..1 */
+		if (G.logFileRotate) { /* always 0..99 */
 			int i = strlen(G.logFilePath) + 3 + 1;
 			char oldFile[i];
-
-			sprintf(oldFile, "%s-1", G.logFilePath);
-			unlink(oldFile);
-			rename(G.logFilePath, oldFile);
-
+			char newFile[i];
+			i = G.logFileRotate - 1;
+			/* rename: f.8 -> f.9; f.7 -> f.8; ... */
+			while (1) {
+				sprintf(newFile, "%s.%d", G.logFilePath, i);
+				if (i == 0) break;
+				sprintf(oldFile, "%s.%d", G.logFilePath, --i);
+				/* ignore errors - file might be missing */
+				rename(oldFile, newFile);
+			}
+			/* newFile == "f.0" now */
+			rename(G.logFilePath, newFile);
 #ifdef SYSLOGD_WRLOCK
 			fl.l_type = F_UNLCK;
 			fcntl(G.logFD, F_SETLKW, &fl);
@@ -383,12 +396,15 @@ static void log_locally(time_t now, char *msg)
 	fl.l_type = F_UNLCK;
 	fcntl(G.logFD, F_SETLKW, &fl);
 #endif
-	G.logFilePath = sav_logFilePath;
 }
 
-static void parse_fac_prio_20(int pri, char *res20)
+static int parse_fac_prio_20(int pri, char *res20)
 {
 	const CODE *c_pri, *c_fac;
+// brcm begin
+	int localLog=1;
+	int remoteLog=1;
+// brcm end
 
 	if (pri != 0) {
 		c_fac = facilitynames;
@@ -399,6 +415,12 @@ static void parse_fac_prio_20(int pri, char *res20)
 			}
 			/* facility is found, look for prio */
 			c_pri = prioritynames;
+// brcm begin
+			if (c_pri->c_val > G.logLevel)
+			    localLog = 0;
+			if (c_pri->c_val > G.remotelogLevel)
+			    remoteLog = 0;
+// brcm end
 			while (c_pri->c_name) {
 				if (c_pri->c_val != LOG_PRI(pri)) {
 					c_pri++;
@@ -406,19 +428,30 @@ static void parse_fac_prio_20(int pri, char *res20)
 				}
 				snprintf(res20, 20, "%s.%s",
 						c_fac->c_name, c_pri->c_name);
-				return;
+// brcm begin
+				if (!localLog && !remoteLog)
+				    return 1;
+				else
+				    return 0;
+// brcm end
 			}
 			/* prio not found, bail out */
 			break;
 		}
 		snprintf(res20, 20, "<%d>", pri);
 	}
+// brcm begin
+	if (!localLog && !remoteLog)
+	    return 1;
+	else
+	    return 0;
+// brcm end
 }
 
 /* len parameter is used only for "is there a timestamp?" check.
  * NB: some callers cheat and supply len==0 when they know
  * that there is no timestamp, short-circuiting the test. */
-static void timestamp_and_log(int pri, char *msg, int len)
+static void timestamp_and_log(int pri, const char *msg, int len)
 {
 	char *timestamp;
 	time_t now;
@@ -441,14 +474,18 @@ static void timestamp_and_log(int pri, char *msg, int len)
 		sprintf(G.printbuf, "%s %s\n", timestamp, msg);
 	else {
 		char res[20];
-		parse_fac_prio_20(pri, res);
-		sprintf(G.printbuf, "%s %.64s %s %s\n", timestamp, G.hostname, res, msg);
+		int length; // brcm
+		if( parse_fac_prio_20(pri, res) )
+		    return;
+		length = (strlen(timestamp)+strlen(G.hostname)+strlen(res)+strlen(msg)+9);
+		sprintf(G.printbuf, "%s %.64s %s %s %3i\n", timestamp, G.hostname, res, msg, length); // brcm
 	}
 
 	/* Log message locally (to file or shared mem) */
 	log_locally(now, G.printbuf);
 }
 
+#ifdef SYSLOGD_MARK
 static void timestamp_and_log_internal(const char *msg)
 {
 	/* -L, or no -R */
@@ -456,6 +493,7 @@ static void timestamp_and_log_internal(const char *msg)
 		return;
 	timestamp_and_log(LOG_SYSLOG | LOG_INFO, (char*)msg, 0);
 }
+#endif
 
 /* tmpbuf[len] is a NUL byte (set by caller), but there can be other,
  * embedded NULs. Split messages on each of these NULs, parse prio,
@@ -519,8 +557,8 @@ static NOINLINE int create_socket(void)
 
 	/* Unlink old /dev/log or object it points to. */
 	/* (if it exists, bind will fail) */
-	strcpy(sunx.sun_path, "/dev/log");
-	dev_log_name = xmalloc_follow_symlinks("/dev/log");
+	strcpy(sunx.sun_path, BRCM_PATH_LOG); // brcm
+	dev_log_name = xmalloc_follow_symlinks(BRCM_PATH_LOG); // brcm
 	if (dev_log_name) {
 		safe_strncpy(sunx.sun_path, dev_log_name, sizeof(sunx.sun_path));
 		free(dev_log_name);
@@ -529,7 +567,7 @@ static NOINLINE int create_socket(void)
 
 	sock_fd = xsocket(AF_UNIX, SOCK_DGRAM, 0);
 	xbind(sock_fd, (struct sockaddr *) &sunx, sizeof(sunx));
-	chmod("/dev/log", 0666);
+	chmod(BRCM_PATH_LOG, 0666); // brcm
 
 	return sock_fd;
 }
@@ -548,7 +586,7 @@ static int try_to_resolve_remote(remoteHost_t *rh)
 		if (!rh->remoteAddr)
 			return -1;
 	}
-	return xsocket(rh->remoteAddr->u.sa.sa_family, SOCK_DGRAM, 0);
+	return socket(rh->remoteAddr->u.sa.sa_family, SOCK_DGRAM, 0);
 }
 #endif
 
@@ -572,6 +610,12 @@ static void do_syslogd(void)
 	signal_no_SA_RESTART_empty_mask(SIGINT, record_signo);
 	//signal_no_SA_RESTART_empty_mask(SIGQUIT, record_signo);
 	signal(SIGHUP, SIG_IGN);
+// brcm begin
+#ifdef BRCM_CMS_BUILD
+	/* In CMS, daemons should ignore SIGINT */
+	signal(SIGINT, SIG_IGN);
+#endif
+// brcm end
 #ifdef SYSLOGD_MARK
 	signal(SIGALRM, do_mark);
 	alarm(G.markInterval);
@@ -582,7 +626,8 @@ static void do_syslogd(void)
 		ipcsyslog_init();
 	}
 
-	timestamp_and_log_internal("syslogd started: BusyBox v" BB_VER);
+	// timestamp_and_log_internal("syslogd started: BusyBox v" BB_VER);
+	timestamp_and_log(LOG_SYSLOG | LOG_EMERG, "BCM CPE started: BusyBox v" BB_VER, 0);
 
 	while (!bb_got_signal) {
 		ssize_t sz;
@@ -598,7 +643,7 @@ static void do_syslogd(void)
 		sz = read(sock_fd, recvbuf, MAX_READ - 1);
 		if (sz < 0) {
 			if (!bb_got_signal)
-				bb_perror_msg("read from /dev/log");
+				bb_perror_msg("read from %s", BRCM_PATH_LOG); // brcm
 			break;
 		}
 
@@ -638,34 +683,21 @@ static void do_syslogd(void)
 				if (rh->remoteFD == -1)
 					continue;
 			}
-
-			/* Send message to remote logger.
-			 * On some errors, close and set remoteFD to -1
-			 * so that DNS resolution is retried.
-			 */
-			if (sendto(rh->remoteFD, recvbuf, sz+1,
-					MSG_DONTWAIT | MSG_NOSIGNAL,
-					&(rh->remoteAddr->u.sa), rh->remoteAddr->len) == -1
-			) {
-				switch (errno) {
-				case ECONNRESET:
-				case ENOTCONN: /* paranoia */
-				case EPIPE:
-					close(rh->remoteFD);
-					rh->remoteFD = -1;
-					free(rh->remoteAddr);
-					rh->remoteAddr = NULL;
-				}
-			}
+			/* Send message to remote logger, ignore possible error */
+			/* TODO: on some errors, close and set G.remoteFD to -1
+			 * so that DNS resolution and connect is retried? */
+			sendto(rh->remoteFD, recvbuf, sz+1, MSG_DONTWAIT,
+				&(rh->remoteAddr->u.sa), rh->remoteAddr->len);
 		}
 #endif
-		if (!ENABLE_FEATURE_REMOTE_LOG || (option_mask32 & OPT_locallog)) {
+		if (/*!ENABLE_FEATURE_REMOTE_LOG ||*/ (option_mask32 & OPT_locallog)) {
 			recvbuf[sz] = '\0'; /* ensure it *is* NUL terminated */
 			split_escape_and_log(recvbuf, sz);
 		}
 	} /* while (!bb_got_signal) */
 
-	timestamp_and_log_internal("syslogd exiting");
+	// timestamp_and_log_internal("syslogd exiting"); // brcm
+	timestamp_and_log(LOG_SYSLOG | LOG_EMERG, "syslogd exiting", 0);
 	puts("syslogd exiting");
 	if (ENABLE_FEATURE_IPC_SYSLOG)
 		ipcsyslog_cleanup();
@@ -682,12 +714,22 @@ int syslogd_main(int argc UNUSED_PARAM, char **argv)
 	llist_t *remoteAddrList = NULL;
 #endif
 
+#ifdef BRCM_CMS_BUILD
+    cmsLog_init(EID_SYSLOGD);
+    cmsLog_setLevel(DEFAULT_LOG_LEVEL);
+#endif
+
 	INIT_G();
 
 	/* No non-option params, -R can occur multiple times */
 	opt_complementary = "=0" IF_FEATURE_REMOTE_LOG(":R::");
 	opts = getopt32(argv, OPTION_STR, OPTION_PARAM);
 #if ENABLE_FEATURE_REMOTE_LOG
+	if (opts & OPT_remoteloglevel){ // -r  // brcm
+		G.remotelogLevel = xatou_range(opt_r, 0, 7);
+		if (G.remotelogLevel < LOG_EMERG)
+		     G.remotelogLevel = LOG_ERR;
+	}
 	while (remoteAddrList) {
 		remoteHost_t *rh = xzalloc(sizeof(*rh));
 		rh->remoteHostname = llist_pop(&remoteAddrList);
@@ -703,15 +745,17 @@ int syslogd_main(int argc UNUSED_PARAM, char **argv)
 #endif
 	//if (opts & OPT_nofork) // -n
 	//if (opts & OPT_outfile) // -O
-	if (opts & OPT_loglevel) // -l
-		G.logLevel = xatou_range(opt_l, 1, 8);
+	if (opts & OPT_loglevel) { // -l
+		G.logLevel = xatou_range(opt_l, 0, 7); // brcm
+		if (G.logLevel < LOG_EMERG)
+		    G.logLevel = LOG_DEBUG;
+	}
 	//if (opts & OPT_small) // -S
-	option_mask32 |= OPT_small;     // make syslog smaller.
 #if ENABLE_FEATURE_ROTATE_LOGFILE
 	if (opts & OPT_filesize) // -s
 		G.logFileSize = xatou_range(opt_s, 0, INT_MAX/1024) * 1024;
 	if (opts & OPT_rotatecnt) // -b
-		G.logFileRotate = xatou_range(opt_b, 0, 1);
+		G.logFileRotate = xatou_range(opt_b, 0, 99);
 #endif
 #if ENABLE_FEATURE_IPC_SYSLOG
 	if (opt_C) // -Cn
@@ -729,6 +773,20 @@ int syslogd_main(int argc UNUSED_PARAM, char **argv)
 	if (!(opts & OPT_nofork)) {
 		bb_daemonize_or_rexec(DAEMON_CHDIR_ROOT, argv);
 	}
+
+#ifdef BRCM_CMS_BUILD
+    if (setsid() == -1)
+    {
+       cmsLog_error("Could not detach from terminal");
+    }
+    else
+    {
+       cmsLog_debug("detached from terminal");
+    }
+    /* set signal masks */
+    signal(SIGPIPE, SIG_IGN); /* Ignore SIGPIPE signals */
+#endif
+
 	//umask(0); - why??
 	write_pidfile("/var/run/syslogd.pid");
 	do_syslogd();

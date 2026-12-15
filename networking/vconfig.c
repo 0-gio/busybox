@@ -21,7 +21,10 @@ enum vlan_ioctl_cmds {
 	GET_VLAN_INGRESS_PRIORITY_CMD,
 	GET_VLAN_EGRESS_PRIORITY_CMD,
 	SET_VLAN_NAME_TYPE_CMD,
-	SET_VLAN_FLAG_CMD
+	SET_VLAN_FLAG_CMD,
+// brcm begin
+	SET_VLAN_NFMARK_TO_PRIORITY_CMD	
+// brcm end
 };
 enum vlan_name_types {
 	VLAN_NAME_TYPE_PLUS_VID, /* Name will look like:  vlan0005 */
@@ -42,6 +45,7 @@ struct vlan_ioctl_args {
 		unsigned int name_type;
 		unsigned int bind_type;
 		unsigned int flag; /* Matches vlan_dev_info flags */
+		int nfmark_to_priority;  // brcm
 	} u;
 
 	short vlan_qos;
@@ -84,6 +88,11 @@ static const char cmds[] ALIGN1 = {
 	's', 'e', 't', '_',
 	'i', 'n', 'g', 'r', 'e', 's', 's', '_',
 	'm', 'a', 'p', 0,
+// brcm begin	
+	4, SET_VLAN_NFMARK_TO_PRIORITY_CMD, 19,
+	'n', 'f', 'm', 'a', 'r', 'k',
+	'_', 't', 'o', '_', 'p', 'r', 'i', 'o', 'r', 'i', 't', 'y', 0,
+// brcm end
 };
 
 static const char name_types[] ALIGN1 = {
@@ -148,6 +157,10 @@ int vconfig_main(int argc, char **argv)
 			ifr.vlan_qos = xatoul_range(argv[3], 0, 7);
 		} else if (ifr.cmd == ADD_VLAN_CMD) { /* add */
 			ifr.u.VID = xatoul_range(p, 0, VLAN_GROUP_ARRAY_LEN-1);
+// brcm begin	
+		} else if (ifr.cmd == SET_VLAN_NFMARK_TO_PRIORITY_CMD) {
+			ifr.u.nfmark_to_priority = xatoul_range(p, 0, 29);
+// brcm end	
 		} else if (ifr.cmd != DEL_VLAN_CMD) { /* set_{egress|ingress}_map */
 			ifr.u.skb_priority = xatou(p);
 			ifr.vlan_qos = xatoul_range(argv[3], 0, 7);
