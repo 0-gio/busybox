@@ -4,7 +4,7 @@
  * Licensed under GPLv2, see file LICENSE in this source tree.
  */
 //config:config RESUME
-//config:	bool "resume (3.3 kb)"
+//config:	bool "resume (3.2 kb)"
 //config:	default y
 //config:	help
 //config:	Resume from saved "suspend-to-disk" image
@@ -103,10 +103,17 @@ int resume_main(int argc UNUSED_PARAM, char **argv)
 	if (major(resume_device) == 0) {
 		bb_error_msg_and_die("invalid resume device: %s", argv[0]);
 	}
+
 	ofs = (argv[1] ? xstrtoull(argv[1], 0) : 0);
+	/* Old kernels have no /sys/power/resume_offset, set it only if necessary */
+	if (ofs != 0) {
+		fd = xopen("/sys/power/resume_offset", O_WRONLY);
+		s = xasprintf("%llu", ofs);
+		xwrite_str(fd, s);
+	}
 
 	fd = xopen("/sys/power/resume", O_WRONLY);
-	s = xasprintf("%u:%u:%llu", major(resume_device), minor(resume_device), ofs);
+	s = xasprintf("%u:%u", major(resume_device), minor(resume_device));
 
 	xwrite_str(fd, s);
 	/* if write() returns, resume did not succeed */
