@@ -3,7 +3,7 @@
  *
  * Copyright (C) 2006 Denys Vlasenko
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under GPL version 2, see file LICENSE in this tarball for details.
  */
 
 /* We do not include libbb.h - #define makedev() is there! */
