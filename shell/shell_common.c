@@ -18,7 +18,7 @@
  */
 #include "libbb.h"
 #include "shell_common.h"
-#ifdef HND_ROUTER
+#if __GNUC_PREREQ (4,7)
 #include <sys/resource.h>
 #endif
 
