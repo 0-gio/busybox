@@ -1,2 +1,1 @@
-hush: dup2(10,1): Bad file descriptor
-OK
+hush: can't duplicate file descriptor: Bad file descriptor
