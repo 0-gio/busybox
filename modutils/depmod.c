@@ -5,10 +5,8 @@
  * Copyrihgt (c) 2008 Timo Teras <timo.teras@iki.fi>
  * Copyright (c) 2008 Vladimir Dronnikov
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
-
-//applet:IF_DEPMOD(APPLET(depmod, BB_DIR_SBIN, BB_SUID_DROP))
 
 #include "libbb.h"
 #include "modutils.h"
@@ -31,8 +29,9 @@ typedef struct module_info {
 } module_info;
 
 static int FAST_FUNC parse_module(const char *fname, struct stat *sb UNUSED_PARAM,
-				void *data, int depth UNUSED_PARAM)
+				  void *data, int depth UNUSED_PARAM)
 {
+	char modname[MODULE_NAME_LEN];
 	module_info **first = (module_info **) data;
 	char *image, *ptr;
 	module_info *info;
@@ -50,12 +49,9 @@ static int FAST_FUNC parse_module(const char *fname, struct stat *sb UNUSED_PARA
 
 	info->dnext = info->dprev = info;
 	info->name = xstrdup(fname + 2); /* skip "./" */
-	info->modname = filename2modname(
-			bb_get_last_path_component_nostrip(fname),
-			NULL
-	);
+	info->modname = xstrdup(filename2modname(fname, modname));
 	for (ptr = image; ptr < image + len - 10; ptr++) {
-		if (is_prefixed_with(ptr, "depends=")) {
+		if (strncmp(ptr, "depends=", 8) == 0) {
 			char *u;
 
 			ptr += 8;
@@ -64,15 +60,15 @@ static int FAST_FUNC parse_module(const char *fname, struct stat *sb UNUSED_PARA
 					*u = '_';
 			ptr += string_to_llist(ptr, &info->dependencies, ",");
 		} else if (ENABLE_FEATURE_MODUTILS_ALIAS
-		 && is_prefixed_with(ptr, "alias=")
+		 && strncmp(ptr, "alias=", 6) == 0
 		) {
 			llist_add_to(&info->aliases, xstrdup(ptr + 6));
 			ptr += strlen(ptr);
 		} else if (ENABLE_FEATURE_MODUTILS_SYMBOLS
-		 && is_prefixed_with(ptr, "__ksymtab_")
+		 && strncmp(ptr, "__ksymtab_", 10) == 0
 		) {
 			ptr += 10;
-			if (is_prefixed_with(ptr, "gpl")
+			if (strncmp(ptr, "gpl", 3) == 0
 			 || strcmp(ptr, "strings") == 0
 			) {
 				continue;
@@ -97,7 +93,7 @@ static module_info *find_module(module_info *modules, const char *modname)
 }
 
 static void order_dep_list(module_info *modules, module_info *start,
-			llist_t *add)
+			   llist_t *add)
 {
 	module_info *m;
 	llist_t *n;
@@ -128,16 +124,7 @@ static void xfreopen_write(const char *file, FILE *f)
 		bb_perror_msg_and_die("can't open '%s'", file);
 }
 
-//usage:#if !ENABLE_MODPROBE_SMALL
-//usage:#define depmod_trivial_usage "[-n] [-b BASE] [VERSION] [MODFILES]..."
-//usage:#define depmod_full_usage "\n\n"
-//usage:       "Generate modules.dep, alias, and symbols files"
-//usage:     "\n"
-//usage:     "\n	-b BASE	Use BASE/lib/modules/VERSION"
-//usage:     "\n	-n	Dry run: print files to stdout"
-//usage:#endif
-
-/* Upstream usage:
+/* Usage:
  * [-aAenv] [-C FILE or DIR] [-b BASE] [-F System.map] [VERSION] [MODFILES]...
  *	-a --all
  *		Probe all modules. Default if no MODFILES.
@@ -148,7 +135,7 @@ static void xfreopen_write(const char *file, FILE *f)
  *	-C --config FILE or DIR
  *		Path to /etc/depmod.conf or /etc/depmod.d/
  *	-e --errsyms
- *		When combined with the -F option, this reports any symbols
+ *		When combined with the -F option, this reports any symbols which
  *		which are not supplied by other modules or kernel.
  *	-F --filesyms System.map
  *	-n --dry-run
@@ -157,16 +144,9 @@ static void xfreopen_write(const char *file, FILE *f)
  *		Print to stdout all the symbols each module depends on
  *		and the module's file name which provides that symbol.
  *	-r	No-op
- *	-u	No-op
- *	-q	No-op
  *
- * So far we only support: [-n] [-b BASE] [VERSION] [MODFILES]...
- * Accepted but ignored:
- * -aAe
- * -F System.map
- * -C FILE/DIR
- *
- * Not accepted: -v
+ * So far we only support: [-rn] [-b BASE] [VERSION] [MODFILES]...
+ * -aAeF are accepted but ignored. -vC are not accepted.
  */
 enum {
 	//OPT_a = (1 << 0), /* All modules, ignore mods in argv */
@@ -175,10 +155,7 @@ enum {
 	//OPT_e = (1 << 3), /* with -F, print unresolved symbols */
 	//OPT_F = (1 << 4), /* System.map that contains the symbols */
 	OPT_n = (1 << 5), /* dry-run, print to stdout only */
-	OPT_r = (1 << 6), /* Compat dummy. Linux Makefile uses it */
-	OPT_u = (1 << 7), /* -u,--unresolved-error: ignored */
-	OPT_q = (1 << 8), /* -q,--quiet: ignored */
-	OPT_C = (1 << 9), /* -C,--config etc_modules_conf: ignored */
+	OPT_r = (1 << 6)  /* Compat dummy. Linux Makefile uses it */
 };
 
 int depmod_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
@@ -190,7 +167,7 @@ int depmod_main(int argc UNUSED_PARAM, char **argv)
 	struct utsname uts;
 	int tmp;
 
-	getopt32(argv, "aAb:eF:nruqC:", &moddir_base, NULL, NULL);
+	getopt32(argv, "aAb:eF:nr", &moddir_base, NULL);
 	argv += optind;
 
 	/* goto modules location */
@@ -218,7 +195,7 @@ int depmod_main(int argc UNUSED_PARAM, char **argv)
 		} while (*++argv);
 	} else {
 		recursive_action(".", ACTION_RECURSE,
-				parse_module, NULL, &modules, 0);
+				 parse_module, NULL, &modules, 0);
 	}
 
 	/* Generate dependency and alias files */
@@ -244,19 +221,17 @@ int depmod_main(int argc UNUSED_PARAM, char **argv)
 	if (!(option_mask32 & OPT_n))
 		xfreopen_write("modules.alias", stdout);
 	for (m = modules; m != NULL; m = m->next) {
-		char modname[MODULE_NAME_LEN];
 		const char *fname = bb_basename(m->name);
-		filename2modname(fname, modname);
+		int fnlen = strchrnul(fname, '.') - fname;
 		while (m->aliases) {
-			/*
-			 * Last word used to be a basename
-			 * (filename with path and .ko.* stripped)
-			 * at the time of module-init-tools 3.4.
-			 * kmod v.12 uses module name, i.e., s/-/_/g.
-			 */
-			printf("alias %s %s\n",
+			/* Last word can well be m->modname instead,
+			 * but depmod from module-init-tools 3.4
+			 * uses module basename, i.e., no s/-/_/g.
+			 * (pathname and .ko.* are still stripped)
+			 * Mimicking that... */
+			printf("alias %s %.*s\n",
 				(char*)llist_pop(&m->aliases),
-				modname);
+				fnlen, fname);
 		}
 	}
 #endif
@@ -264,13 +239,12 @@ int depmod_main(int argc UNUSED_PARAM, char **argv)
 	if (!(option_mask32 & OPT_n))
 		xfreopen_write("modules.symbols", stdout);
 	for (m = modules; m != NULL; m = m->next) {
-		char modname[MODULE_NAME_LEN];
 		const char *fname = bb_basename(m->name);
-		filename2modname(fname, modname);
+		int fnlen = strchrnul(fname, '.') - fname;
 		while (m->symbols) {
-			printf("alias symbol:%s %s\n",
+			printf("alias symbol:%s %.*s\n",
 				(char*)llist_pop(&m->symbols),
-				modname);
+				fnlen, fname);
 		}
 	}
 #endif

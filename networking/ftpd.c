@@ -4,29 +4,13 @@
  *
  * Author: Adam Tkac <vonsch@gmail.com>
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under GPLv2, see file LICENSE in this tarball for details.
  *
  * Only subset of FTP protocol is implemented but vast majority of clients
  * should not have any problem.
  *
  * You have to run this daemon via inetd.
  */
-
-//usage:#define ftpd_trivial_usage
-//usage:       "[-wvS] [-t N] [-T N] [DIR]"
-//usage:#define ftpd_full_usage "\n\n"
-//usage:       "Anonymous FTP server\n"
-//usage:       "\n"
-//usage:       "ftpd should be used as an inetd service.\n"
-//usage:       "ftpd's line for inetd.conf:\n"
-//usage:       "	21 stream tcp nowait root ftpd ftpd /files/to/serve\n"
-//usage:       "It also can be ran from tcpsvd:\n"
-//usage:       "	tcpsvd -vE 0.0.0.0 21 ftpd /files/to/serve\n"
-//usage:     "\n	-w	Allow upload"
-//usage:     "\n	-v	Log errors to stderr. -vv: verbose log"
-//usage:     "\n	-S	Log errors to syslog. -SS: verbose log"
-//usage:     "\n	-t,-T	Idle and absolute timeouts"
-//usage:     "\n	DIR	Change root to this directory"
 
 #include "libbb.h"
 #include <syslog.h>
@@ -222,7 +206,7 @@ cmdio_write_error(unsigned status)
 {
 	*(uint32_t *) G.msg_err = status;
 	xwrite(STDOUT_FILENO, G.msg_err, sizeof("NNN " MSG_ERR) - 1);
-	if (G.verbose > 0)
+	if (G.verbose > 1)
 		verbose_log(G.msg_err);
 }
 #define WRITE_ERR(a) cmdio_write_error(STRNUM32sp(a))
@@ -377,7 +361,7 @@ ftpdataio_get_pasv_fd(void)
 		return remote_fd;
 	}
 
-	setsockopt_keepalive(remote_fd);
+	setsockopt(remote_fd, SOL_SOCKET, SO_KEEPALIVE, &const_int_1, sizeof(const_int_1));
 	return remote_fd;
 }
 
@@ -432,7 +416,7 @@ bind_for_passive_mode(void)
 	G.pasv_listen_fd = fd = xsocket(G.local_addr->u.sa.sa_family, SOCK_STREAM, 0);
 	setsockopt_reuseaddr(fd);
 
-	set_nport(&G.local_addr->u.sa, 0);
+	set_nport(G.local_addr, 0);
 	xbind(fd, &G.local_addr->u.sa, G.local_addr->len);
 	xlisten(fd, 1);
 	getsockname(fd, &G.local_addr->u.sa, &G.local_addr->len);
@@ -541,7 +525,7 @@ handle_port(void)
 	G.port_addr = xdotted2sockaddr(raw, port);
 #else
 	G.port_addr = get_peer_lsa(STDIN_FILENO);
-	set_nport(&G.port_addr->u.sa, htons(port));
+	set_nport(G.port_addr, htons(port));
 #endif
 	WRITE_OK(FTP_PORTOK);
 }
@@ -550,7 +534,7 @@ static void
 handle_rest(void)
 {
 	/* When ftp_arg == NULL simply restart from beginning */
-	G.restart_pos = G.ftp_arg ? xatoi_positive(G.ftp_arg) : 0;
+	G.restart_pos = G.ftp_arg ? xatoi_u(G.ftp_arg) : 0;
 	WRITE_OK(FTP_RESTOK);
 }
 
@@ -622,8 +606,14 @@ popen_ls(const char *opt)
 	pid_t pid;
 
 	argv[0] = "ftpd";
-	argv[1] = opt; /* "-lA" or "-1A" */
+	argv[1] = opt; /* "-l" or "-1" */
+#if BB_MMU
 	argv[2] = "--";
+#else
+	/* NOMMU ftpd ls helper chdirs to argv[2],
+	 * preventing peer from seeing real root. */
+	argv[2] = xrealloc_getcwd_or_warn(NULL);
+#endif
 	argv[3] = G.ftp_arg;
 	argv[4] = NULL;
 
@@ -644,10 +634,17 @@ popen_ls(const char *opt)
 	/*fflush_all(); - so far we dont use stdio on output */
 	pid = BB_MMU ? xfork() : xvfork();
 	if (pid == 0) {
-#if !BB_MMU
-		int cur_fd;
-#endif
 		/* child */
+#if !BB_MMU
+		/* On NOMMU, we want to execute a child - copy of ourself.
+		 * In chroot we usually can't do it. Thus we chdir
+		 * out of the chroot back to original root,
+		 * and (see later below) execute bb_busybox_exec_path
+		 * relative to current directory */
+		if (fchdir(G.root_fd) != 0)
+			_exit(127);
+		/*close(G.root_fd); - close_on_exec_on() took care of this */
+#endif
 		/* NB: close _first_, then move fd! */
 		close(outfd.rd);
 		xmove_fd(outfd.wr, STDOUT_FILENO);
@@ -661,26 +658,19 @@ popen_ls(const char *opt)
 		/* memset(&G, 0, sizeof(G)); - ls_main does it */
 		exit(ls_main(ARRAY_SIZE(argv) - 1, (char**) argv));
 #else
-		cur_fd = xopen(".", O_RDONLY | O_DIRECTORY);
-		/* On NOMMU, we want to execute a child - copy of ourself
-		 * in order to unblock parent after vfork.
-		 * In chroot we usually can't re-exec. Thus we escape
-		 * out of the chroot back to original root.
-		 */
-		if (G.root_fd >= 0) {
-			if (fchdir(G.root_fd) != 0 || chroot(".") != 0)
-				_exit(127);
-			/*close(G.root_fd); - close_on_exec_on() took care of this */
-		}
-		/* Child expects directory to list on fd #3 */
-		xmove_fd(cur_fd, 3);
-		execv(bb_busybox_exec_path, (char**) argv);
+		/* + 1: we must use relative path here if in chroot.
+		 * For example, execv("/proc/self/exe") will fail, since
+		 * it looks for "/proc/self/exe" _relative to chroot!_ */
+		execv(bb_busybox_exec_path + 1, (char**) argv);
 		_exit(127);
 #endif
 	}
 
 	/* parent */
 	close(outfd.wr);
+#if !BB_MMU
+	free((char*)argv[2]);
+#endif
 	return outfd.rd;
 }
 
@@ -699,9 +689,10 @@ handle_dir_common(int opts)
 	if (!(opts & USE_CTRL_CONN) && !port_or_pasv_was_seen())
 		return; /* port_or_pasv_was_seen emitted error response */
 
-	ls_fd = popen_ls((opts & LONG_LISTING) ? "-lA" : "-1A");
+	/* -n prevents user/groupname display,
+	 * which can be problematic in chroot */
+	ls_fd = popen_ls((opts & LONG_LISTING) ? "-l" : "-1");
 	ls_fp = xfdopen_for_read(ls_fd);
-/* FIXME: filenames with embedded newlines are mishandled */
 
 	if (opts & USE_CTRL_CONN) {
 		/* STAT <filename> */
@@ -722,20 +713,16 @@ handle_dir_common(int opts)
 		int remote_fd = get_remote_transfer_fd(" Directory listing");
 		if (remote_fd >= 0) {
 			while (1) {
-				unsigned len;
-
-				line = xmalloc_fgets(ls_fp);
+				line = xmalloc_fgetline(ls_fp);
 				if (!line)
 					break;
 				/* I've seen clients complaining when they
 				 * are fed with ls output with bare '\n'.
-				 * Replace trailing "\n\0" with "\r\n".
+				 * Pity... that would be much simpler.
 				 */
-				len = strlen(line);
-				if (len != 0) /* paranoia check */
-					line[len - 1] = '\r';
-				line[len] = '\n';
-				xwrite(remote_fd, line, len + 1);
+/* TODO: need to s/LF/NUL/g here */
+				xwrite_str(remote_fd, line);
+				xwrite(remote_fd, "\r\n", 2);
 				free(line);
 			}
 		}
@@ -818,7 +805,7 @@ handle_size_or_mdtm(int need_size)
 		gmtime_r(&statbuf.st_mtime, &broken_out);
 		sprintf(buf, STR(FTP_STATFILE_OK)" %04u%02u%02u%02u%02u%02u\r\n",
 			broken_out.tm_year + 1900,
-			broken_out.tm_mon + 1,
+			broken_out.tm_mon,
 			broken_out.tm_mday,
 			broken_out.tm_hour,
 			broken_out.tm_min,
@@ -924,7 +911,6 @@ handle_upload_common(int is_append, int is_unique)
 	 || fstat(local_file_fd, &statbuf) != 0
 	 || !S_ISREG(statbuf.st_mode)
 	) {
-		free(tempname);
 		WRITE_ERR(FTP_UPLOADFAIL);
 		if (local_file_fd >= 0)
 			goto close_local_and_bail;
@@ -1082,8 +1068,6 @@ enum {
 	const_PASV = mk_const4('P', 'A', 'S', 'V'),
 	const_PORT = mk_const4('P', 'O', 'R', 'T'),
 	const_PWD  = mk_const3('P', 'W', 'D'),
-	/* Same as PWD. Reportedly used by windows ftp client */
-	const_XPWD = mk_const4('X', 'P', 'W', 'D'),
 	const_QUIT = mk_const4('Q', 'U', 'I', 'T'),
 	const_REST = mk_const4('R', 'E', 'S', 'T'),
 	const_RETR = mk_const4('R', 'E', 'T', 'R'),
@@ -1102,11 +1086,10 @@ enum {
 #if !BB_MMU
 	OPT_l = (1 << 0),
 	OPT_1 = (1 << 1),
-	OPT_A = (1 << 2),
 #endif
-	OPT_v = (1 << ((!BB_MMU) * 3 + 0)),
-	OPT_S = (1 << ((!BB_MMU) * 3 + 1)),
-	OPT_w = (1 << ((!BB_MMU) * 3 + 2)) * ENABLE_FEATURE_FTP_WRITE,
+	OPT_v = (1 << ((!BB_MMU) * 2 + 0)),
+	OPT_S = (1 << ((!BB_MMU) * 2 + 1)),
+	OPT_w = (1 << ((!BB_MMU) * 2 + 2)) * ENABLE_FEATURE_FTP_WRITE,
 };
 
 int ftpd_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
@@ -1116,9 +1099,6 @@ int ftpd_main(int argc, char **argv)
 int ftpd_main(int argc UNUSED_PARAM, char **argv)
 #endif
 {
-#if ENABLE_FEATURE_FTP_AUTHENTICATION
-	struct passwd *pw = NULL;
-#endif
 	unsigned abs_timeout;
 	unsigned verbose_S;
 	smallint opts;
@@ -1130,14 +1110,16 @@ int ftpd_main(int argc UNUSED_PARAM, char **argv)
 	G.timeout = 2 * 60;
 	opt_complementary = "t+:T+:vv:SS";
 #if BB_MMU
-	opts = getopt32(argv,    "vS" IF_FEATURE_FTP_WRITE("w") "t:T:", &G.timeout, &abs_timeout, &G.verbose, &verbose_S);
+	opts = getopt32(argv,   "vS" IF_FEATURE_FTP_WRITE("w") "t:T:", &G.timeout, &abs_timeout, &G.verbose, &verbose_S);
 #else
-	opts = getopt32(argv, "l1AvS" IF_FEATURE_FTP_WRITE("w") "t:T:", &G.timeout, &abs_timeout, &G.verbose, &verbose_S);
+	opts = getopt32(argv, "l1vS" IF_FEATURE_FTP_WRITE("w") "t:T:", &G.timeout, &abs_timeout, &G.verbose, &verbose_S);
 	if (opts & (OPT_l|OPT_1)) {
 		/* Our secret backdoor to ls */
+/* TODO: pass -n? It prevents user/group resolution, which may not work in chroot anyway */
+/* TODO: pass -A? It shows dot files */
 /* TODO: pass --group-directories-first? would be nice, but ls doesn't do that yet */
-		if (fchdir(3) != 0)
-			_exit(127);
+		xchdir(argv[2]);
+		argv[2] = (char*)"--";
 		/* memset(&G, 0, sizeof(G)); - ls_main does it */
 		return ls_main(argc, argv);
 	}
@@ -1175,78 +1157,57 @@ int ftpd_main(int argc UNUSED_PARAM, char **argv)
 	if (logmode)
 		applet_name = xasprintf("%s[%u]", applet_name, (int)getpid());
 
+#if !BB_MMU
+	G.root_fd = xopen("/", O_RDONLY | O_DIRECTORY);
+	close_on_exec_on(G.root_fd);
+#endif
+
+	if (argv[optind]) {
+		xchdir(argv[optind]);
+		chroot(".");
+	}
+
 	//umask(077); - admin can set umask before starting us
 
-	/* Signals */
-	bb_signals(0
-		/* We'll always take EPIPE rather than a rude signal, thanks */
-		+ (1 << SIGPIPE)
-		/* LIST command spawns chilren. Prevent zombies */
-		+ (1 << SIGCHLD)
-		, SIG_IGN);
+	/* Signals. We'll always take -EPIPE rather than a rude signal, thanks */
+	signal(SIGPIPE, SIG_IGN);
 
 	/* Set up options on the command socket (do we need these all? why?) */
-	setsockopt_1(STDIN_FILENO, IPPROTO_TCP, TCP_NODELAY);
-	setsockopt_keepalive(STDIN_FILENO);
+	setsockopt(STDIN_FILENO, IPPROTO_TCP, TCP_NODELAY, &const_int_1, sizeof(const_int_1));
+	setsockopt(STDIN_FILENO, SOL_SOCKET, SO_KEEPALIVE, &const_int_1, sizeof(const_int_1));
 	/* Telnet protocol over command link may send "urgent" data,
 	 * we prefer it to be received in the "normal" data stream: */
-	setsockopt_1(STDIN_FILENO, SOL_SOCKET, SO_OOBINLINE);
+	setsockopt(STDIN_FILENO, SOL_SOCKET, SO_OOBINLINE, &const_int_1, sizeof(const_int_1));
 
 	WRITE_OK(FTP_GREET);
 	signal(SIGALRM, timeout_handler);
 
-#if ENABLE_FEATURE_FTP_AUTHENTICATION
-	while (1) {
-		uint32_t cmdval = cmdio_get_cmd_and_arg();
+#ifdef IF_WE_WANT_TO_REQUIRE_LOGIN
+	{
+		smallint user_was_specified = 0;
+		while (1) {
+			uint32_t cmdval = cmdio_get_cmd_and_arg();
+
 			if (cmdval == const_USER) {
-			pw = getpwnam(G.ftp_arg);
-			cmdio_write_raw(STR(FTP_GIVEPWORD)" Please specify password\r\n");
-		} else if (cmdval == const_PASS) {
-			if (check_password(pw, G.ftp_arg) > 0) {
-				break;	/* login success */
+				if (G.ftp_arg == NULL || strcasecmp(G.ftp_arg, "anonymous") != 0)
+					cmdio_write_raw(STR(FTP_LOGINERR)" Server is anonymous only\r\n");
+				else {
+					user_was_specified = 1;
+					cmdio_write_raw(STR(FTP_GIVEPWORD)" Please specify the password\r\n");
+				}
+			} else if (cmdval == const_PASS) {
+				if (user_was_specified)
+					break;
+				cmdio_write_raw(STR(FTP_NEEDUSER)" Login with USER\r\n");
+			} else if (cmdval == const_QUIT) {
+				WRITE_OK(FTP_GOODBYE);
+				return 0;
+			} else {
+				cmdio_write_raw(STR(FTP_LOGINERR)" Login with USER and PASS\r\n");
 			}
-			cmdio_write_raw(STR(FTP_LOGINERR)" Login failed\r\n");
-			pw = NULL;
-		} else if (cmdval == const_QUIT) {
-			WRITE_OK(FTP_GOODBYE);
-			return 0;
-		} else {
-			cmdio_write_raw(STR(FTP_LOGINERR)" Login with USER and PASS\r\n");
 		}
 	}
 	WRITE_OK(FTP_LOGINOK);
-#endif
-
-	/* Do this after auth, else /etc/passwd is not accessible */
-#if !BB_MMU
-	G.root_fd = -1;
-#endif
-	argv += optind;
-	if (argv[0]) {
-		const char *basedir = argv[0];
-#if !BB_MMU
-		G.root_fd = xopen("/", O_RDONLY | O_DIRECTORY);
-		close_on_exec_on(G.root_fd);
-#endif
-		if (chroot(basedir) == 0)
-			basedir = "/";
-#if !BB_MMU
-		else {
-			close(G.root_fd);
-			G.root_fd = -1;
-		}
-#endif
-		/*
-		 * If chroot failed, assume that we aren't root,
-		 * and at least chdir to the specified DIR
-		 * (older versions were dying with error message).
-		 * If chroot worked, move current dir to new "/":
-		 */
-		xchdir(basedir);
-	}
-
-#if ENABLE_FEATURE_FTP_AUTHENTICATION
-	change_identity(pw);
 #endif
 
 	/* RFC-959 Section 5.1
@@ -1315,7 +1276,7 @@ int ftpd_main(int argc UNUSED_PARAM, char **argv)
 			WRITE_OK(FTP_ALLOOK);
 		else if (cmdval == const_SYST)
 			cmdio_write_raw(STR(FTP_SYSTOK)" UNIX Type: L8\r\n");
-		else if (cmdval == const_PWD || cmdval == const_XPWD)
+		else if (cmdval == const_PWD)
 			handle_pwd();
 		else if (cmdval == const_CWD)
 			handle_cwd();

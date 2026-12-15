@@ -7,7 +7,7 @@
  * iso-format handling added by Robert Griebl <griebl@gmx.de>
  * bugfixes and cleanup by Bernhard Reutner-Fischer
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
 */
 
 /* This 'date' command supports only 2 time setting formats,
@@ -19,49 +19,7 @@
 /* Input parsing code is always bulky - used heavy duty libc stuff as
    much as possible, missed out a lot of bounds checking */
 
-//applet:IF_DATE(APPLET(date, BB_DIR_BIN, BB_SUID_DROP))
-
-//kbuild:lib-$(CONFIG_DATE) += date.o
-
-//config:config DATE
-//config:	bool "date"
-//config:	default y
-//config:	help
-//config:	  date is used to set the system date or display the
-//config:	  current time in the given format.
-//config:
-//config:config FEATURE_DATE_ISOFMT
-//config:	bool "Enable ISO date format output (-I)"
-//config:	default y
-//config:	depends on DATE
-//config:	help
-//config:	  Enable option (-I) to output an ISO-8601 compliant
-//config:	  date/time string.
-//config:
-//config:# defaults to "no": stat's nanosecond field is a bit non-portable
-//config:config FEATURE_DATE_NANO
-//config:	bool "Support %[num]N nanosecond format specifier"
-//config:	default n
-//config:	depends on DATE  # syscall(__NR_clock_gettime)
-//config:	select PLATFORM_LINUX
-//config:	help
-//config:	  Support %[num]N format specifier. Adds ~250 bytes of code.
-//config:
-//config:config FEATURE_DATE_COMPAT
-//config:	bool "Support weird 'date MMDDhhmm[[YY]YY][.ss]' format"
-//config:	default y
-//config:	depends on DATE
-//config:	help
-//config:	  System time can be set by 'date -s DATE' and simply 'date DATE',
-//config:	  but formats of DATE string are different. 'date DATE' accepts
-//config:	  a rather weird MMDDhhmm[[YY]YY][.ss] format with completely
-//config:	  unnatural placement of year between minutes and seconds.
-//config:	  date -s (and other commands like touch -d) use more sensible
-//config:	  formats (for one, ISO format YYYY-MM-DD hh:mm:ss.ssssss).
-//config:
-//config:	  With this option off, 'date DATE' is 'date -s DATE' support
-//config:	  the same format. With it on, 'date DATE' additionally supports
-//config:	  MMDDhhmm[[YY]YY][.ss] format.
+/* Default input handling to save surprising some people */
 
 /* GNU coreutils 6.9 man page:
  * date [OPTION]... [+FORMAT]
@@ -94,52 +52,47 @@
  * -D FMT is a bbox extension for _input_ conversion of -d DATE
  */
 
-//usage:#define date_trivial_usage
-//usage:       "[OPTIONS] [+FMT] [TIME]"
-//usage:#define date_full_usage "\n\n"
-//usage:       "Display time (using +FMT), or set time\n"
-//usage:	IF_NOT_LONG_OPTS(
-//usage:     "\n	[-s] TIME	Set time to TIME"
-//usage:     "\n	-u		Work in UTC (don't convert to local time)"
-//usage:     "\n	-R		Output RFC-2822 compliant date string"
-//usage:	) IF_LONG_OPTS(
-//usage:     "\n	[-s,--set] TIME	Set time to TIME"
-//usage:     "\n	-u,--utc	Work in UTC (don't convert to local time)"
-//usage:     "\n	-R,--rfc-2822	Output RFC-2822 compliant date string"
-//usage:	)
-//usage:	IF_FEATURE_DATE_ISOFMT(
-//usage:     "\n	-I[SPEC]	Output ISO-8601 compliant date string"
-//usage:     "\n			SPEC='date' (default) for date only,"
-//usage:     "\n			'hours', 'minutes', or 'seconds' for date and"
-//usage:     "\n			time to the indicated precision"
-//usage:	)
-//usage:	IF_NOT_LONG_OPTS(
-//usage:     "\n	-r FILE		Display last modification time of FILE"
-//usage:     "\n	-d TIME		Display TIME, not 'now'"
-//usage:	) IF_LONG_OPTS(
-//usage:     "\n	-r,--reference FILE	Display last modification time of FILE"
-//usage:     "\n	-d,--date TIME	Display TIME, not 'now'"
-//usage:	)
-//usage:	IF_FEATURE_DATE_ISOFMT(
-//usage:     "\n	-D FMT		Use FMT for -d TIME conversion"
-//usage:	)
-//usage:     "\n	-k		Set Kernel timezone from localtime and exit"
-//usage:     "\n"
-//usage:     "\nRecognized TIME formats:"
-//usage:     "\n	hh:mm[:ss]"
-//usage:     "\n	[YYYY.]MM.DD-hh:mm[:ss]"
-//usage:     "\n	YYYY-MM-DD hh:mm[:ss]"
-//usage:     "\n	[[[[[YY]YY]MM]DD]hh]mm[.ss]"
-//usage:	IF_FEATURE_DATE_COMPAT(
-//usage:     "\n	'date TIME' form accepts MMDDhhmm[[YY]YY][.ss] instead"
-//usage:	)
-//usage:
-//usage:#define date_example_usage
-//usage:       "$ date\n"
-//usage:       "Wed Apr 12 18:52:41 MDT 2000\n"
+//kbuild:lib-$(CONFIG_DATE) += date.o
+
+//config:config DATE
+//config:	bool "date"
+//config:	default y
+//config:	help
+//config:	  date is used to set the system date or display the
+//config:	  current time in the given format.
+//config:
+//config:config FEATURE_DATE_ISOFMT
+//config:	bool "Enable ISO date format output (-I)"
+//config:	default y
+//config:	depends on DATE
+//config:	help
+//config:	  Enable option (-I) to output an ISO-8601 compliant
+//config:	  date/time string.
+//config:
+//config:config FEATURE_DATE_NANO
+//config:	bool "Support %[num]N nanosecond format specifier"
+//config:	default n
+//config:	depends on DATE
+//config:	help
+//config:	  Support %[num]N format specifier. Adds ~250 bytes of code.
+//config:
+//config:config FEATURE_DATE_COMPAT
+//config:	bool "Support weird 'date MMDDhhmm[[YY]YY][.ss]' format"
+//config:	default y
+//config:	depends on DATE
+//config:	help
+//config:	  System time can be set by 'date -s DATE' and simply 'date DATE',
+//config:	  but formats of DATE string are different. 'date DATE' accepts
+//config:	  a rather weird MMDDhhmm[[YY]YY][.ss] format with completely
+//config:	  unnatural placement of year between minutes and seconds.
+//config:	  date -s (and other commands like touch -d) use more sensible
+//config:	  formats (for one, ISO format YYYY-MM-DD hh:mm:ss.ssssss).
+//config:
+//config:	  With this option off, 'date DATE' is 'date -s DATE' support
+//config:	  the same format. With it on, 'date DATE' additionally supports
+//config:	  MMDDhhmm[[YY]YY][.ss] format.
 
 #include "libbb.h"
-#include <sys/time.h>
 #if ENABLE_FEATURE_DATE_NANO
 # include <sys/syscall.h>
 #endif
@@ -150,9 +103,8 @@ enum {
 	OPT_UTC       = (1 << 2), /* u */
 	OPT_DATE      = (1 << 3), /* d */
 	OPT_REFERENCE = (1 << 4), /* r */
-	OPT_KERNELTZ  = (1 << 5), /* k */
-	OPT_TIMESPEC  = (1 << 6) * ENABLE_FEATURE_DATE_ISOFMT, /* I */
-	OPT_HINT      = (1 << 7) * ENABLE_FEATURE_DATE_ISOFMT, /* D */
+	OPT_TIMESPEC  = (1 << 5) * ENABLE_FEATURE_DATE_ISOFMT, /* I */
+	OPT_HINT      = (1 << 6) * ENABLE_FEATURE_DATE_ISOFMT, /* D */
 };
 
 static void maybe_set_utc(int opt)
@@ -170,34 +122,12 @@ static const char date_longopts[] ALIGN1 =
 	/*	"universal\0" No_argument       "u" */
 		"date\0"      Required_argument "d"
 		"reference\0" Required_argument "r"
-		"set-kernel-tz\0" No_argument   "k"
 		;
 #endif
-
-static char * get_time_zone()
-	{
-#define TIME_ZONE_FILE "/tmp/time_zone"
-		int  i = 0;
-		char buf[256];
-		FILE *fp;
-		buf[0] = '\0';
-		if (!(fp = fopen(TIME_ZONE_FILE, "r")))
-			return buf;
-		fgets(buf, sizeof(buf), fp);
-		fclose(fp);
-			i = 0;
-		while (buf[i] != '\0' && buf[i] != '\r' && buf[i] != '\n')
-			i++;
-		buf[i] = '\0';
-
-			return buf;
-	}
 
 int date_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int date_main(int argc UNUSED_PARAM, char **argv)
 {
-	time_t tt;
-	struct timezone tz;
 	struct timespec ts;
 	struct tm tm_time;
 	char buf_fmt_dt2str[64];
@@ -207,13 +137,12 @@ int date_main(int argc UNUSED_PARAM, char **argv)
 	char *fmt_dt2str;
 	char *fmt_str2dt;
 	char *filename;
-	char *time_zone = NULL;
 	char *isofmt_arg = NULL;
 
 	opt_complementary = "d--s:s--d"
 		IF_FEATURE_DATE_ISOFMT(":R--I:I--R");
 	IF_LONG_OPTS(applet_long_options = date_longopts;)
-	opt = getopt32(argv, "Rs:ud:r:k"
+	opt = getopt32(argv, "Rs:ud:r:"
 			IF_FEATURE_DATE_ISOFMT("I::D:"),
 			&date_str, &date_str, &filename
 			IF_FEATURE_DATE_ISOFMT(, &isofmt_arg, &fmt_str2dt));
@@ -270,31 +199,6 @@ int date_main(int argc UNUSED_PARAM, char **argv)
 	if (*argv)
 		bb_show_usage();
 
-	/* Setting of kernel timezone was requested */
-	if (opt & OPT_KERNELTZ) {
-		tt = time(NULL);
-		localtime_r(&tt, &tm_time);
-
-		/* workaround warp_clock() on first invocation */
-		memset(&tz, 0, sizeof(tz));
-		settimeofday(NULL, &tz);
-
-		memset(&tz, 0, sizeof(tz));
-#ifdef __USE_MISC
-		tz.tz_minuteswest = -(tm_time.tm_gmtoff / 60);
-#else
-		tz.tz_minuteswest = -(tm_time.__tm_gmtoff / 60);
-#endif
-
-		if (settimeofday(NULL, &tz))
-		{
-			bb_perror_msg("can't set kernel time zone");
-			return EXIT_FAILURE;
-		}
-
-		return EXIT_SUCCESS;
-	}
-
 	/* Now we have parsed all the information except the date format
 	 * which depends on whether the clock is being set or read */
 
@@ -304,10 +208,6 @@ int date_main(int argc UNUSED_PARAM, char **argv)
 		ts.tv_sec = statbuf.st_mtime;
 #if ENABLE_FEATURE_DATE_NANO
 		ts.tv_nsec = statbuf.st_mtim.tv_nsec;
-		/* Some toolchains use .st_mtimensec instead of st_mtim.tv_nsec.
-		 * If you need #define _SVID_SOURCE 1 to enable st_mtim.tv_nsec,
-		 * drop a mail to project mailing list please
-		 */
 #endif
 	} else {
 #if ENABLE_FEATURE_DATE_NANO
@@ -318,14 +218,6 @@ int date_main(int argc UNUSED_PARAM, char **argv)
 		time(&ts.tv_sec);
 #endif
 	}
-
-	/* Get local time value according to time zone setting */
-	time_zone = get_time_zone();
-	if (*time_zone != '\0') {
-		time(&tm_time);
-		setenv("TZ", time_zone, 1);
-	}
-
 	localtime_r(&ts.tv_sec, &tm_time);
 
 	/* If date string is given, update tm_time, and maybe set date */
@@ -344,9 +236,7 @@ int date_main(int argc UNUSED_PARAM, char **argv)
 		}
 
 		/* Correct any day of week and day of year etc. fields */
-		/* Be sure to recheck dst (but not if date is time_t format) */
-		if (date_str[0] != '@')
-			tm_time.tm_isdst = -1;
+		tm_time.tm_isdst = -1;	/* Be sure to recheck dst */
 		ts.tv_sec = validate_tm_time(date_str, &tm_time);
 
 		maybe_set_utc(opt);
@@ -410,7 +300,7 @@ int date_main(int argc UNUSED_PARAM, char **argv)
 			scale = 1;
 			pres = 9;
 			if (n) {
-				pres = xatoi_positive(p);
+				pres = xatoi_u(p);
 				if (pres == 0)
 					pres = 9;
 				m = 9 - pres;
@@ -432,7 +322,7 @@ int date_main(int argc UNUSED_PARAM, char **argv)
 		date_buf[0] = '\0';
 	} else {
 		/* Handle special conversions */
-		if (is_prefixed_with(fmt_dt2str, "%f")) {
+		if (strncmp(fmt_dt2str, "%f", 2) == 0) {
 			fmt_dt2str = (char*)"%Y.%m.%d-%H:%M:%S";
 		}
 		/* Generate output string */

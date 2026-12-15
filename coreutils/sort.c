@@ -6,58 +6,11 @@
  *
  * MAINTAINER: Rob Landley <rob@landley.net>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  *
  * See SuS3 sort standard at:
  * http://www.opengroup.org/onlinepubs/007904975/utilities/sort.html
  */
-
-//usage:#define sort_trivial_usage
-//usage:       "[-nru"
-//usage:	IF_FEATURE_SORT_BIG("gMcszbdfimSTokt] [-o FILE] [-k start[.offset][opts][,end[.offset][opts]] [-t CHAR")
-//usage:       "] [FILE]..."
-//usage:#define sort_full_usage "\n\n"
-//usage:       "Sort lines of text\n"
-//usage:	IF_FEATURE_SORT_BIG(
-//usage:     "\n	-b	Ignore leading blanks"
-//usage:     "\n	-c	Check whether input is sorted"
-//usage:     "\n	-d	Dictionary order (blank or alphanumeric only)"
-//usage:     "\n	-f	Ignore case"
-//usage:     "\n	-g	General numerical sort"
-//usage:     "\n	-i	Ignore unprintable characters"
-//usage:     "\n	-M	Sort month"
-//usage:	)
-//-h, --human-numeric-sort: compare human readable numbers (e.g., 2K 1G)
-//usage:     "\n	-n	Sort numbers"
-//usage:	IF_FEATURE_SORT_BIG(
-//usage:     "\n	-o	Output to file"
-//usage:     "\n	-t CHAR	Field separator"
-//usage:     "\n	-k N[,M] Sort by Nth field"
-//usage:	)
-//usage:     "\n	-r	Reverse sort order"
-//usage:	IF_FEATURE_SORT_BIG(
-//usage:     "\n	-s	Stable (don't sort ties alphabetically)"
-//usage:	)
-//usage:     "\n	-u	Suppress duplicate lines"
-//usage:	IF_FEATURE_SORT_BIG(
-//usage:     "\n	-z	Lines are terminated by NUL, not newline"
-//usage:     "\n	-mST	Ignored for GNU compatibility")
-//usage:
-//usage:#define sort_example_usage
-//usage:       "$ echo -e \"e\\nf\\nb\\nd\\nc\\na\" | sort\n"
-//usage:       "a\n"
-//usage:       "b\n"
-//usage:       "c\n"
-//usage:       "d\n"
-//usage:       "e\n"
-//usage:       "f\n"
-//usage:	IF_FEATURE_SORT_BIG(
-//usage:		"$ echo -e \"c 3\\nb 2\\nd 2\" | $SORT -k 2,2n -k 1,1r\n"
-//usage:		"d 2\n"
-//usage:		"b 2\n"
-//usage:		"c 3\n"
-//usage:	)
-//usage:       ""
 
 #include "libbb.h"
 
@@ -99,16 +52,14 @@ enum {
 static char key_separator;
 
 static struct sort_key {
-	struct sort_key *next_key;  /* linked list */
-	unsigned range[4];          /* start word, start char, end word, end char */
+	struct sort_key *next_key;	/* linked list */
+	unsigned range[4];	/* start word, start char, end word, end char */
 	unsigned flags;
 } *key_list;
 
 static char *get_key(char *str, struct sort_key *key, int flags)
 {
-	int start = start; /* for compiler */
-	int end;
-	int len, j;
+	int start = 0, end = 0, len, j;
 	unsigned i;
 
 	/* Special case whole string, so we don't have to make a copy */
@@ -125,15 +76,12 @@ static char *get_key(char *str, struct sort_key *key, int flags)
 			end = len;
 		/* Loop through fields */
 		else {
-			unsigned char ch = 0;
-
 			end = 0;
 			for (i = 1; i < key->range[2*j] + j; i++) {
 				if (key_separator) {
 					/* Skip body of key and separator */
-					while ((ch = str[end]) != '\0') {
-							end++;
-						if (ch == key_separator)
+					while (str[end]) {
+						if (str[end++] == key_separator)
 							break;
 					}
 				} else {
@@ -141,20 +89,12 @@ static char *get_key(char *str, struct sort_key *key, int flags)
 					while (isspace(str[end]))
 						end++;
 					/* Skip body of key */
-					while (str[end] != '\0') {
+					while (str[end]) {
 						if (isspace(str[end]))
 							break;
 						end++;
 					}
 				}
-			}
-			/* Remove last delim: "abc:def:" => "abc:def" */
-			if (j && ch) {
-				//if (str[end-1] != key_separator)
-				//  bb_error_msg(_and_die("BUG! "
-				//  "str[start:%d,end:%d]:'%.*s'",
-				//  start, end, (int)(end-start), &str[start]);
-				end--;
 			}
 		}
 		if (!j) start = end;
@@ -176,8 +116,7 @@ static char *get_key(char *str, struct sort_key *key, int flags)
 		if (start > len) start = len;
 	}
 	/* Make the copy */
-	if (end < start)
-		end = start;
+	if (end < start) end = start;
 	str = xstrndup(str+start, end-start);
 	/* Handle -d */
 	if (flags & FLAG_d) {
@@ -233,13 +172,13 @@ static int compare_keys(const void *xarg, const void *yarg)
 		y = get_key(*(char **)yarg, key, flags);
 #else
 	/* This curly bracket serves no purpose but to match the nesting
-	 * level of the for () loop we're not using */
+	   level of the for () loop we're not using */
 	{
 		x = *(char **)xarg;
 		y = *(char **)yarg;
 #endif
 		/* Perform actual comparison */
-		switch (flags & (FLAG_n | FLAG_M | FLAG_g)) {
+		switch (flags & 7) {
 		default:
 			bb_error_msg_and_die("unknown sort type");
 			break;
@@ -316,14 +255,10 @@ static int compare_keys(const void *xarg, const void *yarg)
 	} /* for */
 
 	/* Perform fallback sort if necessary */
-	if (!retval && !(option_mask32 & FLAG_s)) {
+	if (!retval && !(option_mask32 & FLAG_s))
 		retval = strcmp(*(char **)xarg, *(char **)yarg);
-		flags = option_mask32;
-	}
 
-	if (flags & FLAG_r)
-		return -retval;
-
+	if (flags & FLAG_r) return -retval;
 	return retval;
 }
 
@@ -477,7 +412,7 @@ int sort_main(int argc UNUSED_PARAM, char **argv)
 #if ENABLE_FEATURE_SORT_BIG
 	/* Open output file _after_ we read all input ones */
 	if (option_mask32 & FLAG_o)
-		xmove_fd(xopen(str_o, O_WRONLY|O_CREAT|O_TRUNC), STDOUT_FILENO);
+		xmove_fd(xopen3(str_o, O_WRONLY|O_CREAT|O_TRUNC, 0666), STDOUT_FILENO);
 #endif
 	flag = (option_mask32 & FLAG_z) ? '\0' : '\n';
 	for (i = 0; i < linecount; i++)

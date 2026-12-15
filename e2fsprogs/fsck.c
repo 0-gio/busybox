@@ -20,7 +20,7 @@
  * Copyright (C) 1993, 1994, 1995, 1996, 1997, 1998, 1999, 2000,
  *      2001, 2002, 2003, 2004, 2005 by  Theodore Ts'o.
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under GPLv2, see file LICENSE in this tarball for details.
  */
 
 /* All filesystem specific hooks have been removed.
@@ -33,19 +33,6 @@
  * spawns actual fsck.something for each filesystem to check.
  * It doesn't guess filesystem types from on-disk format.
  */
-
-//usage:#define fsck_trivial_usage
-//usage:       "[-ANPRTV] [-C FD] [-t FSTYPE] [FS_OPTS] [BLOCKDEV]..."
-//usage:#define fsck_full_usage "\n\n"
-//usage:       "Check and repair filesystems\n"
-//usage:     "\n	-A	Walk /etc/fstab and check all filesystems"
-//usage:     "\n	-N	Don't execute, just show what would be done"
-//usage:     "\n	-P	With -A, check filesystems in parallel"
-//usage:     "\n	-R	With -A, skip the root filesystem"
-//usage:     "\n	-T	Don't show title on startup"
-//usage:     "\n	-V	Verbose"
-//usage:     "\n	-C n	Write status information to specified filedescriptor"
-//usage:     "\n	-t TYPE	List of filesystem types to check"
 
 #include "libbb.h"
 
@@ -199,7 +186,7 @@ static char *base_device(const char *device)
 	}
 
 	/* Handle DAC 960 devices */
-	if (is_prefixed_with(cp, "rd/")) {
+	if (strncmp(cp, "rd/", 3) == 0) {
 		cp += 3;
 		if (cp[0] != 'c' || !isdigit(cp[1])
 		 || cp[2] != 'd' || !isdigit(cp[3]))
@@ -224,9 +211,9 @@ static char *base_device(const char *device)
 #if ENABLE_FEATURE_DEVFS
 	/* Now let's handle devfs (ugh) names */
 	len = 0;
-	if (is_prefixed_with(cp, "ide/"))
+	if (strncmp(cp, "ide/", 4) == 0)
 		len = 4;
-	if (is_prefixed_with(cp, "scsi/"))
+	if (strncmp(cp, "scsi/", 5) == 0)
 		len = 5;
 	if (len) {
 		cp += len;
@@ -237,38 +224,38 @@ static char *base_device(const char *device)
 		 * some number of digits at each level, abort.
 		 */
 		for (hier = devfs_hier; *hier; hier++) {
-			cp = is_prefixed_with(cp, *hier);
-			if (!cp)
+			len = strlen(*hier);
+			if (strncmp(cp, *hier, len) != 0)
 				goto errout;
-			while (*cp != '/' && *cp != '\0') {
+			cp += len;
+			while (*cp != '/' && *cp != 0) {
 				if (!isdigit(*cp))
 					goto errout;
 				cp++;
 			}
-//FIXME: what if *cp = '\0' now? cp++ moves past it!!!
 			cp++;
 		}
-		cp[-1] = '\0';
+		cp[-1] = 0;
 		return str;
 	}
 
 	/* Now handle devfs /dev/disc or /dev/disk names */
-	disk = NULL;
-	if (is_prefixed_with(cp, "discs/"))
+	disk = 0;
+	if (strncmp(cp, "discs/", 6) == 0)
 		disk = "disc";
-	else if (is_prefixed_with(cp, "disks/"))
+	else if (strncmp(cp, "disks/", 6) == 0)
 		disk = "disk";
 	if (disk) {
 		cp += 6;
-		cp = is_prefixed_with(cp, disk);
-		if (!cp)
+		if (strncmp(cp, disk, 4) != 0)
 			goto errout;
-		while (*cp != '/' && *cp != '\0') {
+		cp += 4;
+		while (*cp != '/' && *cp != 0) {
 			if (!isdigit(*cp))
 				goto errout;
 			cp++;
 		}
-		*cp = '\0';
+		*cp = 0;
 		return str;
 	}
 #endif
@@ -316,6 +303,7 @@ static void load_fs_info(const char *filename)
 {
 	FILE *fstab;
 	struct mntent mte;
+	struct fs_info *fs;
 
 	fstab = setmntent(filename, "r");
 	if (!fstab) {
@@ -328,7 +316,7 @@ static void load_fs_info(const char *filename)
 		//bb_info_msg("CREATE[%s][%s][%s][%s][%d]", mte.mnt_fsname, mte.mnt_dir,
 		//	mte.mnt_type, mte.mnt_opts,
 		//	mte.mnt_passno);
-		create_fs_device(mte.mnt_fsname, mte.mnt_dir,
+		fs = create_fs_device(mte.mnt_fsname, mte.mnt_dir,
 			mte.mnt_type, mte.mnt_opts,
 			mte.mnt_passno);
 	}
@@ -478,7 +466,7 @@ static int wait_one(int flags)
 		instance_list = inst->next;
 	if (verbose > 1)
 		printf("Finished with %s (exit status %d)\n",
-			inst->device, status);
+		       inst->device, status);
 	num_running--;
 	free_instance(inst);
 
@@ -593,8 +581,8 @@ static void fsck_device(struct fs_info *fs /*, int interactive */)
 					type, "from fstab");
 	} else if (fstype
 	 && (fstype[0] != 'n' || fstype[1] != 'o') /* != "no" */
-	 && !is_prefixed_with(fstype, "opts=")
-	 && !is_prefixed_with(fstype, "loop")
+	 && strncmp(fstype, "opts=", 5) != 0
+	 && strncmp(fstype, "loop", 4) != 0
 	 && !strchr(fstype, ',')
 	) {
 		type = fstype;
@@ -627,8 +615,8 @@ static int device_already_active(char *device)
 #ifdef BASE_MD
 	/* Don't check a soft raid disk with any other disk */
 	if (instance_list
-	 && (is_prefixed_with(instance_list->device, BASE_MD)
-	     || is_prefixed_with(device, BASE_MD))
+	 && (!strncmp(instance_list->device, BASE_MD, sizeof(BASE_MD)-1)
+	     || !strncmp(device, BASE_MD, sizeof(BASE_MD)-1))
 	) {
 		return 1;
 	}
@@ -844,7 +832,7 @@ static int check_all(void)
 		if (verbose > 1)
 			printf("--waiting-- (pass %d)\n", passno);
 		status |= wait_many(pass_done ? FLAG_WAIT_ALL :
-				FLAG_WAIT_ATLEAST_ONE);
+				    FLAG_WAIT_ATLEAST_ONE);
 		if (pass_done) {
 			if (verbose > 1)
 				puts("----------------------------------");
@@ -895,7 +883,7 @@ static void compile_fs_type(char *fs_type)
 		if (strcmp(s, "loop") == 0)
 			/* loop is really short-hand for opts=loop */
 			goto loop_special_case;
-		if (is_prefixed_with(s, "opts=")) {
+		if (strncmp(s, "opts=", 5) == 0) {
 			s += 5;
  loop_special_case:
 			fs_type_flag[num] = negate ? FS_TYPE_FLAG_NEGOPT : FS_TYPE_FLAG_OPT;
@@ -984,13 +972,13 @@ int fsck_main(int argc UNUSED_PARAM, char **argv)
 			case 'C':
 				progress = 1;
 				if (arg[++j]) { /* -Cn */
-					progress_fd = xatoi_positive(&arg[j]);
+					progress_fd = xatoi_u(&arg[j]);
 					goto next_arg;
 				}
 				/* -C n */
 				if (!*++argv)
 					bb_show_usage();
-				progress_fd = xatoi_positive(*argv);
+				progress_fd = xatoi_u(*argv);
 				goto next_arg;
 #endif
 			case 'V':
