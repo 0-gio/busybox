@@ -387,7 +387,6 @@ static llist_t *get_block_backed_filesystems(void)
 	char *fs, *buf;
 	llist_t *list = NULL;
 	int i;
-	int read_proc =0;
 	FILE *f;
 
 	for (i = 0; i < 2; i++) {
@@ -398,23 +397,13 @@ static llist_t *get_block_backed_filesystems(void)
 			if (strncmp(buf, "nodev", 5) == 0 && isspace(buf[5]))
 				continue;
 			fs = skip_whitespace(buf);
-
-			if (*fs == '#' || !*fs)
+			if (*fs == '#' || *fs == '*' || !*fs)
 				continue;
-
-			if (*fs == '*')
-			{
-				read_proc =1;
-				continue;
-			}
 
 			llist_add_to_end(&list, xstrdup(fs));
 			free(buf);
 		}
 		if (ENABLE_FEATURE_CLEAN_UP) fclose(f);
-
-		if(!read_proc)
-	 		break;
 	}
 
 	return list;

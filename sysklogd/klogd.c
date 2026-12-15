@@ -21,11 +21,6 @@
 #include <syslog.h>
 #include <sys/klog.h>
 
-// brcm begin
-#include "cms_util.h"
-#include "cms_msg.h"
-// brcm end
-
 static void klogd_signal(int sig)
 {
 	/* FYI: cmd 7 is equivalent to setting console_loglevel to 7
@@ -51,10 +46,6 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 	int opt;
 	int used = 0;
 
-#ifdef BRCM_CMS_BUILD
-    cmsLog_init(EID_KLOGD);
-    cmsLog_setLevel(DEFAULT_LOG_LEVEL);
-#endif
 	opt = getopt32(argv, "c:n", &opt_c);
 	if (opt & OPT_LEVEL) {
 		/* Valid levels are between 1 and 8 */
@@ -68,23 +59,6 @@ int klogd_main(int argc UNUSED_PARAM, char **argv)
 
 	bb_signals(BB_FATAL_SIGS, klogd_signal);
 	signal(SIGHUP, SIG_IGN);
-// brcm begin
-#ifdef BRCM_CMS_BUILD
-    if (setsid() == -1)
-    {
-       cmsLog_error("Could not detach from terminal");
-    }
-    else
-    {
-       cmsLog_debug("detached from terminal");
-    }
-    /* In CMS, daemons should ignore SIGINT */
-    signal(SIGINT, SIG_IGN);
-    /* set signal masks */
-    signal(SIGPIPE, SIG_IGN); /* Ignore SIGPIPE signals */
-#endif
-// brcm end
-
 
 	/* "Open the log. Currently a NOP" */
 	klogctl(1, NULL, 0);
