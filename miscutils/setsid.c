@@ -1,4 +1,3 @@
-/* vi: set sw=4 ts=4: */
 /*
  * setsid.c -- execute a command in a new session
  * Rick Sladkey <jrs@world.std.com>
@@ -14,20 +13,34 @@
  * - busyboxed
  */
 
-#include "libbb.h"
+#include <stdio.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include "busybox.h"
 
-int setsid_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int setsid_main(int argc, char **argv)
-{
-	if (argc < 2)
+int
+setsid_main(int argc, char *argv[]) {
+
+	if (argc < 2) {
 		bb_show_usage();
+	}
 
-	/* Comment why is this necessary? */
-	if (getpgrp() == getpid())
-		forkexit_or_rexec(argv);
+	if (getpgrp() == getpid()) {
+		switch(fork()){
+		case -1:
+			bb_perror_msg_and_die("fork");
+		case 0:
+			break;
+		default:	/* parent */
+			exit(0);
+		}
+		/* child falls through */
+	}
 
 	setsid();  /* no error possible */
 
-	BB_EXECVP(argv[1], argv + 1);
-	bb_simple_perror_msg_and_die(argv[1]);
+	execvp(argv[1], argv + 1);
+
+	bb_perror_msg_and_die(argv[1]);
+
 }

@@ -4,7 +4,20 @@
  *
  * Copyright (C) 2003  Manuel Novoa III  <mjn3@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
 
 #include <termios.h>
@@ -54,9 +67,9 @@ static const struct speed_map speeds[] = {
 #endif
 };
 
-enum { NUM_SPEEDS = ARRAY_SIZE(speeds) };
+enum { NUM_SPEEDS = (sizeof(speeds) / sizeof(struct speed_map)) };
 
-unsigned int tty_baud_to_value(speed_t speed)
+unsigned long bb_baud_to_value(speed_t speed)
 {
 	int i = 0;
 
@@ -72,12 +85,12 @@ unsigned int tty_baud_to_value(speed_t speed)
 	return 0;
 }
 
-speed_t tty_value_to_baud(unsigned int value)
+speed_t bb_value_to_baud(unsigned long value)
 {
 	int i = 0;
 
 	do {
-		if (value == tty_baud_to_value(speeds[i].speed)) {
+		if (value == bb_baud_to_value(speeds[i].speed)) {
 			return speeds[i].speed;
 		}
 	} while (++i < NUM_SPEEDS);
@@ -94,8 +107,8 @@ int main(void)
 	unsigned long v;
 	speed_t s;
 
-	for (v = 0 ; v < 500000; v++) {
-		s = tty_value_to_baud(v);
+	for (v = 0 ; v < 500000 ; v++) {
+		s = bb_value_to_baud(v);
 		if (s == (speed_t) -1) {
 			continue;
 		}
@@ -104,8 +117,8 @@ int main(void)
 
 	printf("-------------------------------\n");
 
-	for (s = 0 ; s < 010017+1; s++) {
-		v = tty_baud_to_value(s);
+	for (s = 0 ; s < 010017+1 ; s++) {
+		v = bb_baud_to_value(s);
 		if (!v) {
 			continue;
 		}

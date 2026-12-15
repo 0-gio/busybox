@@ -6,6 +6,9 @@
 
 # This file defines two functions, "testing" and "optionflag"
 
+# The "testing" function must have the following environment variable set:
+#    COMMAND = command to execute
+#
 # The following environment variables may be set to enable optional behavior
 # in "testing":
 #    VERBOSE - Print the diff -u of each failed test case.
@@ -14,8 +17,8 @@
 #
 # The "testing" function takes five arguments:
 #	$1) Description to display when running command
-#	$2) Command line arguments to command
-#	$3) Expected result (on stdout)
+#	$2) Command line arguments to command"
+#	$3) Expected result (on stdout)"
 #	$4) Data written to file "input"
 #	$5) Data written to stdin
 #
@@ -51,7 +54,7 @@ optional()
 
 # The testing function
 
-testing()
+testing ()
 {
   NAME="$1"
   [ -z "$1" ] && NAME=$2
@@ -72,11 +75,11 @@ testing()
 
   echo -ne "$3" > expected
   echo -ne "$4" > input
-  [ -z "$VERBOSE" ] || echo "echo '$5' | $2"
+  [ -z "$VERBOSE" ] || echo "echo '$5' | $COMMAND $2"
   echo -ne "$5" | eval "$2" > actual
   RETVAL=$?
 
-  cmp expected actual >/dev/null 2>/dev/null
+  cmp expected actual > /dev/null
   if [ $? -ne 0 ]
   then
     FAILCOUNT=$[$FAILCOUNT+1]
@@ -97,7 +100,7 @@ testing()
 # the file is assumed to already be there and only its library dependencies
 # are copied.
 
-mkchroot()
+function mkchroot
 {
   [ $# -lt 2 ] && return
 
@@ -126,7 +129,7 @@ mkchroot()
 # Needed commands listed on command line
 # Script fed to stdin.
 
-dochroot()
+function dochroot
 {
   mkdir tmpdir4chroot
   mount -t ramfs tmpdir4chroot tmpdir4chroot

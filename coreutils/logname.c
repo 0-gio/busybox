@@ -20,23 +20,22 @@
  * a diagnostic message and an error return.
  */
 
-#include "libbb.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include "busybox.h"
 
-/* This is a NOFORK applet. Be very careful! */
-
-int logname_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int logname_main(int argc, char ATTRIBUTE_UNUSED **argv)
 {
-	char buf[128];
+	const char *p;
 
 	if (argc > 1) {
 		bb_show_usage();
 	}
 
-	/* Using _r function - avoid pulling in static buffer from libc */
-	if (getlogin_r(buf, sizeof(buf)) == 0) {
-		puts(buf);
-		return fflush(stdout);
+	if ((p = getlogin()) != NULL) {
+		puts(p);
+		bb_fflush_stdout_and_exit(EXIT_SUCCESS);
 	}
 
 	bb_perror_msg_and_die("getlogin");

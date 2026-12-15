@@ -9,36 +9,30 @@
  * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
  */
 
-#include "libbb.h"
+#include <stdio.h>
+#include <errno.h>
+#include <string.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include "busybox.h"
 
-int mktemp_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int mktemp_main(int argc, char **argv)
 {
-	unsigned long flags = getopt32(argv, "dqt");
-	char *chp;
+	unsigned long flags = bb_getopt_ulflags(argc, argv, "dq");
 
 	if (optind + 1 != argc)
 		bb_show_usage();
 
-	chp = argv[optind];
-
-	if (flags & 4) {
-		char *dir = getenv("TMPDIR");
-		if (dir && *dir != '\0')
-			chp = concat_path_file(dir, chp);
-		else
-			chp = concat_path_file("/tmp/", chp);
-	}
-
 	if (flags & 1) {
-		if (mkdtemp(chp) == NULL)
+		if (mkdtemp(argv[optind]) == NULL)
 			return EXIT_FAILURE;
-	} else {
-		if (mkstemp(chp) < 0)
+	}
+	else {
+		if (mkstemp(argv[optind]) < 0)
 			return EXIT_FAILURE;
 	}
 
-	puts(chp);
+	puts(argv[optind]);
 
 	return EXIT_SUCCESS;
 }

@@ -1,4 +1,3 @@
-/* vi: set sw=4 ts=4: */
 /*
  * libnetlink.c	RTnetlink service routines.
  *
@@ -12,41 +11,61 @@
  */
 
 #include <sys/socket.h>
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
 #include <sys/uio.h>
 
-#include "libbb.h"
 #include "libnetlink.h"
+#include "libbb.h"
 
 void rtnl_close(struct rtnl_handle *rth)
 {
 	close(rth->fd);
 }
 
-int xrtnl_open(struct rtnl_handle *rth/*, unsigned subscriptions*/)
+int rtnl_open(struct rtnl_handle *rth, unsigned subscriptions)
 {
 	socklen_t addr_len;
 
 	memset(rth, 0, sizeof(rth));
 
-	rth->fd = xsocket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
+	rth->fd = socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
+	if (rth->fd < 0) {
+		bb_perror_msg("Cannot open netlink socket");
+		return -1;
+	}
 
 	memset(&rth->local, 0, sizeof(rth->local));
 	rth->local.nl_family = AF_NETLINK;
-	/*rth->local.nl_groups = subscriptions;*/
+	rth->local.nl_groups = subscriptions;
 
-	xbind(rth->fd, (struct sockaddr*)&rth->local, sizeof(rth->local));
+	if (bind(rth->fd, (struct sockaddr*)&rth->local, sizeof(rth->local)) < 0) {
+		bb_perror_msg("Cannot bind netlink socket");
+		return -1;
+	}
 	addr_len = sizeof(rth->local);
-	if (getsockname(rth->fd, (struct sockaddr*)&rth->local, &addr_len) < 0)
-		bb_perror_msg_and_die("cannot getsockname");
-	if (addr_len != sizeof(rth->local))
-		bb_error_msg_and_die("wrong address length %d", addr_len);
-	if (rth->local.nl_family != AF_NETLINK)
-		bb_error_msg_and_die("wrong address family %d", rth->local.nl_family);
+	if (getsockname(rth->fd, (struct sockaddr*)&rth->local, &addr_len) < 0) {
+		bb_perror_msg("Cannot getsockname");
+		return -1;
+	}
+	if (addr_len != sizeof(rth->local)) {
+		bb_error_msg("Wrong address length %d", addr_len);
+		return -1;
+	}
+	if (rth->local.nl_family != AF_NETLINK) {
+		bb_error_msg("Wrong address family %d", rth->local.nl_family);
+		return -1;
+	}
 	rth->seq = time(NULL);
 	return 0;
 }
 
-int xrtnl_wilddump_request(struct rtnl_handle *rth, int family, int type)
+int rtnl_wilddump_request(struct rtnl_handle *rth, int family, int type)
 {
 	struct {
 		struct nlmsghdr nlh;
@@ -64,8 +83,7 @@ int xrtnl_wilddump_request(struct rtnl_handle *rth, int family, int type)
 	req.nlh.nlmsg_seq = rth->dump = ++rth->seq;
 	req.g.rtgen_family = family;
 
-	return xsendto(rth->fd, (void*)&req, sizeof(req),
-				 (struct sockaddr*)&nladdr, sizeof(nladdr));
+	return sendto(rth->fd, (void*)&req, sizeof(req), 0, (struct sockaddr*)&nladdr, sizeof(nladdr));
 }
 
 int rtnl_send(struct rtnl_handle *rth, char *buf, int len)
@@ -75,7 +93,7 @@ int rtnl_send(struct rtnl_handle *rth, char *buf, int len)
 	memset(&nladdr, 0, sizeof(nladdr));
 	nladdr.nl_family = AF_NETLINK;
 
-	return xsendto(rth->fd, buf, len, (struct sockaddr*)&nladdr, sizeof(nladdr));
+	return sendto(rth->fd, buf, len, 0, (struct sockaddr*)&nladdr, sizeof(nladdr));
 }
 
 int rtnl_dump_request(struct rtnl_handle *rth, int type, void *req, int len)
@@ -102,13 +120,13 @@ int rtnl_dump_request(struct rtnl_handle *rth, int type, void *req, int len)
 	return sendmsg(rth->fd, &msg, 0);
 }
 
-static int rtnl_dump_filter(struct rtnl_handle *rth,
-		int (*filter)(struct sockaddr_nl *, struct nlmsghdr *n, void *),
-		void *arg1/*,
-		int (*junk)(struct sockaddr_nl *, struct nlmsghdr *n, void *),
-		void *arg2*/)
+int rtnl_dump_filter(struct rtnl_handle *rth,
+		     int (*filter)(struct sockaddr_nl *, struct nlmsghdr *n, void *),
+		     void *arg1,
+		     int (*junk)(struct sockaddr_nl *,struct nlmsghdr *n, void *),
+		     void *arg2)
 {
-	char buf[8192];
+	char	buf[8192];
 	struct sockaddr_nl nladdr;
 	struct iovec iov = { buf, sizeof(buf) };
 
@@ -146,11 +164,12 @@ static int rtnl_dump_filter(struct rtnl_handle *rth,
 			if (nladdr.nl_pid != 0 ||
 			    h->nlmsg_pid != rth->local.nl_pid ||
 			    h->nlmsg_seq != rth->dump) {
-/*				if (junk) {
+				if (junk) {
 					err = junk(&nladdr, h, arg2);
-					if (err < 0)
+					if (err < 0) {
 						return err;
-				} */
+					}
+				}
 				goto skip_it;
 			}
 
@@ -168,30 +187,21 @@ static int rtnl_dump_filter(struct rtnl_handle *rth,
 				return -1;
 			}
 			err = filter(&nladdr, h, arg1);
-			if (err < 0)
+			if (err < 0) {
 				return err;
+			}
 
 skip_it:
 			h = NLMSG_NEXT(h, status);
 		}
 		if (msg.msg_flags & MSG_TRUNC) {
-			bb_error_msg("message truncated");
+			bb_error_msg("Message truncated");
 			continue;
 		}
 		if (status) {
-			bb_error_msg_and_die("remnant of size %d!", status);
+			bb_error_msg_and_die("!!!Remnant of size %d", status);
 		}
 	}
-}
-
-int xrtnl_dump_filter(struct rtnl_handle *rth,
-		int (*filter)(struct sockaddr_nl *, struct nlmsghdr *n, void *),
-		void *arg1)
-{
-	int ret = rtnl_dump_filter(rth, filter, arg1/*, NULL, NULL*/);
-	if (ret < 0)
-		bb_error_msg_and_die("dump terminated");
-	return ret;
 }
 
 int rtnl_talk(struct rtnl_handle *rtnl, struct nlmsghdr *n, pid_t peer,
@@ -224,7 +234,7 @@ int rtnl_talk(struct rtnl_handle *rtnl, struct nlmsghdr *n, pid_t peer,
 	status = sendmsg(rtnl->fd, &msg, 0);
 
 	if (status < 0) {
-		bb_perror_msg("cannot talk to rtnetlink");
+		bb_perror_msg("Cannot talk to rtnetlink");
 		return -1;
 	}
 
@@ -255,10 +265,10 @@ int rtnl_talk(struct rtnl_handle *rtnl, struct nlmsghdr *n, pid_t peer,
 
 			if (l<0 || len>status) {
 				if (msg.msg_flags & MSG_TRUNC) {
-					bb_error_msg("truncated message");
+					bb_error_msg("Truncated message");
 					return -1;
 				}
-				bb_error_msg_and_die("malformed message: len=%d!", len);
+				bb_error_msg_and_die("!!!malformed message: len=%d", len);
 			}
 
 			if (nladdr.nl_pid != peer ||
@@ -294,22 +304,22 @@ int rtnl_talk(struct rtnl_handle *rtnl, struct nlmsghdr *n, pid_t peer,
 				return 0;
 			}
 
-			bb_error_msg("unexpected reply!");
+			bb_error_msg("Unexpected reply!!!");
 
 			status -= NLMSG_ALIGN(len);
 			h = (struct nlmsghdr*)((char*)h + NLMSG_ALIGN(len));
 		}
 		if (msg.msg_flags & MSG_TRUNC) {
-			bb_error_msg("message truncated");
+			bb_error_msg("Message truncated");
 			continue;
 		}
 		if (status) {
-			bb_error_msg_and_die("remnant of size %d!", status);
+			bb_error_msg_and_die("!!!Remnant of size %d", status);
 		}
 	}
 }
 
-int addattr32(struct nlmsghdr *n, int maxlen, int type, uint32_t data)
+int addattr32(struct nlmsghdr *n, int maxlen, int type, __u32 data)
 {
 	int len = RTA_LENGTH(4);
 	struct rtattr *rta;
@@ -338,7 +348,7 @@ int addattr_l(struct nlmsghdr *n, int maxlen, int type, void *data, int alen)
 	return 0;
 }
 
-int rta_addattr32(struct rtattr *rta, int maxlen, int type, uint32_t data)
+int rta_addattr32(struct rtattr *rta, int maxlen, int type, __u32 data)
 {
 	int len = RTA_LENGTH(4);
 	struct rtattr *subrta;
@@ -380,7 +390,7 @@ int parse_rtattr(struct rtattr *tb[], int max, struct rtattr *rta, int len)
 		rta = RTA_NEXT(rta,len);
 	}
 	if (len) {
-		bb_error_msg("deficit %d, rta_len=%d!", len, rta->rta_len);
+		bb_error_msg("!!!Deficit %d, rta_len=%d", len, rta->rta_len);
 	}
 	return 0;
 }

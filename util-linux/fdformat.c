@@ -1,10 +1,22 @@
-/* vi: set sw=4 ts=4: */
 /* fdformat.c  -  Low-level formats a floppy disk - Werner Almesberger */
 
-/* 5 July 2003 -- modified for Busybox by Erik Andersen
+/* 1999-02-22 Arkadiusz Mi¶kiewicz <misiek@pld.ORG.PL>
+ * - added Native Language Support
+ * 1999-03-20 Arnaldo Carvalho de Melo <acme@conectiva.com.br>
+ * - more i18n/nls translatable strings marked
+ *
+ * 5 July 2003 -- modified for Busybox by Erik Andersen
  */
 
-#include "libbb.h"
+#include <stdio.h>
+#include <string.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/ioctl.h>
+#include "busybox.h"
 
 
 /* Stuff extracted from linux/fd.h */
@@ -40,8 +52,24 @@ struct format_descr {
 #define FDGETPRM _IOR(2, 0x04, struct floppy_struct)
 #define FD_FILL_BYTE 0xF6 /* format fill byte. */
 
-int fdformat_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int fdformat_main(int argc, char **argv)
+static void print_and_flush(const char * __restrict format, ...)
+{
+	va_list arg;
+
+	va_start(arg, format);
+	bb_vfprintf(stdout, format, arg);
+	va_end(arg);
+	bb_xfflush_stdout();
+}
+
+static void bb_xioctl(int fd, int request, void *argp, const char *string)
+{
+	if (ioctl (fd, request, argp) < 0) {
+		bb_perror_msg_and_die(string);
+	}
+}
+
+int fdformat_main(int argc,char **argv)
 {
 	int fd, n, cyl, read_bytes, verify;
 	unsigned char *data;
@@ -52,66 +80,67 @@ int fdformat_main(int argc, char **argv)
 	if (argc < 2) {
 		bb_show_usage();
 	}
-	verify = !getopt32(argv, "n");
+	verify = !bb_getopt_ulflags(argc, argv, "n");
 	argv += optind;
 
-	xstat(*argv, &st);
+	/* R_OK is needed for verifying */
+	if (stat(*argv,&st) < 0 || access(*argv,W_OK | R_OK ) < 0) {
+		bb_perror_msg_and_die(*argv);
+	}
 	if (!S_ISBLK(st.st_mode)) {
-		bb_error_msg_and_die("%s: not a block device", *argv);
+		bb_error_msg_and_die("%s: not a block device",*argv);
 		/* do not test major - perhaps this was an USB floppy */
 	}
 
+
 	/* O_RDWR for formatting and verifying */
-	fd = xopen(*argv, O_RDWR);
+	fd = bb_xopen(*argv,O_RDWR );
 
-	/* original message was: "Could not determine current format type" */
-	xioctl(fd, FDGETPRM, &param);
+	bb_xioctl(fd, FDGETPRM, &param, "FDGETPRM");/*original message was: "Could not determine current format type" */
 
-	printf("%s-sided, %d tracks, %d sec/track. Total capacity %d kB\n",
+	print_and_flush("%s-sided, %d tracks, %d sec/track. Total capacity %d kB.\n",
 		(param.head == 2) ? "Double" : "Single",
 		param.track, param.sect, param.size >> 1);
 
 	/* FORMAT */
-	printf("Formatting... ");
-	xioctl(fd, FDFMTBEG, NULL);
+	print_and_flush("Formatting ... ", NULL);
+	bb_xioctl(fd, FDFMTBEG,NULL,"FDFMTBEG");
 
 	/* n == track */
-	for (n = 0; n < param.track; n++) {
-		descr.head = 0;
-		descr.track = n;
-		xioctl(fd, FDFMTTRK, &descr);
-		printf("%3d\b\b\b", n);
-		if (param.head == 2) {
-			descr.head = 1;
-			xioctl(fd, FDFMTTRK, &descr);
-		}
+	for (n = 0; n < param.track; n++)
+	{
+	    descr.head = 0;
+	    descr.track = n;
+	    bb_xioctl(fd, FDFMTTRK,&descr,"FDFMTTRK");
+	    print_and_flush("%3d\b\b\b", n);
+	    if (param.head == 2) {
+		descr.head = 1;
+		bb_xioctl(fd, FDFMTTRK,&descr,"FDFMTTRK");
+	    }
 	}
 
-	xioctl(fd, FDFMTEND, NULL);
-	printf("done\n");
+	bb_xioctl(fd,FDFMTEND,NULL,"FDFMTEND");
+	print_and_flush("done\n", NULL);
 
 	/* VERIFY */
-	if (verify) {
+	if(verify) {
 		/* n == cyl_size */
 		n = param.sect*param.head*512;
 
 		data = xmalloc(n);
-		printf("Verifying... ");
+		print_and_flush("Verifying ... ", NULL);
 		for (cyl = 0; cyl < param.track; cyl++) {
-			printf("%3d\b\b\b", cyl);
-			read_bytes = safe_read(fd, data, n);
-			if (read_bytes != n) {
-				if (read_bytes < 0) {
-					bb_perror_msg(bb_msg_read_error);
+			print_and_flush("%3d\b\b\b", cyl);
+			if((read_bytes = safe_read(fd,data,n))!= n ) {
+				if(read_bytes < 0) {
+					bb_perror_msg("Read: ");
 				}
-				bb_error_msg_and_die("problem reading cylinder %d, "
-					"expected %d, read %d", cyl, n, read_bytes);
-				// FIXME: maybe better seek & continue??
+				bb_error_msg_and_die("Problem reading cylinder %d, expected %d, read %d", cyl, n, read_bytes);
 			}
 			/* Check backwards so we don't need a counter */
-			while (--read_bytes >= 0) {
-				if (data[read_bytes] != FD_FILL_BYTE) {
-					 printf("bad data in cyl %d\nContinuing... ", cyl);
+			while(--read_bytes>=0) {
+				if( data[read_bytes] != FD_FILL_BYTE) {
+					 print_and_flush("bad data in cyl %d\nContinuing ... ",cyl);
 				}
 			}
 		}
@@ -121,7 +150,7 @@ int fdformat_main(int argc, char **argv)
 
 		if (ENABLE_FEATURE_CLEAN_UP) free(data);
 
-		printf("done\n");
+		print_and_flush("done\n", NULL);
 	}
 
 	if (ENABLE_FEATURE_CLEAN_UP) close(fd);

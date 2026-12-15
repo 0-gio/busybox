@@ -1,4 +1,3 @@
-/* vi: set sw=4 ts=4: */
 /*
  * runlevel	Prints out the previous and the current runlevel.
  *
@@ -12,32 +11,33 @@
  * initially busyboxified by Bernhard Fischer
  */
 
+#include <stdio.h>
 #include <utmp.h>
-#include "libbb.h"
+#include <time.h>
+#include <stdlib.h>
 
-int runlevel_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int runlevel_main(int argc, char **argv)
+#include "busybox.h"
+
+int runlevel_main(int argc, char *argv[])
 {
-	struct utmp *ut;
-	char prev;
+  struct utmp *ut;
+  char prev;
 
-	if (argc > 1) utmpname(argv[1]);
+  if (argc > 1) utmpname(argv[1]);
 
-	setutent();
-	while ((ut = getutent()) != NULL) {
-		if (ut->ut_type == RUN_LVL) {
-			prev = ut->ut_pid / 256;
-			if (prev == 0) prev = 'N';
-			printf("%c %c\n", prev, ut->ut_pid % 256);
-			if (ENABLE_FEATURE_CLEAN_UP)
-				endutent();
-			return 0;
-		}
-	}
-
-	puts("unknown");
-
-	if (ENABLE_FEATURE_CLEAN_UP)
+  setutent();
+  while ((ut = getutent()) != NULL) {
+	if (ut->ut_type == RUN_LVL) {
+		prev = ut->ut_pid / 256;
+		if (prev == 0) prev = 'N';
+		printf("%c %c\n", prev, ut->ut_pid % 256);
 		endutent();
-	return 1;
+		return (0);
+	}
+  }
+
+  printf("unknown\n");
+  endutent();
+  return (1);
 }
+

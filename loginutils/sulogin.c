@@ -1,133 +1,159 @@
 /* vi: set sw=4 ts=4: */
-/*
- * Mini sulogin implementation for busybox
- *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
- */
-
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <syslog.h>
+#include <unistd.h>
+#include <utmp.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <ctype.h>
+#include <time.h>
 
-#include "libbb.h"
-
-static const char forbid[] ALIGN1 =
-	"ENV" "\0"
-	"BASH_ENV" "\0"
-	"HOME" "\0"
-	"IFS" "\0"
-	"PATH" "\0"
-	"SHELL" "\0"
-	"LD_LIBRARY_PATH" "\0"
-	"LD_PRELOAD" "\0"
-	"LD_TRACE_LOADED_OBJECTS" "\0"
-	"LD_BIND_NOW" "\0"
-	"LD_AOUT_LIBRARY_PATH" "\0"
-	"LD_AOUT_PRELOAD" "\0"
-	"LD_NOWARN" "\0"
-	"LD_KEEPDIR" "\0";
-
-//static void catchalarm(int ATTRIBUTE_UNUSED junk)
-//{
-//	exit(EXIT_FAILURE);
-//}
+#include "busybox.h"
 
 
-int sulogin_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
+#define SULOGIN_PROMPT "\nGive root password for system maintenance\n" \
+	"(or type Control-D for normal startup):"
+
+static const char * const forbid[] = {
+	"ENV",
+	"BASH_ENV",
+	"HOME",
+	"IFS",
+	"PATH",
+	"SHELL",
+	"LD_LIBRARY_PATH",
+	"LD_PRELOAD",
+	"LD_TRACE_LOADED_OBJECTS",
+	"LD_BIND_NOW",
+	"LD_AOUT_LIBRARY_PATH",
+	"LD_AOUT_PRELOAD",
+	"LD_NOWARN",
+	"LD_KEEPDIR",
+	(char *) 0
+};
+
+
+
+static void catchalarm(int ATTRIBUTE_UNUSED junk)
+{
+	exit(EXIT_FAILURE);
+}
+
+
 int sulogin_main(int argc, char **argv)
 {
 	char *cp;
+	char *device = (char *) 0;
+	const char *name = "root";
 	int timeout = 0;
-	char *timeout_arg;
-	const char *p;
+
+#define pass bb_common_bufsiz1
+
+	struct passwd pwent;
 	struct passwd *pwd;
-	const char *shell;
+	const char * const *p;
 #if ENABLE_FEATURE_SHADOWPASSWDS
-	/* Using _r function to avoid pulling in static buffers */
-	char buffer[256];
-	struct spwd spw;
+	struct spwd *spwd = NULL;
 #endif
 
-	logmode = LOGMODE_BOTH;
-	openlog(applet_name, 0, LOG_AUTH);
-
-	if (getopt32(argv, "t:", &timeout_arg)) {
-		timeout = xatoi_u(timeout_arg);
+	openlog("sulogin", LOG_PID | LOG_CONS | LOG_NOWAIT, LOG_AUTH);
+	if (argc > 1) {
+		if (strncmp(argv[1], "-t", 2) == 0) {
+			if (strcmp(argv[1], "-t") == 0) {
+				if (argc > 2) {
+					timeout = atoi(argv[2]);
+					if (argc > 3) {
+						device = argv[3];
+					}
+				}
+			} else {
+				if (argc > 2) {
+					device = argv[2];
+				}
+			}
+		} else {
+			device = argv[1];
+		}
+		if (device) {
+			close(0);
+			close(1);
+			close(2);
+			if (open(device, O_RDWR) >= 0) {
+				dup(0);
+				dup(0);
+			} else {
+				syslog(LOG_WARNING, "cannot open %s\n", device);
+				exit(EXIT_FAILURE);
+			}
+		}
 	}
-
-	if (argv[optind]) {
-		close(0);
-		close(1);
-		dup(xopen(argv[optind], O_RDWR));
-		close(2);
-		dup(0);
+	if (access(bb_path_passwd_file, 0) == -1) {
+		syslog(LOG_WARNING, "No password file\n");
+		bb_error_msg_and_die("No password file\n");
 	}
-
 	if (!isatty(0) || !isatty(1) || !isatty(2)) {
-		logmode = LOGMODE_SYSLOG;
-		bb_error_msg_and_die("not a tty");
+		exit(EXIT_FAILURE);
 	}
+
 
 	/* Clear out anything dangerous from the environment */
-	p = forbid;
-	do {
-		unsetenv(p);
-		p += strlen(p) + 1;
-	} while (*p);
+	for (p = forbid; *p; p++)
+		unsetenv(*p);
 
-// bb_askpass() already handles this
-//	signal(SIGALRM, catchalarm);
 
-	pwd = getpwuid(0);
-	if (!pwd) {
-		goto auth_error;
+	signal(SIGALRM, catchalarm);
+	if (!(pwd = getpwnam(name))) {
+		syslog(LOG_WARNING, "No password entry for `root'\n");
+		bb_error_msg_and_die("No password entry for `root'\n");
 	}
-
+	pwent = *pwd;
 #if ENABLE_FEATURE_SHADOWPASSWDS
-	{
-		/* getspnam_r may return 0 yet set result to NULL.
-		 * At least glibc 2.4 does this. Be extra paranoid here. */
-		struct spwd *result = NULL;
-		int r = getspnam_r(pwd->pw_name, &spw, buffer, sizeof(buffer), &result);
-		if (r || !result) {
-			goto auth_error;
+	spwd = NULL;
+	if (pwd && ((strcmp(pwd->pw_passwd, "x") == 0)
+				|| (strcmp(pwd->pw_passwd, "*") == 0))) {
+		endspent();
+		spwd = getspnam(name);
+		if (spwd) {
+			pwent.pw_passwd = spwd->sp_pwdp;
 		}
-		pwd->pw_passwd = result->sp_pwdp;
 	}
 #endif
-
 	while (1) {
-		/* cp points to a static buffer that is zeroed every time */
-		cp = bb_askpass(timeout,
-				"Give root password for system maintenance\n"
-				"(or type Control-D for normal startup):");
-
+		cp = bb_askpass(timeout, SULOGIN_PROMPT);
 		if (!cp || !*cp) {
-			bb_info_msg("Normal startup");
-			return 0;
+			puts("\n");
+			fflush(stdout);
+			syslog(LOG_INFO, "Normal startup\n");
+			exit(EXIT_SUCCESS);
+		} else {
+			safe_strncpy(pass, cp, sizeof(pass));
+			memset(cp, 0, strlen(cp));
 		}
-		if (strcmp(pw_encrypt(cp, pwd->pw_passwd), pwd->pw_passwd) == 0) {
+		if (strcmp(pw_encrypt(pass, pwent.pw_passwd), pwent.pw_passwd) == 0) {
 			break;
 		}
 		bb_do_delay(FAIL_DELAY);
-		bb_error_msg("login incorrect");
+		puts("Login incorrect");
+		fflush(stdout);
+		syslog(LOG_WARNING, "Incorrect root password\n");
 	}
-	memset(cp, 0, strlen(cp));
-//	signal(SIGALRM, SIG_DFL);
+	memset(pass, 0, strlen(pass));
+	signal(SIGALRM, SIG_DFL);
+	puts("Entering System Maintenance Mode\n");
+	fflush(stdout);
+	syslog(LOG_INFO, "System Maintenance Mode\n");
 
-	bb_info_msg("System Maintenance Mode");
+#if ENABLE_SELINUX
+	renew_current_security_context();
+#endif
 
-	USE_SELINUX(renew_current_security_context());
+	run_shell(pwent.pw_shell, 1, 0, 0);
 
-	shell = getenv("SUSHELL");
-	if (!shell)
-		shell = getenv("sushell");
-	if (!shell) {
-		shell = "/bin/sh";
-		if (pwd->pw_shell[0])
-			shell = pwd->pw_shell;
-	}
-	/* Exec login shell with no additional parameters. Never returns. */
-	run_shell(shell, 1, NULL, NULL);
-
- auth_error:
-	bb_error_msg_and_die("no password entry for root");
+	return (0);
 }
