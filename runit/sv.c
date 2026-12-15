@@ -151,45 +151,11 @@ Exit Codes
 */
 
 /* Busyboxed by Denys Vlasenko <vda.linux@googlemail.com> */
+/* TODO: depends on runit_lib.c - review and reduce/eliminate */
 
-//config:config SV
-//config:	bool "sv"
-//config:	default y
-//config:	help
-//config:	  sv reports the current status and controls the state of services
-//config:	  monitored by the runsv supervisor.
-//config:
-//config:config SV_DEFAULT_SERVICE_DIR
-//config:	string "Default directory for services"
-//config:	default "/var/service"
-//config:	depends on SV
-//config:	help
-//config:	  Default directory for services.
-//config:	  Defaults to "/var/service"
-
-//applet:IF_SV(APPLET(sv, BB_DIR_USR_BIN, BB_SUID_DROP))
-
-//kbuild:lib-$(CONFIG_SV) += sv.o
-
-//usage:#define sv_trivial_usage
-//usage:       "[-v] [-w SEC] CMD SERVICE_DIR..."
-//usage:#define sv_full_usage "\n\n"
-//usage:       "Control services monitored by runsv supervisor.\n"
-//usage:       "Commands (only first character is enough):\n"
-//usage:       "\n"
-//usage:       "status: query service status\n"
-//usage:       "up: if service isn't running, start it. If service stops, restart it\n"
-//usage:       "once: like 'up', but if service stops, don't restart it\n"
-//usage:       "down: send TERM and CONT signals. If ./run exits, start ./finish\n"
-//usage:       "	if it exists. After it stops, don't restart service\n"
-//usage:       "exit: send TERM and CONT signals to service and log service. If they exit,\n"
-//usage:       "	runsv exits too\n"
-//usage:       "pause, cont, hup, alarm, interrupt, quit, 1, 2, term, kill: send\n"
-//usage:       "STOP, CONT, HUP, ALRM, INT, QUIT, USR1, USR2, TERM, KILL signal to service"
-
+#include <sys/poll.h>
 #include <sys/file.h>
 #include "libbb.h"
-#include "common_bufsiz.h"
 #include "runit_lib.h"
 
 struct globals {
@@ -199,18 +165,15 @@ struct globals {
 /* "Bernstein" time format: unix + 0x400000000000000aULL */
 	uint64_t tstart, tnow;
 	svstatus_t svstatus;
-} FIX_ALIASING;
-#define G (*(struct globals*)bb_common_bufsiz1)
+};
+#define G (*(struct globals*)&bb_common_bufsiz1)
 #define acts         (G.acts        )
 #define service      (G.service     )
 #define rc           (G.rc          )
 #define tstart       (G.tstart      )
 #define tnow         (G.tnow        )
 #define svstatus     (G.svstatus    )
-#define INIT_G() do { setup_common_bufsiz(); } while (0)
-
-
-#define str_equal(s,t) (!strcmp((s), (t)))
+#define INIT_G() do { } while (0)
 
 
 static void fatal_cannot(const char *m1) NORETURN;
@@ -258,20 +221,20 @@ static int svstatus_get(void)
 {
 	int fd, r;
 
-	fd = open("supervise/ok", O_WRONLY|O_NDELAY);
+	fd = open_write("supervise/ok");
 	if (fd == -1) {
 		if (errno == ENODEV) {
 			*acts == 'x' ? ok("runsv not running")
 			             : failx("runsv not running");
 			return 0;
 		}
-		warn("can't open supervise/ok");
+		warn("cannot open supervise/ok");
 		return -1;
 	}
 	close(fd);
-	fd = open("supervise/status", O_RDONLY|O_NDELAY);
+	fd = open_read("supervise/status");
 	if (fd == -1) {
-		warn("can't open supervise/status");
+		warn("cannot open supervise/status");
 		return -1;
 	}
 	r = read(fd, &svstatus, 20);
@@ -280,11 +243,11 @@ static int svstatus_get(void)
 	case 20:
 		break;
 	case -1:
-		warn("can't read supervise/status");
+		warn("cannot read supervise/status");
 		return -1;
 	default:
 		errno = 0;
-		warn("can't read supervise/status: bad format");
+		warn("cannot read supervise/status: bad format");
 		return -1;
 	}
 	return 1;
@@ -300,7 +263,7 @@ static unsigned svstatus_print(const char *m)
 
 	if (stat("down", &s) == -1) {
 		if (errno != ENOENT) {
-			bb_perror_msg(WARN"can't stat %s/down", *service);
+			bb_perror_msg(WARN"cannot stat %s/down", *service);
 			return 0;
 		}
 		normallyup = 1;
@@ -340,7 +303,7 @@ static int status(const char *unused UNUSED_PARAM)
 	r = svstatus_print(*service);
 	if (chdir("log") == -1) {
 		if (errno != ENOENT) {
-			printf("; log: "WARN"can't change to log service directory: %s",
+			printf("; log: "WARN"cannot change to log service directory: %s",
 					strerror(errno));
 		}
 	} else if (svstatus_get()) {
@@ -359,7 +322,7 @@ static int checkscript(void)
 
 	if (stat("check", &s) == -1) {
 		if (errno == ENOENT) return 1;
-		bb_perror_msg(WARN"can't stat %s/check", *service);
+		bb_perror_msg(WARN"cannot stat %s/check", *service);
 		return 0;
 	}
 	/* if (!(s.st_mode & S_IXUSR)) return 1; */
@@ -367,11 +330,11 @@ static int checkscript(void)
 	prog[1] = NULL;
 	pid = spawn(prog);
 	if (pid <= 0) {
-		bb_perror_msg(WARN"can't %s child %s/check", "run", *service);
+		bb_perror_msg(WARN"cannot %s child %s/check", "run", *service);
 		return 0;
 	}
 	while (safe_waitpid(pid, &w, 0) == -1) {
-		bb_perror_msg(WARN"can't %s child %s/check", "wait for", *service);
+		bb_perror_msg(WARN"cannot %s child %s/check", "wait for", *service);
 		return 0;
 	}
 	return WEXITSTATUS(w) == 0;
@@ -434,10 +397,10 @@ static int control(const char *a)
 	if (svstatus.want == *a)
 		return 0;
 */
-	fd = open("supervise/control", O_WRONLY|O_NDELAY);
+	fd = open_write("supervise/control");
 	if (fd == -1) {
 		if (errno != ENODEV)
-			warn("can't open supervise/control");
+			warn("cannot open supervise/control");
 		else
 			*a == 'x' ? ok("runsv not running") : failx("runsv not running");
 		return -1;
@@ -446,7 +409,7 @@ static int control(const char *a)
 	r = write(fd, a, l);
 	close(fd);
 	if (r != l) {
-		warn("can't write to supervise/control");
+		warn("cannot write to supervise/control");
 		return -1;
 	}
 	return 1;
@@ -455,6 +418,7 @@ static int control(const char *a)
 int sv_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int sv_main(int argc UNUSED_PARAM, char **argv)
 {
+	unsigned opt;
 	char *x;
 	char *action;
 	const char *varservice = CONFIG_SV_DEFAULT_SERVICE_DIR;
@@ -475,14 +439,14 @@ int sv_main(int argc UNUSED_PARAM, char **argv)
 	if (x) waitsec = xatou(x);
 
 	opt_complementary = "w+:vv"; /* -w N, -v is a counter */
-	getopt32(argv, "w:v", &waitsec, &verbose);
+	opt = getopt32(argv, "w:v", &waitsec, &verbose);
 	argv += optind;
 	action = *argv++;
 	if (!action || !*argv) bb_show_usage();
 
 	tnow = time(NULL) + 0x400000000000000aULL;
 	tstart = tnow;
-	curdir = open(".", O_RDONLY|O_NDELAY);
+	curdir = open_read(".");
 	if (curdir == -1)
 		fatal_cannot("open current directory");
 
@@ -577,7 +541,7 @@ int sv_main(int argc UNUSED_PARAM, char **argv)
 		}
 		if (chdir(x) == -1) {
  chdir_failed_0:
-			fail("can't change to service directory");
+			fail("cannot change to service directory");
 			goto nullify_service_0;
 		}
 		if (act && (act(acts) == -1)) {
@@ -605,7 +569,7 @@ int sv_main(int argc UNUSED_PARAM, char **argv)
 			}
 			if (chdir(x) == -1) {
  chdir_failed:
-				fail("can't change to service directory");
+				fail("cannot change to service directory");
 				goto nullify_service;
 			}
 			if (cbk(acts) != 0)

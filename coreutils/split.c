@@ -3,36 +3,25 @@
  * split - split a file into pieces
  * Copyright (c) 2007 Bernhard Reutner-Fischer
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 /* BB_AUDIT: SUSv3 compliant
  * SUSv3 requirements:
  * http://www.opengroup.org/onlinepubs/009695399/utilities/split.html
  */
-
-//usage:#define split_trivial_usage
-//usage:       "[OPTIONS] [INPUT [PREFIX]]"
-//usage:#define split_full_usage "\n\n"
-//usage:       "	-b N[k|m]	Split by N (kilo|mega)bytes"
-//usage:     "\n	-l N		Split by N lines"
-//usage:     "\n	-a N		Use N letters as suffix"
-//usage:
-//usage:#define split_example_usage
-//usage:       "$ split TODO foo\n"
-//usage:       "$ cat TODO | split -a 2 -l 2 TODO_\n"
-
 #include "libbb.h"
-#include "common_bufsiz.h"
 
+static const struct suffix_mult split_suffices[] = {
 #if ENABLE_FEATURE_SPLIT_FANCY
-static const struct suffix_mult split_suffixes[] = {
 	{ "b", 512 },
+#endif
 	{ "k", 1024 },
 	{ "m", 1024*1024 },
+#if ENABLE_FEATURE_SPLIT_FANCY
 	{ "g", 1024*1024*1024 },
-	{ "", 0 }
-};
 #endif
+	{ }
+};
 
 /* Increment the suffix part of the filename.
  * Returns NULL if we are out of filenames.
@@ -43,7 +32,7 @@ static char *next_file(char *old, unsigned suffix_len)
 	unsigned i = 1;
 	char *curr;
 
-	while (1) {
+	do {
 		curr = old + end - i;
 		if (*curr < 'z') {
 			*curr += 1;
@@ -54,7 +43,7 @@ static char *next_file(char *old, unsigned suffix_len)
 			return NULL;
 		}
 		*curr = 'a';
-	}
+	} while (1);
 
 	return old;
 }
@@ -79,27 +68,20 @@ int split_main(int argc UNUSED_PARAM, char **argv)
 	ssize_t bytes_read, to_write;
 	char *src;
 
-	setup_common_bufsiz();
-
 	opt_complementary = "?2:a+"; /* max 2 args; -a N */
 	opt = getopt32(argv, "l:b:a:", &count_p, &count_p, &suffix_len);
 
 	if (opt & SPLIT_OPT_l)
 		cnt = XATOOFF(count_p);
 	if (opt & SPLIT_OPT_b) // FIXME: also needs XATOOFF
-		cnt = xatoull_sfx(count_p,
-				IF_FEATURE_SPLIT_FANCY(split_suffixes)
-				IF_NOT_FEATURE_SPLIT_FANCY(km_suffixes)
-		);
+		cnt = xatoull_sfx(count_p, split_suffices);
 	sfx = "x";
 
 	argv += optind;
 	if (argv[0]) {
-		int fd;
 		if (argv[1])
 			sfx = argv[1];
-		fd = xopen_stdin(argv[0]);
-		xmove_fd(fd, STDIN_FILENO);
+		xmove_fd(xopen(argv[0], O_RDONLY), 0);
 	} else {
 		argv[0] = (char *) bb_msg_standard_input;
 	}

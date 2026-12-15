@@ -1,10 +1,11 @@
 /* vi: set sw=4 ts=4: */
 /*
  * Ask for a password
+ * I use a static buffer in this function.  Plan accordingly.
  *
  * Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 #include "libbb.h"
@@ -22,38 +23,30 @@ char* FAST_FUNC bb_ask(const int fd, int timeout, const char *prompt)
 {
 	/* Was static char[BIGNUM] */
 	enum { sizeof_passwd = 128 };
+	static char *passwd;
 
-	char *passwd;
 	char *ret;
 	int i;
 	struct sigaction sa, oldsa;
 	struct termios tio, oldtio;
 
-	tcflush(fd, TCIFLUSH);
-	/* Was buggy: was printing prompt *before* flushing input,
-	 * which was upsetting "expect" based scripts of some users.
-	 */
-	fputs(prompt, stdout);
-	fflush_all();
+	if (!passwd)
+		passwd = xmalloc(sizeof_passwd);
+	memset(passwd, 0, sizeof_passwd);
 
 	tcgetattr(fd, &oldtio);
+	tcflush(fd, TCIFLUSH);
 	tio = oldtio;
-#if 0
-	/* Switch off UPPERCASE->lowercase conversion (never used since 198x)
-	 * and XON/XOFF (why we want to mess with this??)
-	 */
-# ifndef IUCLC
-#  define IUCLC 0
-# endif
-	tio.c_iflag &= ~(IUCLC|IXON|IXOFF|IXANY);
+#ifndef IUCLC
+# define IUCLC 0
 #endif
-	/* Switch off echo */
-	tio.c_lflag &= ~(ECHO|ECHOE|ECHOK|ECHONL);
-	tcsetattr(fd, TCSANOW, &tio);
+	tio.c_iflag &= ~(IUCLC|IXON|IXOFF|IXANY);
+	tio.c_lflag &= ~(ECHO|ECHOE|ECHOK|ECHONL|TOSTOP);
+	tcsetattr_stdin_TCSANOW(&tio);
 
 	memset(&sa, 0, sizeof(sa));
 	/* sa.sa_flags = 0; - no SA_RESTART! */
-	/* SIGINT and SIGALRM will interrupt reads below */
+	/* SIGINT and SIGALRM will interrupt read below */
 	sa.sa_handler = askpass_timeout;
 	sigaction(SIGINT, &sa, &oldsa);
 	if (timeout) {
@@ -61,33 +54,29 @@ char* FAST_FUNC bb_ask(const int fd, int timeout, const char *prompt)
 		alarm(timeout);
 	}
 
-	passwd = auto_string(xmalloc(sizeof_passwd));
-	ret = passwd;
-	i = 0;
-	while (1) {
-		int r = read(fd, &ret[i], 1);
-		if ((i == 0 && r == 0) /* EOF (^D) with no password */
-		 || r < 0
-		) {
-			/* read is interrupted by timeout or ^C */
-			ret = NULL;
-			break;
-		}
-		if (r == 0 /* EOF */
-		 || ret[i] == '\r' || ret[i] == '\n' /* EOL */
-		 || ++i == sizeof_passwd-1 /* line limit */
-		) {
-			ret[i] = '\0';
-			break;
-		}
+	fputs(prompt, stdout);
+	fflush(stdout);
+	ret = NULL;
+	/* On timeout or Ctrl-C, read will hopefully be interrupted,
+	 * and we return NULL */
+	if (read(fd, passwd, sizeof_passwd - 1) > 0) {
+		ret = passwd;
+		i = 0;
+		/* Last byte is guaranteed to be 0
+		   (read did not overwrite it) */
+		do {
+			if (passwd[i] == '\r' || passwd[i] == '\n')
+				passwd[i] = '\0';
+		} while (passwd[i++]);
 	}
 
 	if (timeout) {
 		alarm(0);
 	}
 	sigaction_set(SIGINT, &oldsa);
-	tcsetattr(fd, TCSANOW, &oldtio);
+
+	tcsetattr_stdin_TCSANOW(&oldtio);
 	bb_putchar('\n');
-	fflush_all();
+	fflush(stdout);
 	return ret;
 }

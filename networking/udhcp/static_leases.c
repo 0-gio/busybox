@@ -1,13 +1,16 @@
 /* vi: set sw=4 ts=4: */
 /*
- * Storing and retrieving data for static leases
+ * static_leases.c -- Couple of functions to assist with storing and
+ * retrieving data for static leases
  *
  * Wade Berrier <wberrier@myrealbox.com> September 2004
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under GPLv2, see file LICENSE in this tarball for details.
  */
+
 #include "common.h"
 #include "dhcpd.h"
+
 
 /* Takes the address of the pointer to the static_leases linked list,
  * address to a 6 byte mac address,
@@ -66,7 +69,7 @@ void FAST_FUNC log_static_leases(struct static_lease **st_lease_pp)
 
 	cur = *st_lease_pp;
 	while (cur) {
-		bb_error_msg("static lease: mac:%02x:%02x:%02x:%02x:%02x:%02x nip:%x",
+		bb_info_msg("static lease: mac:%02x:%02x:%02x:%02x:%02x:%02x nip:%x",
 			cur->mac[0], cur->mac[1], cur->mac[2],
 			cur->mac[3], cur->mac[4], cur->mac[5],
 			cur->nip

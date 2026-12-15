@@ -1,9 +1,11 @@
 /* vi: set sw=4 ts=4: */
 /*
+ * arpping.c
+ *
  * Mostly stolen from: dhcpcd - DHCP client daemon
  * by Yoichi Hariguchi <yoichi@fore.com>
  *
- * Licensed under GPLv2, see file LICENSE in this source tree.
+ * Licensed under GPLv2, see file LICENSE in this tarball for details.
  */
 #include <netinet/if_ether.h>
 #include <net/if_arp.h>
@@ -39,8 +41,7 @@ int FAST_FUNC arpping(uint32_t test_nip,
 		const uint8_t *safe_mac,
 		uint32_t from_ip,
 		uint8_t *from_mac,
-		const char *interface,
-		unsigned timeo)
+		const char *interface)
 {
 	int timeout_ms;
 	struct pollfd pfd[1];
@@ -49,9 +50,6 @@ int FAST_FUNC arpping(uint32_t test_nip,
 	struct sockaddr addr;   /* for interface name */
 	struct arpMsg arp;
 
-	if (!timeo)
-		return 1;
-
 	s = socket(PF_PACKET, SOCK_PACKET, htons(ETH_P_ARP));
 	if (s == -1) {
 		bb_perror_msg(bb_msg_can_not_create_raw_socket);
@@ -59,7 +57,7 @@ int FAST_FUNC arpping(uint32_t test_nip,
 	}
 
 	if (setsockopt_broadcast(s) == -1) {
-		bb_perror_msg("can't enable bcast on raw socket");
+		bb_perror_msg("cannot enable bcast on raw socket");
 		goto ret;
 	}
 
@@ -87,18 +85,17 @@ int FAST_FUNC arpping(uint32_t test_nip,
 	}
 
 	/* wait for arp reply, and check it */
-	timeout_ms = (int)timeo;
+	timeout_ms = 2000;
 	do {
-		typedef uint32_t aliased_uint32_t FIX_ALIASING;
 		int r;
-		unsigned prevTime = monotonic_ms();
+		unsigned prevTime = monotonic_us();
 
 		pfd[0].events = POLLIN;
 		r = safe_poll(pfd, 1, timeout_ms);
 		if (r < 0)
 			break;
 		if (r) {
-			r = safe_read(s, &arp, sizeof(arp));
+			r = read(s, &arp, sizeof(arp));
 			if (r < 0)
 				break;
 
@@ -110,7 +107,7 @@ int FAST_FUNC arpping(uint32_t test_nip,
 			 && arp.operation == htons(ARPOP_REPLY)
 			 /* don't check it: Linux doesn't return proper tHaddr (fixed in 2.6.24?) */
 			 /* && memcmp(arp.tHaddr, from_mac, 6) == 0 */
-			 && *(aliased_uint32_t*)arp.sInaddr == test_nip
+			 && *((uint32_t *) arp.sInaddr) == test_nip
 			) {
 				/* if ARP source MAC matches safe_mac
 				 * (which is client's MAC), then it's not a conflict
@@ -122,16 +119,11 @@ int FAST_FUNC arpping(uint32_t test_nip,
 				break;
 			}
 		}
-		timeout_ms -= (unsigned)monotonic_ms() - prevTime + 1;
-
-		/* We used to check "timeout_ms > 0", but
-		 * this is more under/overflow-resistant
-		 * (people did see overflows here when system time jumps):
-		 */
-	} while ((unsigned)timeout_ms <= timeo);
+		timeout_ms -= ((unsigned)monotonic_us() - prevTime) / 1000;
+	} while (timeout_ms > 0);
 
  ret:
 	close(s);
-	log1("%srp reply received for this address", rv ? "no a" : "A");
+	log1("%srp reply received for this address", rv ? "No a" : "A");
 	return rv;
 }
