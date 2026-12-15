@@ -7,6 +7,7 @@
  *
  * Authors: Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
  */
+
 #include "libbb.h"
 #include "rt_names.h"
 #include "utils.h"
@@ -42,6 +43,7 @@ const char* FAST_FUNC rtnl_rtntype_n2a(int id)
 		return itoa(id);
 	}
 }
+
 
 int FAST_FUNC rtnl_rtntype_a2n(int *id, char *arg)
 {
