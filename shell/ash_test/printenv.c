@@ -45,7 +45,7 @@ main (argc, argv)
     {
       for (envp = environ; *envp; envp++)
 	puts (*envp);
-      exit(EXIT_SUCCESS);
+      exit (0);
     }
 
   /* printenv varname */
@@ -59,9 +59,9 @@ main (argc, argv)
 	  if (*eval == '=')
 	    {
 	      puts (eval + 1);
-	      exit(EXIT_SUCCESS);
+	      exit (0);
 	    }
 	}
     }
-  exit(EXIT_FAILURE);
+  exit (1);
 }

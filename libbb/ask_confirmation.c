@@ -10,18 +10,25 @@
 /* Read a line from stdin.  If the first non-whitespace char is 'y' or 'Y',
  * return 1.  Otherwise return 0.
  */
+
 #include "libbb.h"
 
-int FAST_FUNC bb_ask_confirmation(void)
+int bb_ask_confirmation(void)
 {
-	char first = 0;
+	int retval = 0;
+	int first = 1;
 	int c;
 
 	while (((c = getchar()) != EOF) && (c != '\n')) {
-		if (first == 0 && !isblank(c)) {
-			first = c|0x20;
+		/* Make sure we get the actual function call for isspace,
+		 * as speed is not critical here. */
+		if (first && !(isspace)(c)) {
+			--first;
+			if ((c == 'y') || (c == 'Y')) {
+				++retval;
+			}
 		}
 	}
 
-	return first == 'y';
+	return retval;
 }

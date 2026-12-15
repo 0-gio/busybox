@@ -37,17 +37,15 @@ int basename_main(int argc, char **argv)
 	/* It should strip slash: /abc/def/ -> def */
 	s = bb_get_last_path_component_strip(*++argv);
 
-	m = strlen(s);
 	if (*++argv) {
 		n = strlen(*argv);
+		m = strlen(s);
 		if ((m > n) && ((strcmp)(s+m-n, *argv) == 0)) {
-			m -= n;
-			/*s[m] = '\0'; - redundant */
+			s[m-n] = '\0';
 		}
 	}
 
-	/* puts(s) will do, but we can do without stdio this way: */
-	s[m++] = '\n';
-	/* NB: != is correct here: */
-	return full_write(STDOUT_FILENO, s, m) != (ssize_t)m;
+	puts(s);
+
+	return fflush(stdout);
 }

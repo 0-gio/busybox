@@ -8,7 +8,6 @@
  */
 
 #include "libbb.h"
-#include "unarchive.h"
 
 #define CONFIG_BZIP2_FEATURE_SPEED 1
 
@@ -64,7 +63,7 @@ static uint8_t level;
  * total written bytes so far otherwise
  */
 static
-IF_DESKTOP(long long) int bz_write(bz_stream *strm, void* rbuf, ssize_t rlen, void *wbuf)
+USE_DESKTOP(long long) int bz_write(bz_stream *strm, void* rbuf, ssize_t rlen, void *wbuf)
 {
 	int n, n2, ret;
 
@@ -98,13 +97,13 @@ IF_DESKTOP(long long) int bz_write(bz_stream *strm, void* rbuf, ssize_t rlen, vo
 		if (rlen && strm->avail_in == 0)
 			break;
 	}
-	return 0 IF_DESKTOP( + strm->total_out );
+	return 0 USE_DESKTOP( + strm->total_out );
 }
 
 static
-IF_DESKTOP(long long) int compressStream(unpack_info_t *info UNUSED_PARAM)
+USE_DESKTOP(long long) int compressStream(void)
 {
-	IF_DESKTOP(long long) int total;
+	USE_DESKTOP(long long) int total;
 	ssize_t count;
 	bz_stream bzs; /* it's small */
 #define strm (&bzs)
@@ -142,7 +141,7 @@ char* make_new_name_bzip2(char *filename)
 }
 
 int bzip2_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int bzip2_main(int argc UNUSED_PARAM, char **argv)
+int bzip2_main(int argc, char **argv)
 {
 	unsigned opt;
 
@@ -163,11 +162,11 @@ int bzip2_main(int argc UNUSED_PARAM, char **argv)
 
 	opt_complementary = "s2"; /* -s means -2 (compatibility) */
 	/* Must match bbunzip's constants OPT_STDOUT, OPT_FORCE! */
-	opt = getopt32(argv, "cfv" IF_BUNZIP2("dt") "123456789qzs");
+	opt = getopt32(argv, "cfv" USE_BUNZIP2("d") "123456789qzs" );
 #if ENABLE_BUNZIP2 /* bunzip2_main may not be visible... */
-	if (opt & 0x18) // -d and/or -t
+	if (opt & 0x8) // -d
 		return bunzip2_main(argc, argv);
-	opt >>= 5;
+	opt >>= 4;
 #else
 	opt >>= 3;
 #endif

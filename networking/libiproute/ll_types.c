@@ -15,15 +15,12 @@
 #include "libbb.h"
 #include "rt_names.h"
 
-const char* FAST_FUNC ll_type_n2a(int type, char *buf)
+const char *ll_type_n2a(int type, char *buf, int len)
 {
 	static const char arphrd_name[] =
 	/* 0,                  */ "generic" "\0"
 	/* ARPHRD_LOOPBACK,    */ "loopback" "\0"
 	/* ARPHRD_ETHER,       */ "ether" "\0"
-#ifdef ARPHRD_INFINIBAND
-	/* ARPHRD_INFINIBAND,  */ "infiniband" "\0"
-#endif
 #ifdef ARPHRD_IEEE802_TR
 	/* ARPHRD_IEEE802,     */ "ieee802" "\0"
 	/* ARPHRD_IEEE802_TR,  */ "tr" "\0"
@@ -110,9 +107,6 @@ const char* FAST_FUNC ll_type_n2a(int type, char *buf)
 	0,                  /* "generic" "\0" */
 	ARPHRD_LOOPBACK,    /* "loopback" "\0" */
 	ARPHRD_ETHER,       /* "ether" "\0" */
-#ifdef ARPHRD_INFINIBAND
-	ARPHRD_INFINIBAND,  /* "infiniband" "\0" */
-#endif
 #ifdef ARPHRD_IEEE802_TR
 	ARPHRD_IEEE802,     /* "ieee802" "\0" */
 	ARPHRD_IEEE802_TR,  /* "tr" "\0" */
@@ -193,13 +187,13 @@ const char* FAST_FUNC ll_type_n2a(int type, char *buf)
 #endif /* FEATURE_IP_RARE_PROTOCOLS */
 	};
 
-	unsigned i;
+	int i;
 	const char *aname = arphrd_name;
 	for (i = 0; i < ARRAY_SIZE(arphrd_type); i++) {
 		if (arphrd_type[i] == type)
 			return aname;
 		aname += strlen(aname) + 1;
 	}
-	sprintf(buf, "[%d]", type);
+	snprintf(buf, len, "[%d]", type);
 	return buf;
 }

@@ -9,7 +9,7 @@
 
 #include "libbb.h"
 
-void FAST_FUNC bb_herror_msg(const char *s, ...)
+void bb_herror_msg(const char *s, ...)
 {
 	va_list p;
 
