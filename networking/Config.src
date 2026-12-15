@@ -60,14 +60,6 @@ config ARPING
 	help
 	  Ping hosts by ARP packets.
 
-# brcm begin
-config SENDARP
-	bool "sendarp"
-	default y
-	help
-	  Ping hosts by ARP packets.
-# brcm end
-
 config BRCTL
 	bool "brctl"
 	default y
@@ -846,15 +838,6 @@ config TFTPD
 	  In other words: it should be run from inetd in nowait mode,
 	  or from udpsvd. Example: "udpsvd -E 0 69 tftpd DIR"
 
-# brcm begin
-config BRCMTFTPD
-	bool "brcmtftpd"
-	default y
-	depends on TFTPD
-	help
-	  This will give you the tftpd with f/w upgrading feature.
-# brcm end
-
 comment "Common options for tftp/tftpd"
 	depends on TFTP || TFTPD
 
@@ -1003,13 +986,6 @@ config FEATURE_WGET_LONG_OPTIONS
 	depends on WGET && LONG_OPTS
 	help
 	  Support long options for the wget applet.
-
-config FEATURE_WGET_HTTPS
-	bool "Enable HTTPS Support"
-	default y
-	depends on WGET
-	help
-	  Support HTTPS transfers.
 
 config ZCIP
 	bool "zcip"
