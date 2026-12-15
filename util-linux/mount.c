@@ -17,103 +17,8 @@
 // mount_it_now() does the actual mount.
 //
 
-//config:config MOUNT
-//config:	bool "mount"
-//config:	default y
-//config:	select PLATFORM_LINUX
-//config:	help
-//config:	  All files and filesystems in Unix are arranged into one big directory
-//config:	  tree. The 'mount' utility is used to graft a filesystem onto a
-//config:	  particular part of the tree. A filesystem can either live on a block
-//config:	  device, or it can be accessible over the network, as is the case with
-//config:	  NFS filesystems. Most people using BusyBox will also want to enable
-//config:	  the 'mount' utility.
-//config:
-//config:config FEATURE_MOUNT_FAKE
-//config:	bool "Support option -f"
-//config:	default y
-//config:	depends on MOUNT
-//config:	help
-//config:	  Enable support for faking a file system mount.
-//config:
-//config:config FEATURE_MOUNT_VERBOSE
-//config:	bool "Support option -v"
-//config:	default y
-//config:	depends on MOUNT
-//config:	help
-//config:	  Enable multi-level -v[vv...] verbose messages. Useful if you
-//config:	  debug mount problems and want to see what is exactly passed
-//config:	  to the kernel.
-//config:
-//config:config FEATURE_MOUNT_HELPERS
-//config:	bool "Support mount helpers"
-//config:	default n
-//config:	depends on MOUNT
-//config:	help
-//config:	  Enable mounting of virtual file systems via external helpers.
-//config:	  E.g. "mount obexfs#-b00.11.22.33.44.55 /mnt" will in effect call
-//config:	  "obexfs -b00.11.22.33.44.55 /mnt"
-//config:	  Also "mount -t sometype [-o opts] fs /mnt" will try
-//config:	  "sometype [-o opts] fs /mnt" if simple mount syscall fails.
-//config:	  The idea is to use such virtual filesystems in /etc/fstab.
-//config:
-//config:config FEATURE_MOUNT_LABEL
-//config:	bool "Support specifying devices by label or UUID"
-//config:	default y
-//config:	depends on MOUNT
-//config:	select VOLUMEID
-//config:	help
-//config:	  This allows for specifying a device by label or uuid, rather than by
-//config:	  name. This feature utilizes the same functionality as blkid/findfs.
-//config:	  This also enables label or uuid support for swapon.
-//config:
-//config:config FEATURE_MOUNT_NFS
-//config:	bool "Support mounting NFS file systems on Linux < 2.6.23"
-//config:	default n
-//config:	depends on MOUNT
-//config:	select FEATURE_HAVE_RPC
-//config:	select FEATURE_SYSLOG
-//config:	help
-//config:	  Enable mounting of NFS file systems on Linux kernels prior
-//config:	  to version 2.6.23. Note that in this case mounting of NFS
-//config:	  over IPv6 will not be possible.
-//config:
-//config:	  Note that this option links in RPC support from libc,
-//config:	  which is rather large (~10 kbytes on uclibc).
-//config:
-//config:config FEATURE_MOUNT_CIFS
-//config:	bool "Support mounting CIFS/SMB file systems"
-//config:	default y
-//config:	depends on MOUNT
-//config:	help
-//config:	  Enable support for samba mounts.
-//config:
-//config:config FEATURE_MOUNT_FLAGS
-//config:	depends on MOUNT
-//config:	bool "Support lots of -o flags in mount"
-//config:	default y
-//config:	help
-//config:	  Without this, mount only supports ro/rw/remount. With this, it
-//config:	  supports nosuid, suid, dev, nodev, exec, noexec, sync, async, atime,
-//config:	  noatime, diratime, nodiratime, loud, bind, move, shared, slave,
-//config:	  private, unbindable, rshared, rslave, rprivate, and runbindable.
-//config:
-//config:config FEATURE_MOUNT_FSTAB
-//config:	depends on MOUNT
-//config:	bool "Support /etc/fstab and -a"
-//config:	default y
-//config:	help
-//config:	  Support mount all and looking for files in /etc/fstab.
-//config:
-//config:config FEATURE_MOUNT_OTHERTAB
-//config:	depends on FEATURE_MOUNT_FSTAB
-//config:	bool "Support -T <alt_fstab>"
-//config:	default y
-//config:	help
-//config:	  Support mount -T (specifying an alternate fstab)
-
 //usage:#define mount_trivial_usage
-//usage:       "[OPTIONS] [-o OPT] DEVICE NODE"
+//usage:       "[OPTIONS] [-o OPTS] DEVICE NODE"
 //usage:#define mount_full_usage "\n\n"
 //usage:       "Mount a filesystem. Filesystem autodetection requires /proc.\n"
 //usage:     "\n	-a		Mount all filesystems in fstab"
@@ -131,16 +36,9 @@
 //usage:	IF_FEATURE_MTAB_SUPPORT(
 //usage:     "\n	-n		Don't update /etc/mtab"
 //usage:	)
-//usage:	IF_FEATURE_MOUNT_VERBOSE(
-//usage:     "\n	-v		Verbose"
-//usage:	)
-////usage:   "\n	-s		Sloppy (ignored)"
 //usage:     "\n	-r		Read-only mount"
-////usage:     "\n	-w		Read-write mount (default)"
+//usage:     "\n	-w		Read-write mount (default)"
 //usage:     "\n	-t FSTYPE[,...]	Filesystem type(s)"
-//usage:	IF_FEATURE_MOUNT_OTHERTAB(
-//usage:     "\n	-T FILE		Read FILE instead of /etc/fstab"
-//usage:	)
 //usage:     "\n	-O OPT		Mount only filesystems with option OPT (-a only)"
 //usage:     "\n-o OPT:"
 //usage:	IF_FEATURE_MOUNT_LOOP(
@@ -162,7 +60,7 @@
 //usage:     "\n	move		Relocate an existing mount point"
 //usage:	)
 //usage:     "\n	remount		Remount a mounted filesystem, changing flags"
-//usage:     "\n	ro		Same as -r"
+//usage:     "\n	ro/rw		Same as -r/-w"
 //usage:     "\n"
 //usage:     "\nThere are filesystem-specific -o flags."
 //usage:
@@ -215,12 +113,6 @@
 #ifndef MS_RELATIME
 # define MS_RELATIME    (1 << 21)
 #endif
-#ifndef MS_STRICTATIME
-# define MS_STRICTATIME (1 << 24)
-#endif
-
-/* Any ~MS_FOO value has this bit set: */
-#define BB_MS_INVERTED_VALUE (1u << 31)
 
 #include "libbb.h"
 #if ENABLE_FEATURE_MOUNT_LABEL
@@ -265,7 +157,7 @@ enum {
 };
 
 
-#define OPTION_STR "o:t:rwanfvsiO:" IF_FEATURE_MOUNT_OTHERTAB("T:")
+#define OPTION_STR "o:t:rwanfvsiO:"
 enum {
 	OPT_o = (1 << 0),
 	OPT_t = (1 << 1),
@@ -278,7 +170,6 @@ enum {
 	OPT_s = (1 << 8),
 	OPT_i = (1 << 9),
 	OPT_O = (1 << 10),
-	OPT_T = (1 << 11),
 };
 
 #if ENABLE_FEATURE_MTAB_SUPPORT
@@ -327,7 +218,6 @@ static const int32_t mount_options[] = {
 		IF_DESKTOP(/* "user"  */ MOUNT_USERS,)
 		IF_DESKTOP(/* "users" */ MOUNT_USERS,)
 		/* "_netdev" */ 0,
-		IF_DESKTOP(/* "comment=" */ 0,) /* systemd uses this in fstab */
 	)
 
 	IF_FEATURE_MOUNT_FLAGS(
@@ -349,7 +239,6 @@ static const int32_t mount_options[] = {
 		/* "nomand"      */ ~MS_MANDLOCK,
 		/* "relatime"    */ MS_RELATIME,
 		/* "norelatime"  */ ~MS_RELATIME,
-		/* "strictatime" */ MS_STRICTATIME,
 		/* "loud"        */ ~MS_SILENT,
 		/* "rbind"       */ MS_BIND|MS_RECURSIVE,
 
@@ -386,7 +275,6 @@ static const char mount_option_str[] =
 		IF_DESKTOP("user\0")
 		IF_DESKTOP("users\0")
 		"_netdev\0"
-		IF_DESKTOP("comment=\0") /* systemd uses this in fstab */
 	)
 	IF_FEATURE_MOUNT_FLAGS(
 		// vfs flags
@@ -407,7 +295,6 @@ static const char mount_option_str[] =
 		"nomand\0"
 		"relatime\0"
 		"norelatime\0"
-		"strictatime\0"
 		"loud\0"
 		"rbind\0"
 
@@ -563,9 +450,9 @@ static void append_mount_options(char **oldopts, const char *newopts)
 
 // Use the mount_options list to parse options into flags.
 // Also update list of unrecognized options if unrecognized != NULL
-static unsigned long parse_mount_options(char *options, char **unrecognized)
+static long parse_mount_options(char *options, char **unrecognized)
 {
-	unsigned long flags = MS_SILENT;
+	long flags = MS_SILENT;
 
 	// Loop through options
 	for (;;) {
@@ -578,22 +465,15 @@ static unsigned long parse_mount_options(char *options, char **unrecognized)
 // FIXME: use hasmntopt()
 		// Find this option in mount_options
 		for (i = 0; i < ARRAY_SIZE(mount_options); i++) {
-			unsigned opt_len = strlen(option_str);
-
-			if (strncasecmp(option_str, options, opt_len) == 0
-			 && (options[opt_len] == '\0'
-			    /* or is it "comment=" thingy in fstab? */
-			    IF_FEATURE_MOUNT_FSTAB(IF_DESKTOP( || option_str[opt_len-1] == '=' ))
-			    )
-			) {
-				unsigned long fl = mount_options[i];
-				if (fl & BB_MS_INVERTED_VALUE)
+			if (strcasecmp(option_str, options) == 0) {
+				long fl = mount_options[i];
+				if (fl < 0)
 					flags &= fl;
 				else
 					flags |= fl;
 				goto found;
 			}
-			option_str += opt_len + 1;
+			option_str += strlen(option_str) + 1;
 		}
 		// We did not recognize this option.
 		// If "unrecognized" is not NULL, append option there.
@@ -641,7 +521,7 @@ static llist_t *get_block_backed_filesystems(void)
 		if (!f) continue;
 
 		while ((buf = xmalloc_fgetline(f)) != NULL) {
-			if (is_prefixed_with(buf, "nodev") && isspace(buf[5]))
+			if (strncmp(buf, "nodev", 5) == 0 && isspace(buf[5]))
 				goto next;
 			fs = skip_whitespace(buf);
 			if (*fs == '#' || *fs == '*' || !*fs)
@@ -668,7 +548,7 @@ void delete_block_backed_filesystems(void);
 
 // Perform actual mount of specific filesystem at specific location.
 // NB: mp->xxx fields may be trashed on exit
-static int mount_it_now(struct mntent *mp, unsigned long vfsflags, char *filteropts)
+static int mount_it_now(struct mntent *mp, long vfsflags, char *filteropts)
 {
 	int rc = 0;
 
@@ -1033,7 +913,7 @@ static bool_t xdr_fhandle(XDR *xdrs, fhandle objp)
 static bool_t xdr_fhstatus(XDR *xdrs, fhstatus *objp)
 {
 	if (!xdr_u_int(xdrs, &objp->fhs_status))
-		return FALSE;
+		 return FALSE;
 	if (objp->fhs_status == 0)
 		return xdr_fhandle(xdrs, objp->fhstatus_u.fhs_fhandle);
 	return TRUE;
@@ -1047,8 +927,8 @@ static bool_t xdr_dirpath(XDR *xdrs, dirpath *objp)
 static bool_t xdr_fhandle3(XDR *xdrs, fhandle3 *objp)
 {
 	return xdr_bytes(xdrs, (char **)&objp->fhandle3_val,
-			(unsigned int *) &objp->fhandle3_len,
-			FHSIZE3);
+			   (unsigned int *) &objp->fhandle3_len,
+			   FHSIZE3);
 }
 
 static bool_t xdr_mountres3_ok(XDR *xdrs, mountres3_ok *objp)
@@ -1056,10 +936,10 @@ static bool_t xdr_mountres3_ok(XDR *xdrs, mountres3_ok *objp)
 	if (!xdr_fhandle3(xdrs, &objp->fhandle))
 		return FALSE;
 	return xdr_array(xdrs, &(objp->auth_flavours.auth_flavours_val),
-			&(objp->auth_flavours.auth_flavours_len),
-			~0,
-			sizeof(int),
-			(xdrproc_t) xdr_int);
+			   &(objp->auth_flavours.auth_flavours_len),
+			   ~0,
+			   sizeof(int),
+			   (xdrproc_t) xdr_int);
 }
 
 static bool_t xdr_mountstat3(XDR *xdrs, mountstat3 *objp)
@@ -1200,7 +1080,7 @@ static void error_msg_rpc(const char *msg)
 }
 
 /* NB: mp->xxx fields may be trashed on exit */
-static NOINLINE int nfsmount(struct mntent *mp, unsigned long vfsflags, char *filteropts)
+static NOINLINE int nfsmount(struct mntent *mp, long vfsflags, char *filteropts)
 {
 	CLIENT *mclient;
 	char *hostname;
@@ -1364,9 +1244,9 @@ static NOINLINE int nfsmount(struct mntent *mp, unsigned long vfsflags, char *fi
 						strcspn(opteq, " \t\n\r,"));
 				continue;
 			case 18: // "proto"
-				if (is_prefixed_with(opteq, "tcp"))
+				if (!strncmp(opteq, "tcp", 3))
 					tcp = 1;
-				else if (is_prefixed_with(opteq, "udp"))
+				else if (!strncmp(opteq, "udp", 3))
 					tcp = 0;
 				else
 					bb_error_msg("warning: unrecognized proto= option");
@@ -1459,7 +1339,7 @@ static NOINLINE int nfsmount(struct mntent *mp, unsigned long vfsflags, char *fi
 				"rdirplus\0"
 				"acl\0";
 			int val = 1;
-			if (is_prefixed_with(opt, "no")) {
+			if (!strncmp(opt, "no", 2)) {
 				val = 0;
 				opt += 2;
 			}
@@ -1628,19 +1508,19 @@ static NOINLINE int nfsmount(struct mntent *mp, unsigned long vfsflags, char *fi
 		switch (pm_mnt.pm_prot) {
 		case IPPROTO_UDP:
 			mclient = clntudp_create(&mount_server_addr,
-						pm_mnt.pm_prog,
-						pm_mnt.pm_vers,
-						retry_timeout,
-						&msock);
+						 pm_mnt.pm_prog,
+						 pm_mnt.pm_vers,
+						 retry_timeout,
+						 &msock);
 			if (mclient)
 				break;
 			mount_server_addr.sin_port = htons(pm_mnt.pm_port);
 			msock = RPC_ANYSOCK;
 		case IPPROTO_TCP:
 			mclient = clnttcp_create(&mount_server_addr,
-						pm_mnt.pm_prog,
-						pm_mnt.pm_vers,
-						&msock, 0, 0);
+						 pm_mnt.pm_prog,
+						 pm_mnt.pm_vers,
+						 &msock, 0, 0);
 			break;
 		default:
 			mclient = NULL;
@@ -1661,18 +1541,18 @@ static NOINLINE int nfsmount(struct mntent *mp, unsigned long vfsflags, char *fi
 
 			if (pm_mnt.pm_vers == 3)
 				clnt_stat = clnt_call(mclient, MOUNTPROC3_MNT,
-						(xdrproc_t) xdr_dirpath,
-						(caddr_t) &pathname,
-						(xdrproc_t) xdr_mountres3,
-						(caddr_t) &status,
-						total_timeout);
+					      (xdrproc_t) xdr_dirpath,
+					      (caddr_t) &pathname,
+					      (xdrproc_t) xdr_mountres3,
+					      (caddr_t) &status,
+					      total_timeout);
 			else
 				clnt_stat = clnt_call(mclient, MOUNTPROC_MNT,
-						(xdrproc_t) xdr_dirpath,
-						(caddr_t) &pathname,
-						(xdrproc_t) xdr_fhstatus,
-						(caddr_t) &status,
-						total_timeout);
+					      (xdrproc_t) xdr_dirpath,
+					      (caddr_t) &pathname,
+					      (xdrproc_t) xdr_fhstatus,
+					      (caddr_t) &status,
+					      total_timeout);
 
 			if (clnt_stat == RPC_SUCCESS)
 				goto prepare_kernel_data; /* we're done */
@@ -1831,7 +1711,7 @@ static NOINLINE int nfsmount(struct mntent *mp, unsigned long vfsflags, char *fi
  * For older kernels, you must build busybox with ENABLE_FEATURE_MOUNT_NFS.
  * (However, note that then you lose any chances that NFS over IPv6 would work).
  */
-static int nfsmount(struct mntent *mp, unsigned long vfsflags, char *filteropts)
+static int nfsmount(struct mntent *mp, long vfsflags, char *filteropts)
 {
 	len_and_sockaddr *lsa;
 	char *opts;
@@ -1873,7 +1753,7 @@ static int nfsmount(struct mntent *mp, unsigned long vfsflags, char *filteropts)
 static int singlemount(struct mntent *mp, int ignore_busy)
 {
 	int rc = -1;
-	unsigned long vfsflags;
+	long vfsflags;
 	char *loopFile = NULL, *filteropts = NULL;
 	llist_t *fl = NULL;
 	struct stat st;
@@ -1923,44 +1803,17 @@ static int singlemount(struct mntent *mp, int ignore_busy)
 	) {
 		int len;
 		char c;
-		char *hostname, *share;
-		char *dotted, *ip;
 		len_and_sockaddr *lsa;
-
-		// Parse mp->mnt_fsname of the form "//hostname/share[/dir1/dir2]"
+		char *hostname, *dotted, *ip;
 
 		hostname = mp->mnt_fsname + 2;
 		len = strcspn(hostname, "/\\");
-		share = hostname + len + 1;
-		if (len == 0          // 3rd char is a [back]slash (IOW: empty hostname)
-		 || share[-1] == '\0' // no [back]slash after hostname
-		 || share[0] == '\0'  // empty share name
-		) {
+		if (len == 0 || hostname[len] == '\0')
 			goto report_error;
-		}
-		c = share[-1];
-		share[-1] = '\0';
-		len = strcspn(share, "/\\");
-
-		// "unc=\\hostname\share" option is mandatory
-		// after CIFS option parsing was rewritten in Linux 3.4.
-		// Must use backslashes.
-		// If /dir1/dir2 is present, also add "prefixpath=dir1/dir2"
-		{
-			char *unc = xasprintf(
-				share[len] != '\0'  /* "/dir1/dir2" exists? */
-					? "unc=\\\\%s\\%.*s,prefixpath=%s"
-					: "unc=\\\\%s\\%.*s",
-				hostname,
-				len, share,
-				share + len + 1  /* "dir1/dir2" */
-			);
-			parse_mount_options(unc, &filteropts);
-			if (ENABLE_FEATURE_CLEAN_UP) free(unc);
-		}
-
+		c = hostname[len];
+		hostname[len] = '\0';
 		lsa = host2sockaddr(hostname, 0);
-		share[-1] = c;
+		hostname[len] = c;
 		if (!lsa)
 			goto report_error;
 
@@ -1972,6 +1825,8 @@ static int singlemount(struct mntent *mp, int ignore_busy)
 		parse_mount_options(ip, &filteropts);
 		if (ENABLE_FEATURE_CLEAN_UP) free(ip);
 
+		// "-o mand" is required [why?]
+		vfsflags |= MS_MANDLOCK;
 		mp->mnt_type = (char*)"cifs";
 		rc = mount_it_now(mp, vfsflags, filteropts);
 
@@ -1979,7 +1834,7 @@ static int singlemount(struct mntent *mp, int ignore_busy)
 	}
 
 	// Might this be an NFS filesystem?
-	if ((!mp->mnt_type || is_prefixed_with(mp->mnt_type, "nfs"))
+	if ((!mp->mnt_type || strncmp(mp->mnt_type, "nfs", 3) == 0)
 	 && strchr(mp->mnt_fsname, ':') != NULL
 	) {
 		if (!mp->mnt_type)
@@ -1999,7 +1854,7 @@ static int singlemount(struct mntent *mp, int ignore_busy)
 		if (ENABLE_FEATURE_MOUNT_LOOP && S_ISREG(st.st_mode)) {
 			loopFile = bb_simplify_path(mp->mnt_fsname);
 			mp->mnt_fsname = NULL; // will receive malloced loop dev name
-			if (set_loop(&mp->mnt_fsname, loopFile, 0, /*ro:*/ (vfsflags & MS_RDONLY)) < 0) {
+			if (set_loop(&mp->mnt_fsname, loopFile, 0, /*ro:*/ 0) < 0) {
 				if (errno == EPERM || errno == EACCES)
 					bb_error_msg(bb_msg_perm_denied_are_you_root);
 				else
@@ -2133,11 +1988,10 @@ int mount_main(int argc UNUSED_PARAM, char **argv)
 	char *O_optmatch = NULL;
 	char *storage_path;
 	llist_t *lst_o = NULL;
-	const char *fstabname = "/etc/fstab";
+	const char *fstabname;
 	FILE *fstab;
 	int i, j;
 	int rc = EXIT_SUCCESS;
-	unsigned long cmdopt_flags;
 	unsigned opt;
 	struct mntent mtpair[2], *mtcur = mtpair;
 	IF_NOT_DESKTOP(const int nonroot = 0;)
@@ -2160,7 +2014,6 @@ int mount_main(int argc UNUSED_PARAM, char **argv)
 	// Max 2 params; -o is a list, -v is a counter
 	opt_complementary = "?2o::" IF_FEATURE_MOUNT_VERBOSE("vv");
 	opt = getopt32(argv, OPTION_STR, &lst_o, &fstype, &O_optmatch
-			IF_FEATURE_MOUNT_OTHERTAB(, &fstabname)
 			IF_FEATURE_MOUNT_VERBOSE(, &verbose));
 	while (lst_o) append_mount_options(&cmdopts, llist_pop(&lst_o)); // -o
 	if (opt & OPT_r) append_mount_options(&cmdopts, "ro"); // -r
@@ -2213,26 +2066,24 @@ int mount_main(int argc UNUSED_PARAM, char **argv)
 	// Past this point, we are handling either "mount -a [opts]"
 	// or "mount [opts] single_param"
 
-	cmdopt_flags = parse_mount_options(cmdopts, NULL);
-	if (nonroot && (cmdopt_flags & ~MS_SILENT)) // Non-root users cannot specify flags
+	i = parse_mount_options(cmdopts, NULL); // FIXME: should be "long", not "int"
+	if (nonroot && (i & ~MS_SILENT)) // Non-root users cannot specify flags
 		bb_error_msg_and_die(bb_msg_you_must_be_root);
 
 	// If we have a shared subtree flag, don't worry about fstab or mtab.
 	if (ENABLE_FEATURE_MOUNT_FLAGS
-	 && (cmdopt_flags & (MS_SHARED | MS_PRIVATE | MS_SLAVE | MS_UNBINDABLE))
+	 && (i & (MS_SHARED | MS_PRIVATE | MS_SLAVE | MS_UNBINDABLE))
 	) {
 		// verbose_mount(source, target, type, flags, data)
-		rc = verbose_mount("", argv[0], "", cmdopt_flags, "");
+		rc = verbose_mount("", argv[0], "", i, "");
 		if (rc)
 			bb_simple_perror_msg_and_die(argv[0]);
 		return rc;
 	}
 
-	// A malicious user could overmount /usr without this.
-	if (ENABLE_FEATURE_MOUNT_OTHERTAB && nonroot)
-		fstabname = "/etc/fstab";
 	// Open either fstab or mtab
-	if (cmdopt_flags & MS_REMOUNT) {
+	fstabname = "/etc/fstab";
+	if (i & MS_REMOUNT) {
 		// WARNING. I am not sure this matches util-linux's
 		// behavior. It's possible util-linux does not
 		// take -o opts from mtab (takes only mount source).
@@ -2331,7 +2182,7 @@ int mount_main(int argc UNUSED_PARAM, char **argv)
 	// End of fstab/mtab is reached.
 	// Were we looking for something specific?
 	if (argv[0]) { // yes
-		unsigned long l;
+		long l;
 
 		// If we didn't find anything, complain
 		if (!mtcur->mnt_fsname)

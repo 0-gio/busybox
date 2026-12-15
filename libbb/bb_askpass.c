@@ -1,6 +1,7 @@
 /* vi: set sw=4 ts=4: */
 /*
  * Ask for a password
+ * I use a static buffer in this function.  Plan accordingly.
  *
  * Copyright (C) 1999-2004 by Erik Andersen <andersen@codepoet.org>
  *
@@ -22,19 +23,16 @@ char* FAST_FUNC bb_ask(const int fd, int timeout, const char *prompt)
 {
 	/* Was static char[BIGNUM] */
 	enum { sizeof_passwd = 128 };
+	static char *passwd;
 
-	char *passwd;
 	char *ret;
 	int i;
 	struct sigaction sa, oldsa;
 	struct termios tio, oldtio;
 
-	tcflush(fd, TCIFLUSH);
-	/* Was buggy: was printing prompt *before* flushing input,
-	 * which was upsetting "expect" based scripts of some users.
-	 */
 	fputs(prompt, stdout);
 	fflush_all();
+	tcflush(fd, TCIFLUSH);
 
 	tcgetattr(fd, &oldtio);
 	tio = oldtio;
@@ -61,14 +59,13 @@ char* FAST_FUNC bb_ask(const int fd, int timeout, const char *prompt)
 		alarm(timeout);
 	}
 
-	passwd = auto_string(xmalloc(sizeof_passwd));
+	if (!passwd)
+		passwd = xmalloc(sizeof_passwd);
 	ret = passwd;
 	i = 0;
 	while (1) {
 		int r = read(fd, &ret[i], 1);
-		if ((i == 0 && r == 0) /* EOF (^D) with no password */
-		 || r < 0
-		) {
+		if (r < 0) {
 			/* read is interrupted by timeout or ^C */
 			ret = NULL;
 			break;

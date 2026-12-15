@@ -29,7 +29,7 @@
 #include "busybox.h"
 
 #if !(defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) \
-    || defined(__APPLE__) \
+        || defined(__APPLE__) \
     )
 # include <malloc.h> /* for mallopt */
 #endif
@@ -130,7 +130,7 @@ void FAST_FUNC bb_show_usage(void)
 			full_write2_str(applet_name);
 			full_write2_str(" ");
 			full_write2_str(p);
-			full_write2_str("\n");
+			full_write2_str("\n\n");
 		}
 		if (ENABLE_FEATURE_CLEAN_UP)
 			dealloc_usage_messages((char*)usage_string);
@@ -140,9 +140,10 @@ void FAST_FUNC bb_show_usage(void)
 }
 
 #if NUM_APPLETS > 8
-static int applet_name_compare(const void *name, const void *idx)
+/* NB: any char pointer will work as well, not necessarily applet_names */
+static int applet_name_compare(const void *name, const void *v)
 {
-	int i = (int)(ptrdiff_t)idx - 1;
+	int i = (const char *)v - applet_names;
 	return strcmp(name, APPLET_NAME(i));
 }
 #endif
@@ -151,12 +152,10 @@ int FAST_FUNC find_applet_by_name(const char *name)
 #if NUM_APPLETS > 8
 	/* Do a binary search to find the applet entry given the name. */
 	const char *p;
-	p = bsearch(name, (void*)(ptrdiff_t)1, ARRAY_SIZE(applet_main), 1, applet_name_compare);
-	/*
-	 * if (!p) return -1;
-	 * ^^^^^^^^^^^^^^^^^^ the code below will do this if p == NULL :)
-	 */
-	return (int)(ptrdiff_t)p - 1;
+	p = bsearch(name, applet_names, ARRAY_SIZE(applet_main), 1, applet_name_compare);
+	if (!p)
+		return -1;
+	return p - applet_names;
 #else
 	/* A version which does not pull in bsearch */
 	int i = 0;
@@ -184,7 +183,8 @@ void lbb_prepare(const char *applet
 #endif
 	applet_name = applet;
 
-	if (ENABLE_LOCALE_SUPPORT)
+	/* Set locale for everybody except 'init' */
+	if (ENABLE_LOCALE_SUPPORT && getpid() != 1)
 		setlocale(LC_ALL, "");
 
 #if ENABLE_FEATURE_INDIVIDUAL
@@ -193,7 +193,7 @@ void lbb_prepare(const char *applet
 	if (argv[1]
 	 && !argv[2]
 	 && strcmp(argv[1], "--help") == 0
-	 && !is_prefixed_with(applet, "busybox")
+	 && strncmp(applet, "busybox", 7) != 0
 	) {
 		/* Special case. POSIX says "test --help"
 		 * should be no different from e.g. "test --foo".  */
@@ -457,6 +457,7 @@ static void parse_config_file(void)
 			errmsg = "keyword outside section";
 			goto pe_label;
 		}
+
 	} /* while (1) */
 
  pe_label:
@@ -604,11 +605,7 @@ static void install_links(const char *busybox, int use_symbolic_links,
 	}
 }
 # else
-static void install_links(const char *busybox UNUSED_PARAM,
-		int use_symbolic_links UNUSED_PARAM,
-		char *custom_install_dir UNUSED_PARAM)
-{
-}
+#  define install_links(x,y,z) ((void)0)
 # endif
 
 /* If we were called as "busybox..." */
@@ -630,11 +627,11 @@ static int busybox_main(char **argv)
 		full_write2_str(bb_banner); /* reuse const string */
 		full_write2_str(" multi-call binary.\n"); /* reuse */
 		full_write2_str(
-			"BusyBox is copyrighted by many authors between 1998-2015.\n"
-			"Licensed under GPLv2. See source distribution for detailed\n"
-			"copyright notices.\n"
+			"Copyright (C) 1998-2011 Erik Andersen, Rob Landley, Denys Vlasenko\n"
+			"and others. Licensed under GPLv2.\n"
+			"See source distribution for full notice.\n"
 			"\n"
-			"Usage: busybox [function [arguments]...]\n"
+			"Usage: busybox [function] [arguments]...\n"
 			"   or: busybox --list"IF_FEATURE_INSTALLER("[-full]")"\n"
 			IF_FEATURE_INSTALLER(
 			"   or: busybox --install [-s] [DIR]\n"
@@ -672,7 +669,7 @@ static int busybox_main(char **argv)
 		return 0;
 	}
 
-	if (is_prefixed_with(argv[1], "--list")) {
+	if (strncmp(argv[1], "--list", 6) == 0) {
 		unsigned i = 0;
 		const char *a = applet_names;
 		dup2(1, 2);
@@ -732,8 +729,7 @@ static int busybox_main(char **argv)
 	/*bb_error_msg_and_die("applet not found"); - sucks in printf */
 	full_write2_str(applet_name);
 	full_write2_str(": applet not found\n");
-	/* POSIX: "If a command is not found, the exit status shall be 127" */
-	exit(127);
+	xfunc_die();
 }
 
 void FAST_FUNC run_applet_no_and_exit(int applet_no, char **argv)
@@ -745,29 +741,14 @@ void FAST_FUNC run_applet_no_and_exit(int applet_no, char **argv)
 
 	/* Reinit some shared global data */
 	xfunc_error_retval = EXIT_FAILURE;
-	applet_name = APPLET_NAME(applet_no);
 
-	/* Special case. POSIX says "test --help"
-	 * should be no different from e.g. "test --foo".
-	 * Thus for "test", we skip --help check.
-	 * "true" and "false" are also special.
-	 */
-	if (1
-#if defined APPLET_NO_test
-	 && applet_no != APPLET_NO_test
-#endif
-#if defined APPLET_NO_true
-	 && applet_no != APPLET_NO_true
-#endif
-#if defined APPLET_NO_false
-	 && applet_no != APPLET_NO_false
-#endif
-	) {
-		if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-			/* Make "foo --help" exit with 0: */
-			xfunc_error_retval = 0;
+	applet_name = APPLET_NAME(applet_no);
+	if (argc == 2 && strcmp(argv[1], "--help") == 0) {
+		/* Special case. POSIX says "test --help"
+		 * should be no different from e.g. "test --foo".  */
+//TODO: just compare applet_no with APPLET_NO_test
+		if (!ENABLE_TEST || strcmp(applet_name, "test") != 0)
 			bb_show_usage();
-		}
 	}
 	if (ENABLE_FEATURE_SUID)
 		check_suid(applet_no);
@@ -779,7 +760,7 @@ void FAST_FUNC run_applet_and_exit(const char *name, char **argv)
 	int applet = find_applet_by_name(name);
 	if (applet >= 0)
 		run_applet_no_and_exit(applet, argv);
-	if (is_prefixed_with(name, "busybox"))
+	if (strncmp(name, "busybox", 7) == 0)
 		exit(busybox_main(argv));
 }
 
@@ -818,7 +799,7 @@ int main(int argc UNUSED_PARAM, char **argv)
 
 #if defined(SINGLE_APPLET_MAIN)
 	/* Only one applet is selected in .config */
-	if (argv[1] && is_prefixed_with(argv[0], "busybox")) {
+	if (argv[1] && strncmp(argv[0], "busybox", 7) == 0) {
 		/* "busybox <applet> <params>" should still work as expected */
 		argv++;
 	}
@@ -840,7 +821,6 @@ int main(int argc UNUSED_PARAM, char **argv)
 	/*bb_error_msg_and_die("applet not found"); - sucks in printf */
 	full_write2_str(applet_name);
 	full_write2_str(": applet not found\n");
-	/* POSIX: "If a command is not found, the exit status shall be 127" */
-	exit(127);
+	xfunc_die();
 #endif
 }
