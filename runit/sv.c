@@ -165,7 +165,7 @@ struct globals {
 /* "Bernstein" time format: unix + 0x400000000000000aULL */
 	uint64_t tstart, tnow;
 	svstatus_t svstatus;
-} FIX_ALIASING;
+};
 #define G (*(struct globals*)&bb_common_bufsiz1)
 #define acts         (G.acts        )
 #define service      (G.service     )
@@ -174,9 +174,6 @@ struct globals {
 #define tnow         (G.tnow        )
 #define svstatus     (G.svstatus    )
 #define INIT_G() do { } while (0)
-
-
-#define str_equal(s,t) (!strcmp((s), (t)))
 
 
 static void fatal_cannot(const char *m1) NORETURN;
@@ -224,7 +221,7 @@ static int svstatus_get(void)
 {
 	int fd, r;
 
-	fd = open("supervise/ok", O_WRONLY|O_NDELAY);
+	fd = open_write("supervise/ok");
 	if (fd == -1) {
 		if (errno == ENODEV) {
 			*acts == 'x' ? ok("runsv not running")
@@ -235,7 +232,7 @@ static int svstatus_get(void)
 		return -1;
 	}
 	close(fd);
-	fd = open("supervise/status", O_RDONLY|O_NDELAY);
+	fd = open_read("supervise/status");
 	if (fd == -1) {
 		warn("can't open supervise/status");
 		return -1;
@@ -400,7 +397,7 @@ static int control(const char *a)
 	if (svstatus.want == *a)
 		return 0;
 */
-	fd = open("supervise/control", O_WRONLY|O_NDELAY);
+	fd = open_write("supervise/control");
 	if (fd == -1) {
 		if (errno != ENODEV)
 			warn("can't open supervise/control");
@@ -449,7 +446,7 @@ int sv_main(int argc UNUSED_PARAM, char **argv)
 
 	tnow = time(NULL) + 0x400000000000000aULL;
 	tstart = tnow;
-	curdir = open(".", O_RDONLY|O_NDELAY);
+	curdir = open_read(".");
 	if (curdir == -1)
 		fatal_cannot("open current directory");
 

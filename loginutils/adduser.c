@@ -5,7 +5,7 @@
  * Copyright (C) 1999 by Lineo, inc. and John Beppu
  * Copyright (C) 1999,2000,2001 by John Beppu <beppu@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
  */
 #include "libbb.h"
 
@@ -199,21 +199,7 @@ int adduser_main(int argc UNUSED_PARAM, char **argv)
 		/* set the owner and group so it is owned by the new user,
 		 * then fix up the permissions to 2755. Can't do it before
 		 * since chown will clear the setgid bit */
-		int mkdir_err = mkdir(pw.pw_dir, 0755);
-		if (mkdir_err == 0) {
-			/* New home. Copy /etc/skel to it */
-			const char *args[] = {
-				"chown", "-R",
-				xasprintf("%u:%u", (int)pw.pw_uid, (int)pw.pw_gid),
-				pw.pw_dir, NULL
-			};
-			/* Be silent on any errors (like: no /etc/skel) */
-			logmode = LOGMODE_NONE;
-			copy_file("/etc/skel", pw.pw_dir, FILEUTILS_RECUR);
-			logmode = LOGMODE_STDIO;
-			chown_main(4, (char**)args);
-		}
-		if ((mkdir_err != 0 && errno != EEXIST)
+		if ((mkdir(pw.pw_dir, 0755) != 0 && errno != EEXIST)
 		 || chown(pw.pw_dir, pw.pw_uid, pw.pw_gid) != 0
 		 || chmod(pw.pw_dir, 02755) != 0 /* set setgid bit on homedir */
 		) {
@@ -226,5 +212,5 @@ int adduser_main(int argc UNUSED_PARAM, char **argv)
 		passwd_wrapper(pw.pw_name);
 	}
 
-	return EXIT_SUCCESS;
+	return 0;
 }
