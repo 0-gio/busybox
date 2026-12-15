@@ -19,22 +19,24 @@
 /* This is a NOFORK applet. Be very careful! */
 
 int yes_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int yes_main(int argc UNUSED_PARAM, char **argv)
+int yes_main(int argc, char **argv)
 {
-	char **pp;
+	char **first_arg;
 
 	argv[0] = (char*)"y";
-	if (argv[1])
+	if (argc != 1) {
 		++argv;
+	}
 
+	first_arg = argv;
 	do {
-		pp = argv;
 		while (1) {
-			fputs(*pp, stdout);
-			if (!*++pp)
+			fputs(*argv, stdout);
+			if (!*++argv)
 				break;
 			putchar(' ');
 		}
+		argv = first_arg;
 	} while (putchar('\n') != EOF);
 
 	bb_perror_nomsg_and_die();

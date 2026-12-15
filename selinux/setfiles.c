@@ -99,7 +99,7 @@ enum {
 #define FLAG_R               (option_mask32 & OPT_R)
 
 
-static void qprintf(const char *fmt UNUSED_PARAM, ...)
+static void qprintf(const char *fmt, ...)
 {
 	/* quiet, do nothing */
 }
@@ -112,7 +112,7 @@ static void inc_err(void)
 	}
 }
 
-static void add_exclude(const char *directory)
+static void add_exclude(const char *const directory)
 {
 	struct stat sb;
 	size_t len;
@@ -286,7 +286,7 @@ static int restore(const char *file)
 			if (count == 0)
 				bb_putchar('\n');
 			bb_putchar('*');
-			fflush_all();
+			fflush(stdout);
 		}
 	}
 
@@ -347,7 +347,7 @@ static int restore(const char *file)
 		 * same.  For "-vv", emit everything. */
 		if (verbose > 1 || !user_only_changed) {
 			bb_info_msg("%s: reset %s context %s->%s",
-				applet_name, my_file, context ? context : "", newcon);
+				applet_name, my_file, context ?: "", newcon);
 		}
 	}
 
@@ -391,11 +391,8 @@ static int restore(const char *file)
  * This function is called by recursive_action on each file during
  * the directory traversal.
  */
-static int FAST_FUNC apply_spec(
-		const char *file,
-		struct stat *sb,
-		void *userData UNUSED_PARAM,
-		int depth UNUSED_PARAM)
+static int apply_spec(const char *file,
+		      struct stat *sb, void *userData, int depth)
 {
 	if (!follow_mounts) {
 		/* setfiles does not process across different mount points */
@@ -490,7 +487,7 @@ static int process_one(char *name)
 }
 
 int setfiles_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int setfiles_main(int argc UNUSED_PARAM, char **argv)
+int setfiles_main(int argc, char **argv)
 {
 	struct stat sb;
 	int rc, i = 0;
@@ -544,18 +541,17 @@ int setfiles_main(int argc UNUSED_PARAM, char **argv)
 			&exclude_dir, &input_filename, &out_filename, &verbose);
 	} else { /* setfiles */
 		flags = getopt32(argv, "de:f:ilnpqr:svo:FW"
-				IF_FEATURE_SETFILES_CHECK_OPTION("c:"),
+				USE_FEATURE_SETFILES_CHECK_OPTION("c:"),
 			&exclude_dir, &input_filename, &rootpath, &out_filename,
-				 IF_FEATURE_SETFILES_CHECK_OPTION(&policyfile,)
+				 USE_FEATURE_SETFILES_CHECK_OPTION(&policyfile,)
 			&verbose);
 	}
-	argv += optind;
 
 #if ENABLE_FEATURE_SETFILES_CHECK_OPTION
 	if ((applet_name[0] == 's') && (flags & OPT_c)) {
 		FILE *policystream;
 
-		policystream = xfopen_for_read(policyfile);
+		policystream = xfopen(policyfile, "r");
 		if (sepol_set_policydb_from_file(policystream) < 0) {
 			bb_error_msg_and_die("sepol_set_policydb_from_file on %s", policyfile);
 		}
@@ -576,7 +572,7 @@ int setfiles_main(int argc UNUSED_PARAM, char **argv)
 	if (flags & OPT_o) {
 		outfile = stdout;
 		if (NOT_LONE_CHAR(out_filename, '-')) {
-			outfile = xfopen_for_write(out_filename);
+			outfile = xfopen(out_filename, "w");
 		}
 	}
 	if (applet_name[0] == 'r') { /* restorecon */
@@ -596,20 +592,24 @@ int setfiles_main(int argc UNUSED_PARAM, char **argv)
 		   we can support either checking against the active policy or
 		   checking against a binary policy file. */
 		set_matchpathcon_canoncon(&canoncon);
-		if (!argv[0])
+		if (argc == 1)
 			bb_show_usage();
-		xstat(argv[0], &sb);
+		if (stat(argv[optind], &sb) < 0) {
+			bb_simple_perror_msg_and_die(argv[optind]);
+		}
 		if (!S_ISREG(sb.st_mode)) {
-			bb_error_msg_and_die("spec file %s is not a regular file", argv[0]);
+			bb_error_msg_and_die("spec file %s is not a regular file", argv[optind]);
 		}
 		/* Load the file contexts configuration and check it. */
-		rc = matchpathcon_init(argv[0]);
+		rc = matchpathcon_init(argv[optind]);
 		if (rc < 0) {
-			bb_simple_perror_msg_and_die(argv[0]);
+			bb_simple_perror_msg_and_die(argv[optind]);
 		}
+
+		optind++;
+
 		if (nerr)
-			exit(EXIT_FAILURE);
-		argv++;
+			exit(1);
 	}
 
 	if (input_filename) {
@@ -617,7 +617,7 @@ int setfiles_main(int argc UNUSED_PARAM, char **argv)
 		FILE *f = stdin;
 
 		if (NOT_LONE_CHAR(input_filename, '-'))
-			f = xfopen_for_read(input_filename);
+			f = xfopen(input_filename, "r");
 		while ((len = getline(&buf, &buf_len, f)) > 0) {
 			buf[len - 1] = '\0';
 			errors |= process_one(buf);
@@ -625,9 +625,9 @@ int setfiles_main(int argc UNUSED_PARAM, char **argv)
 		if (ENABLE_FEATURE_CLEAN_UP)
 			fclose_if_not_stdin(f);
 	} else {
-		if (!argv[0])
+		if (optind >= argc)
 			bb_show_usage();
-		for (i = 0; argv[i]; i++) {
+		for (i = optind; i < argc; i++) {
 			errors |= process_one(argv[i]);
 		}
 	}

@@ -41,7 +41,7 @@ char	**argv;
 		strprint(argv[i]);
 		printf(">\n");
 	}
-	exit(EXIT_SUCCESS);
+	exit(0);
 }
 
 void
