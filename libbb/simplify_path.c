@@ -4,9 +4,23 @@
  *
  * Copyright (C) 2001  Manuel Novoa III  <mjn3@codepoet.org>
  *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
  */
 
+#include <stdlib.h>
 #include "libbb.h"
 
 char *bb_simplify_path(const char *path)
@@ -14,9 +28,9 @@ char *bb_simplify_path(const char *path)
 	char *s, *start, *p;
 
 	if (path[0] == '/')
-		start = xstrdup(path);
+		start = bb_xstrdup(path);
 	else {
-		s = xrealloc_getcwd_or_warn(NULL);
+		s = xgetcwd(NULL);
 		start = concat_path_file(s, path);
 		free(s);
 	}
@@ -26,16 +40,13 @@ char *bb_simplify_path(const char *path)
 		if (*p == '/') {
 			if (*s == '/') {	/* skip duplicate (or initial) slash */
 				continue;
-			}
-			if (*s == '.') {
-				if (s[1] == '/' || !s[1]) {	/* remove extra '.' */
+			} else if (*s == '.') {
+				if (s[1] == '/' || s[1] == 0) {	/* remove extra '.' */
 					continue;
-				}
-				if ((s[1] == '.') && (s[2] == '/' || !s[2])) {
+				} else if ((s[1] == '.') && (s[2] == '/' || s[2] == 0)) {
 					++s;
 					if (p > start) {
-						while (*--p != '/')	/* omit previous dir */
-							continue;
+						while (*--p != '/');	/* omit previous dir */
 					}
 					continue;
 				}

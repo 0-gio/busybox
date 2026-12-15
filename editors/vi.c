@@ -1,9 +1,32 @@
-/* vi: set sw=4 ts=4: */
+/* vi: set sw=8 ts=8: */
 /*
  * tiny vi.c: A small 'vi' clone
  * Copyright (C) 2000, 2001 Sterling Huxley <sterling@europa.com>
  *
- * Licensed under the GPL v2 or later, see the file LICENSE in this tarball.
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ */
+
+static const char vi_Version[] =
+	"$Id: vi.c,v 1.38 2004/08/19 19:15:06 andersen Exp $";
+
+/*
+ * To compile for standalone use:
+ *	gcc -Wall -Os -s -DSTANDALONE -o vi vi.c
+ *	  or
+ *	gcc -Wall -Os -s -DSTANDALONE -DCONFIG_FEATURE_VI_CRASHME -o vi vi.c		# include testing features
+ *	strip vi
  */
 
 /*
@@ -13,6 +36,7 @@
  *	add magic to search	/foo.*bar
  *	add :help command
  *	:map macros
+ *	how about mode lines:   vi: set sw=8 ts=8:
  *	if mark[] values were line numbers rather than pointers
  *	   it would be easier to change the mark when add/delete lines
  *	More intelligence in refresh()
@@ -21,81 +45,115 @@
  *	An "ex" line oriented mode- maybe using "cmdedit"
  */
 
-#include "libbb.h"
+//----  Feature --------------  Bytes to implement
+#ifdef STANDALONE
+#define vi_main			main
+#define CONFIG_FEATURE_VI_COLON	// 4288
+#define CONFIG_FEATURE_VI_YANKMARK	// 1408
+#define CONFIG_FEATURE_VI_SEARCH	// 1088
+#define CONFIG_FEATURE_VI_USE_SIGNALS	// 1056
+#define CONFIG_FEATURE_VI_DOT_CMD	//  576
+#define CONFIG_FEATURE_VI_READONLY	//  128
+#define CONFIG_FEATURE_VI_SETOPTS	//  576
+#define CONFIG_FEATURE_VI_SET	//  224
+#define CONFIG_FEATURE_VI_WIN_RESIZE	//  256  WIN_RESIZE
+// To test editor using CRASHME:
+//    vi -C filename
+// To stop testing, wait until all to text[] is deleted, or
+//    Ctrl-Z and kill -9 %1
+// while in the editor Ctrl-T will toggle the crashme function on and off.
+//#define CONFIG_FEATURE_VI_CRASHME		// randomly pick commands to execute
+#endif							/* STANDALONE */
 
-#define ENABLE_FEATURE_VI_CRASHME 0
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <termios.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <setjmp.h>
+#include <regex.h>
+#include <ctype.h>
+#include <assert.h>
+#include <errno.h>
+#include <stdarg.h>
+#ifndef STANDALONE
+#include "busybox.h"
+#endif							/* STANDALONE */
 
-#if ENABLE_LOCALE_SUPPORT
+#ifdef CONFIG_LOCALE_SUPPORT
 #define Isprint(c) isprint((c))
 #else
-/* 0x9b is Meta-ESC */
-#define Isprint(c) ((unsigned char)(c) >= ' ' && (c) != 0x7f && (unsigned char)(c) != 0x9b)
+#define Isprint(c) ( (c) >= ' ' && (c) != 127 && (c) != ((unsigned char)'\233') )
 #endif
 
-enum {
-	MAX_LINELEN = CONFIG_FEATURE_VI_MAX_LEN,
-	MAX_SCR_COLS = CONFIG_FEATURE_VI_MAX_LEN,
-};
+#ifndef TRUE
+#define TRUE			((int)1)
+#define FALSE			((int)0)
+#endif							/* TRUE */
+#define MAX_SCR_COLS		BUFSIZ
 
 // Misc. non-Ascii keys that report an escape sequence
-#define VI_K_UP			(char)128	// cursor key Up
-#define VI_K_DOWN		(char)129	// cursor key Down
-#define VI_K_RIGHT		(char)130	// Cursor Key Right
-#define VI_K_LEFT		(char)131	// cursor key Left
-#define VI_K_HOME		(char)132	// Cursor Key Home
-#define VI_K_END		(char)133	// Cursor Key End
-#define VI_K_INSERT		(char)134	// Cursor Key Insert
-#define VI_K_PAGEUP		(char)135	// Cursor Key Page Up
-#define VI_K_PAGEDOWN		(char)136	// Cursor Key Page Down
-#define VI_K_FUN1		(char)137	// Function Key F1
-#define VI_K_FUN2		(char)138	// Function Key F2
-#define VI_K_FUN3		(char)139	// Function Key F3
-#define VI_K_FUN4		(char)140	// Function Key F4
-#define VI_K_FUN5		(char)141	// Function Key F5
-#define VI_K_FUN6		(char)142	// Function Key F6
-#define VI_K_FUN7		(char)143	// Function Key F7
-#define VI_K_FUN8		(char)144	// Function Key F8
-#define VI_K_FUN9		(char)145	// Function Key F9
-#define VI_K_FUN10		(char)146	// Function Key F10
-#define VI_K_FUN11		(char)147	// Function Key F11
-#define VI_K_FUN12		(char)148	// Function Key F12
+#define VI_K_UP			128	// cursor key Up
+#define VI_K_DOWN		129	// cursor key Down
+#define VI_K_RIGHT		130	// Cursor Key Right
+#define VI_K_LEFT		131	// cursor key Left
+#define VI_K_HOME		132	// Cursor Key Home
+#define VI_K_END		133	// Cursor Key End
+#define VI_K_INSERT		134	// Cursor Key Insert
+#define VI_K_PAGEUP		135	// Cursor Key Page Up
+#define VI_K_PAGEDOWN		136	// Cursor Key Page Down
+#define VI_K_FUN1		137	// Function Key F1
+#define VI_K_FUN2		138	// Function Key F2
+#define VI_K_FUN3		139	// Function Key F3
+#define VI_K_FUN4		140	// Function Key F4
+#define VI_K_FUN5		141	// Function Key F5
+#define VI_K_FUN6		142	// Function Key F6
+#define VI_K_FUN7		143	// Function Key F7
+#define VI_K_FUN8		144	// Function Key F8
+#define VI_K_FUN9		145	// Function Key F9
+#define VI_K_FUN10		146	// Function Key F10
+#define VI_K_FUN11		147	// Function Key F11
+#define VI_K_FUN12		148	// Function Key F12
 
 /* vt102 typical ESC sequence */
 /* terminal standout start/normal ESC sequence */
-static const char SOs[] ALIGN1 = "\033[7m";
-static const char SOn[] ALIGN1 = "\033[0m";
+static const char SOs[] = "\033[7m";
+static const char SOn[] = "\033[0m";
 /* terminal bell sequence */
-static const char bell[] ALIGN1 = "\007";
+static const char bell[] = "\007";
 /* Clear-end-of-line and Clear-end-of-screen ESC sequence */
-static const char Ceol[] ALIGN1 = "\033[0K";
-static const char Ceos[] ALIGN1 = "\033[0J";
+static const char Ceol[] = "\033[0K";
+static const char Ceos [] = "\033[0J";
 /* Cursor motion arbitrary destination ESC sequence */
-static const char CMrc[] ALIGN1 = "\033[%d;%dH";
+static const char CMrc[] = "\033[%d;%dH";
 /* Cursor motion up and down ESC sequence */
-static const char CMup[] ALIGN1 = "\033[A";
-static const char CMdown[] ALIGN1 = "\n";
+static const char CMup[] = "\033[A";
+static const char CMdown[] = "\n";
 
 
-enum {
-	YANKONLY = FALSE,
-	YANKDEL = TRUE,
-	FORWARD = 1,	// code depends on "1"  for array index
-	BACK = -1,	// code depends on "-1" for array index
-	LIMITED = 0,	// how much of text[] in char_search
-	FULL = 1,	// how much of text[] in char_search
+static const int YANKONLY = FALSE;
+static const int YANKDEL = TRUE;
+static const int FORWARD = 1;	// code depends on "1"  for array index
+static const int BACK = -1;	// code depends on "-1" for array index
+static const int LIMITED = 0;	// how much of text[] in char_search
+static const int FULL = 1;	// how much of text[] in char_search
 
-	S_BEFORE_WS = 1,	// used in skip_thing() for moving "dot"
-	S_TO_WS = 2,		// used in skip_thing() for moving "dot"
-	S_OVER_WS = 3,		// used in skip_thing() for moving "dot"
-	S_END_PUNCT = 4,	// used in skip_thing() for moving "dot"
-	S_END_ALNUM = 5,	// used in skip_thing() for moving "dot"
-};
+static const int S_BEFORE_WS = 1;	// used in skip_thing() for moving "dot"
+static const int S_TO_WS = 2;		// used in skip_thing() for moving "dot"
+static const int S_OVER_WS = 3;		// used in skip_thing() for moving "dot"
+static const int S_END_PUNCT = 4;	// used in skip_thing() for moving "dot"
+static const int S_END_ALNUM = 5;	// used in skip_thing() for moving "dot"
 
-/* vi.c expects chars to be unsigned. */
-/* busybox build system provides that, but it's better */
-/* to audit and fix the source */
+typedef unsigned char Byte;
 
-static smallint vi_setops;
+static int vi_setops;
 #define VI_AUTOINDENT 1
 #define VI_SHOWMATCH  2
 #define VI_IGNORECASE 4
@@ -107,113 +165,72 @@ static smallint vi_setops;
 #define err_method (vi_setops & VI_ERR_METHOD)
 
 
-static smallint editing;        // >0 while we are editing a file
-                                // [code audit says "can be 0 or 1 only"]
-static smallint cmd_mode;       // 0=command  1=insert 2=replace
-static smallint file_modified;  // buffer contents changed
-static smallint last_file_modified = -1;
-static int fn_start;            // index of first cmd line file name
-static int save_argc;           // how many file names on cmd line
-static int cmdcnt;              // repetition count
-static int rows, columns;       // the terminal screen is this size
-static int crow, ccol, offset;  // cursor is on Crow x Ccol with Horz Ofset
-static char *status_buffer;     // mesages to the user
-#define STATUS_BUFFER_LEN  200
-static int have_status_msg;     // is default edit status needed?
-                                // [don't make smallint!]
-static int last_status_cksum;   // hash of current status line
-static char *current_filename;               // current file name
-//static char *text, *end;        // pointers to the user data in memory
-static char *screen;            // pointer to the virtual screen buffer
-static int screensize;          //            and its size
-static char *screenbegin;       // index into text[], of top line on the screen
-//static char *dot;               // where all the action takes place
+static int editing;		// >0 while we are editing a file
+static int cmd_mode;		// 0=command  1=insert
+static int file_modified;	// buffer contents changed
+static int fn_start;		// index of first cmd line file name
+static int save_argc;		// how many file names on cmd line
+static int cmdcnt;		// repetition count
+static fd_set rfds;		// use select() for small sleeps
+static struct timeval tv;	// use select() for small sleeps
+static int rows, columns;	// the terminal screen is this size
+static int crow, ccol, offset;	// cursor is on Crow x Ccol with Horz Ofset
+static Byte *status_buffer;	// mesages to the user
+static Byte *cfn;		// previous, current, and next file name
+static Byte *text, *end, *textend;	// pointers to the user data in memory
+static Byte *screen;		// pointer to the virtual screen buffer
+static int screensize;		//            and its size
+static Byte *screenbegin;	// index into text[], of top line on the screen
+static Byte *dot;		// where all the action takes place
 static int tabstop;
-static char erase_char;         // the users erase character
-static char last_input_char;    // last char read from user
-static char last_forward_char;  // last char searched for with 'f'
+static struct termios term_orig, term_vi;	// remember what the cooked mode was
+static Byte erase_char;         // the users erase character
+static Byte last_input_char;    // last char read from user
+static Byte last_forward_char;  // last char searched for with 'f'
 
-#if ENABLE_FEATURE_VI_READONLY
-//static smallint vi_readonly, readonly;
-static smallint readonly_mode = 0;
-#define SET_READONLY_FILE(flags)        ((flags) |= 0x01)
-#define SET_READONLY_MODE(flags)        ((flags) |= 0x02)
-#define UNSET_READONLY_FILE(flags)      ((flags) &= 0xfe)
-#else
-#define readonly_mode 0
-#define SET_READONLY_FILE(flags)
-#define SET_READONLY_MODE(flags)
-#define UNSET_READONLY_FILE(flags)
-#endif
-
-#if ENABLE_FEATURE_VI_DOT_CMD
-static smallint adding2q;		// are we currently adding user input to q
-static char *last_modifying_cmd;	// last modifying cmd for "."
-static char *ioq, *ioq_start;           // pointer to string for get_one_char to "read"
-#endif
-#if ENABLE_FEATURE_VI_OPTIMIZE_CURSOR
+#ifdef CONFIG_FEATURE_VI_OPTIMIZE_CURSOR
 static int last_row;		// where the cursor was last moved to
-#endif
-#if ENABLE_FEATURE_VI_USE_SIGNALS || ENABLE_FEATURE_VI_CRASHME
+#endif							/* CONFIG_FEATURE_VI_OPTIMIZE_CURSOR */
+#ifdef CONFIG_FEATURE_VI_USE_SIGNALS
+static jmp_buf restart;		// catch_sig()
+#endif							/* CONFIG_FEATURE_VI_USE_SIGNALS */
+#if defined(CONFIG_FEATURE_VI_USE_SIGNALS) || defined(CONFIG_FEATURE_VI_CRASHME)
 static int my_pid;
 #endif
-#if ENABLE_FEATURE_VI_DOT_CMD || ENABLE_FEATURE_VI_YANKMARK
-static char *modifying_cmds;            // cmds that modify text[]
-#endif
-#if ENABLE_FEATURE_VI_SEARCH
-static char *last_search_pattern;	// last pattern from a '/' or '?' search
-#endif
+#ifdef CONFIG_FEATURE_VI_DOT_CMD
+static int adding2q;		// are we currently adding user input to q
+static Byte *last_modifying_cmd;	// last modifying cmd for "."
+static Byte *ioq, *ioq_start;	// pointer to string for get_one_char to "read"
+#endif							/* CONFIG_FEATURE_VI_DOT_CMD */
+#if	defined(CONFIG_FEATURE_VI_DOT_CMD) || defined(CONFIG_FEATURE_VI_YANKMARK)
+static Byte *modifying_cmds;	// cmds that modify text[]
+#endif							/* CONFIG_FEATURE_VI_DOT_CMD || CONFIG_FEATURE_VI_YANKMARK */
+#ifdef CONFIG_FEATURE_VI_READONLY
+static int vi_readonly, readonly;
+#endif							/* CONFIG_FEATURE_VI_READONLY */
+#ifdef CONFIG_FEATURE_VI_YANKMARK
+static Byte *reg[28];		// named register a-z, "D", and "U" 0-25,26,27
+static int YDreg, Ureg;		// default delete register and orig line for "U"
+static Byte *mark[28];		// user marks points somewhere in text[]-  a-z and previous context ''
+static Byte *context_start, *context_end;
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
+#ifdef CONFIG_FEATURE_VI_SEARCH
+static Byte *last_search_pattern;	// last pattern from a '/' or '?' search
+#endif							/* CONFIG_FEATURE_VI_SEARCH */
 
-/* Moving biggest data to malloced space... */
-struct globals {
-	/* many references - keep near the top of globals */
-	char *text, *end;       // pointers to the user data in memory
-	int text_size;		// size of the allocated buffer
-	char *dot;              // where all the action takes place
-#if ENABLE_FEATURE_VI_YANKMARK
-	char *reg[28];          // named register a-z, "D", and "U" 0-25,26,27
-	int YDreg, Ureg;        // default delete register and orig line for "U"
-	char *mark[28];         // user marks points somewhere in text[]-  a-z and previous context ''
-	char *context_start, *context_end;
-#endif
-	/* a few references only */
-#if ENABLE_FEATURE_VI_USE_SIGNALS
-	jmp_buf restart;		// catch_sig()
-#endif
-	struct termios term_orig, term_vi;	// remember what the cooked mode was
-#if ENABLE_FEATURE_VI_COLON
-	char *initial_cmds[3];  // currently 2 entries, NULL terminated
-#endif
-};
-#define G (*ptr_to_globals)
-#define text           (G.text          )
-#define text_size      (G.text_size     )
-#define end            (G.end           )
-#define dot            (G.dot           )
-#define reg            (G.reg           )
-#define YDreg          (G.YDreg         )
-#define Ureg           (G.Ureg          )
-#define mark           (G.mark          )
-#define context_start  (G.context_start )
-#define context_end    (G.context_end   )
-#define restart        (G.restart       )
-#define term_orig      (G.term_orig     )
-#define term_vi        (G.term_vi       )
-#define initial_cmds   (G.initial_cmds  )
 
-static int init_text_buffer(char *); // init from file or create new
-static void edit_file(char *);	// edit one file
-static void do_cmd(char);	// execute a command
-static int next_tabstop(int);
-static void sync_cursor(char *, int *, int *);	// synchronize the screen cursor to dot
-static char *begin_line(char *);	// return pointer to cur line B-o-l
-static char *end_line(char *);	// return pointer to cur line E-o-l
-static char *prev_line(char *);	// return pointer to prev line B-o-l
-static char *next_line(char *);	// return pointer to next line B-o-l
-static char *end_screen(void);	// get pointer to last char on screen
-static int count_lines(char *, char *);	// count line from start to stop
-static char *find_line(int);	// find begining of line #li
-static char *move_to_col(char *, int);	// move "p" to column l
+static void edit_file(Byte *);	// edit one file
+static void do_cmd(Byte);	// execute a command
+static void sync_cursor(Byte *, int *, int *);	// synchronize the screen cursor to dot
+static Byte *begin_line(Byte *);	// return pointer to cur line B-o-l
+static Byte *end_line(Byte *);	// return pointer to cur line E-o-l
+static Byte *prev_line(Byte *);	// return pointer to prev line B-o-l
+static Byte *next_line(Byte *);	// return pointer to next line B-o-l
+static Byte *end_screen(void);	// get pointer to last char on screen
+static int count_lines(Byte *, Byte *);	// count line from start to stop
+static Byte *find_line(int);	// find begining of line #li
+static Byte *move_to_col(Byte *, int);	// move "p" to column l
+static int isblnk(Byte);	// is the char a blank or tab
 static void dot_left(void);	// move dot left- dont leave line
 static void dot_right(void);	// move dot right- dont leave line
 static void dot_begin(void);	// move dot to B-o-l
@@ -223,31 +240,27 @@ static void dot_prev(void);	// move dot to prev line B-o-l
 static void dot_scroll(int, int);	// move the screen up or down
 static void dot_skip_over_ws(void);	// move dot pat WS
 static void dot_delete(void);	// delete the char at 'dot'
-static char *bound_dot(char *);	// make sure  text[0] <= P < "end"
-static char *new_screen(int, int);	// malloc virtual screen memory
-static char *char_insert(char *, char);	// insert the char c at 'p'
-static char *stupid_insert(char *, char);	// stupidly insert the char c at 'p'
-static char find_range(char **, char **, char);	// return pointers for an object
-static int st_test(char *, int, int, char *);	// helper for skip_thing()
-static char *skip_thing(char *, int, int, int);	// skip some object
-static char *find_pair(char *, char);	// find matching pair ()  []  {}
-static char *text_hole_delete(char *, char *);	// at "p", delete a 'size' byte hole
-static char *text_hole_make(char *, int);	// at "p", make a 'size' byte hole
-static char *yank_delete(char *, char *, int, int);	// yank text[] into register then delete
+static Byte *bound_dot(Byte *);	// make sure  text[0] <= P < "end"
+static Byte *new_screen(int, int);	// malloc virtual screen memory
+static Byte *new_text(int);	// malloc memory for text[] buffer
+static Byte *char_insert(Byte *, Byte);	// insert the char c at 'p'
+static Byte *stupid_insert(Byte *, Byte);	// stupidly insert the char c at 'p'
+static Byte find_range(Byte **, Byte **, Byte);	// return pointers for an object
+static int st_test(Byte *, int, int, Byte *);	// helper for skip_thing()
+static Byte *skip_thing(Byte *, int, int, int);	// skip some object
+static Byte *find_pair(Byte *, Byte);	// find matching pair ()  []  {}
+static Byte *text_hole_delete(Byte *, Byte *);	// at "p", delete a 'size' byte hole
+static Byte *text_hole_make(Byte *, int);	// at "p", make a 'size' byte hole
+static Byte *yank_delete(Byte *, Byte *, int, int);	// yank text[] into register then delete
 static void show_help(void);	// display some help info
 static void rawmode(void);	// set "raw" mode on tty
 static void cookmode(void);	// return to "cooked" mode on tty
-// sleep for 'h' 1/100 seconds, return 1/0 if stdin is (ready for read)/(not ready)
-static int mysleep(int);
-static char readit(void);	// read (maybe cursor) key from stdin
-static char get_one_char(void);	// read 1 char from stdin
-static int file_size(const char *);   // what is the byte size of "fn"
-#if ENABLE_FEATURE_VI_READONLY
-static int file_insert(const char *, char *, int);
-#else
-static int file_insert(const char *, char *);
-#endif
-static int file_write(char *, char *, char *);
+static int mysleep(int);	// sleep for 'h' 1/100 seconds
+static Byte readit(void);	// read (maybe cursor) key from stdin
+static Byte get_one_char(void);	// read 1 char from stdin
+static int file_size(const Byte *);   // what is the byte size of "fn"
+static int file_insert(Byte *, Byte *, int);
+static int file_write(Byte *, Byte *, Byte *);
 static void place_cursor(int, int, int);
 static void screen_erase(void);
 static void clear_to_eol(void);
@@ -258,52 +271,56 @@ static void flash(int);		// flash the terminal screen
 static void show_status_line(void);	// put a message on the bottom line
 static void psb(const char *, ...);     // Print Status Buf
 static void psbs(const char *, ...);    // Print Status Buf in standout mode
-static void ni(const char *);		// display messages
-static int format_edit_status(void);	// format file status on status line
+static void ni(Byte *);		// display messages
+static void edit_status(void);	// show file status on status line
 static void redraw(int);	// force a full screen refresh
-static void format_line(char*, char*, int);
+static void format_line(Byte*, Byte*, int);
 static void refresh(int);	// update the terminal from screen[]
 
 static void Indicate_Error(void);       // use flash or beep to indicate error
 #define indicate_error(c) Indicate_Error()
-static void Hit_Return(void);
 
-#if ENABLE_FEATURE_VI_SEARCH
-static char *char_search(char *, const char *, int, int);	// search for pattern starting at p
-static int mycmp(const char *, const char *, int);	// string cmp based in "ignorecase"
-#endif
-#if ENABLE_FEATURE_VI_COLON
-static char *get_one_address(char *, int *);	// get colon addr, if present
-static char *get_address(char *, int *, int *);	// get two colon addrs, if present
-static void colon(char *);	// execute the "colon" mode cmds
-#endif
-#if ENABLE_FEATURE_VI_USE_SIGNALS
+#ifdef CONFIG_FEATURE_VI_SEARCH
+static Byte *char_search(Byte *, Byte *, int, int);	// search for pattern starting at p
+static int mycmp(Byte *, Byte *, int);	// string cmp based in "ignorecase"
+#endif							/* CONFIG_FEATURE_VI_SEARCH */
+#ifdef CONFIG_FEATURE_VI_COLON
+static void Hit_Return(void);
+static Byte *get_one_address(Byte *, int *);	// get colon addr, if present
+static Byte *get_address(Byte *, int *, int *);	// get two colon addrs, if present
+static void colon(Byte *);	// execute the "colon" mode cmds
+#endif							/* CONFIG_FEATURE_VI_COLON */
+#ifdef CONFIG_FEATURE_VI_USE_SIGNALS
 static void winch_sig(int);	// catch window size changes
 static void suspend_sig(int);	// catch ctrl-Z
 static void catch_sig(int);     // catch ctrl-C and alarm time-outs
-#endif
-#if ENABLE_FEATURE_VI_DOT_CMD
-static void start_new_cmd_q(char);	// new queue for command
+static void core_sig(int);	// catch a core dump signal
+#endif							/* CONFIG_FEATURE_VI_USE_SIGNALS */
+#ifdef CONFIG_FEATURE_VI_DOT_CMD
+static void start_new_cmd_q(Byte);	// new queue for command
 static void end_cmd_q(void);	// stop saving input chars
-#else
-#define end_cmd_q() ((void)0)
-#endif
-#if ENABLE_FEATURE_VI_SETOPTS
-static void showmatching(char *);	// show the matching pair ()  []  {}
-#endif
-#if ENABLE_FEATURE_VI_YANKMARK || (ENABLE_FEATURE_VI_COLON && ENABLE_FEATURE_VI_SEARCH) || ENABLE_FEATURE_VI_CRASHME
-static char *string_insert(char *, char *);	// insert the string at 'p'
-#endif
-#if ENABLE_FEATURE_VI_YANKMARK
-static char *text_yank(char *, char *, int);	// save copy of "p" into a register
-static char what_reg(void);		// what is letter of current YDreg
-static void check_context(char);	// remember context for '' command
-#endif
-#if ENABLE_FEATURE_VI_CRASHME
+#else							/* CONFIG_FEATURE_VI_DOT_CMD */
+#define end_cmd_q()
+#endif							/* CONFIG_FEATURE_VI_DOT_CMD */
+#ifdef CONFIG_FEATURE_VI_WIN_RESIZE
+static void window_size_get(int);	// find out what size the window is
+#endif							/* CONFIG_FEATURE_VI_WIN_RESIZE */
+#ifdef CONFIG_FEATURE_VI_SETOPTS
+static void showmatching(Byte *);	// show the matching pair ()  []  {}
+#endif							/* CONFIG_FEATURE_VI_SETOPTS */
+#if defined(CONFIG_FEATURE_VI_YANKMARK) || defined(CONFIG_FEATURE_VI_COLON) || defined(CONFIG_FEATURE_VI_CRASHME)
+static Byte *string_insert(Byte *, Byte *);	// insert the string at 'p'
+#endif							/* CONFIG_FEATURE_VI_YANKMARK || CONFIG_FEATURE_VI_COLON || CONFIG_FEATURE_VI_CRASHME */
+#ifdef CONFIG_FEATURE_VI_YANKMARK
+static Byte *text_yank(Byte *, Byte *, int);	// save copy of "p" into a register
+static Byte what_reg(void);		// what is letter of current YDreg
+static void check_context(Byte);	// remember context for '' command
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
+#ifdef CONFIG_FEATURE_VI_CRASHME
 static void crash_dummy();
 static void crash_test();
 static int crashme = 0;
-#endif
+#endif							/* CONFIG_FEATURE_VI_CRASHME */
 
 
 static void write1(const char *out)
@@ -311,73 +328,61 @@ static void write1(const char *out)
 	fputs(out, stdout);
 }
 
-int vi_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int vi_main(int argc, char **argv)
+extern int vi_main(int argc, char **argv)
 {
 	int c;
-	RESERVE_CONFIG_BUFFER(STATUS_BUFFER, STATUS_BUFFER_LEN);
+	RESERVE_CONFIG_BUFFER(STATUS_BUFFER, 200);
 
-#if ENABLE_FEATURE_VI_USE_SIGNALS || ENABLE_FEATURE_VI_CRASHME
+#ifdef CONFIG_FEATURE_VI_YANKMARK
+	int i;
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
+#if defined(CONFIG_FEATURE_VI_USE_SIGNALS) || defined(CONFIG_FEATURE_VI_CRASHME)
 	my_pid = getpid();
 #endif
-
-	PTR_TO_GLOBALS = xzalloc(sizeof(G));
-
-#if ENABLE_FEATURE_VI_CRASHME
-	srand((long) my_pid);
-#endif
+#ifdef CONFIG_FEATURE_VI_CRASHME
+	(void) srand((long) my_pid);
+#endif							/* CONFIG_FEATURE_VI_CRASHME */
 
 	status_buffer = STATUS_BUFFER;
-	last_status_cksum = 0;
-	text = NULL;
+	*status_buffer = '\0';	// clear status buffer
 
-#ifdef NO_SUCH_APPLET_YET
-	/* If we aren't "vi", we are "view" */
-	if (ENABLE_FEATURE_VI_READONLY && applet_name[2]) {
-		SET_READONLY_MODE(readonly_mode);
+#ifdef CONFIG_FEATURE_VI_READONLY
+	vi_readonly = readonly = FALSE;
+	if (strncmp(argv[0], "view", 4) == 0) {
+		readonly = TRUE;
+		vi_readonly = TRUE;
 	}
-#endif
+#endif							/* CONFIG_FEATURE_VI_READONLY */
+	vi_setops = VI_AUTOINDENT | VI_SHOWMATCH | VI_IGNORECASE | VI_ERR_METHOD;
+#ifdef CONFIG_FEATURE_VI_YANKMARK
+	for (i = 0; i < 28; i++) {
+		reg[i] = 0;
+	}					// init the yank regs
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
+#if defined(CONFIG_FEATURE_VI_DOT_CMD) || defined(CONFIG_FEATURE_VI_YANKMARK)
+	modifying_cmds = (Byte *) "aAcCdDiIJoOpPrRsxX<>~";	// cmds modifying text[]
+#endif							/* CONFIG_FEATURE_VI_DOT_CMD */
 
-	vi_setops = VI_AUTOINDENT | VI_SHOWMATCH | VI_IGNORECASE;
-#if ENABLE_FEATURE_VI_YANKMARK
-	memset(reg, 0, sizeof(reg)); // init the yank regs
-#endif
-#if ENABLE_FEATURE_VI_DOT_CMD || ENABLE_FEATURE_VI_YANKMARK
-	modifying_cmds = (char *) "aAcCdDiIJoOpPrRsxX<>~";	// cmds modifying text[]
-#endif
-
-	//  1-  process $HOME/.exrc file (not inplemented yet)
+	//  1-  process $HOME/.exrc file
 	//  2-  process EXINIT variable from environment
 	//  3-  process command line args
-#if ENABLE_FEATURE_VI_COLON
-	{
-		char *p = getenv("EXINIT");
-		if (p && *p)
-			initial_cmds[0] = xstrdup(p);
-	}
-#endif
-	while ((c = getopt(argc, argv, "hCR" USE_FEATURE_VI_COLON("c:"))) != -1) {
+	while ((c = getopt(argc, argv, "hCR")) != -1) {
 		switch (c) {
-#if ENABLE_FEATURE_VI_CRASHME
+#ifdef CONFIG_FEATURE_VI_CRASHME
 		case 'C':
 			crashme = 1;
 			break;
-#endif
-#if ENABLE_FEATURE_VI_READONLY
+#endif							/* CONFIG_FEATURE_VI_CRASHME */
+#ifdef CONFIG_FEATURE_VI_READONLY
 		case 'R':		// Read-only flag
-			SET_READONLY_MODE(readonly_mode);
+			readonly = TRUE;
+			vi_readonly = TRUE;
 			break;
-#endif
+#endif							/* CONFIG_FEATURE_VI_READONLY */
 			//case 'r':	// recover flag-  ignore- we don't use tmp file
 			//case 'x':	// encryption flag- ignore
 			//case 'c':	// execute command first
-#if ENABLE_FEATURE_VI_COLON
-		case 'c':		// cmd line vi command
-			if (*optarg)
-				initial_cmds[initial_cmds[0] != 0] = xstrdup(optarg);
-			break;
 			//case 'h':	// help -- just use default
-#endif
 		default:
 			show_help();
 			return 1;
@@ -391,158 +396,149 @@ int vi_main(int argc, char **argv)
 
 	//----- This is the main file handling loop --------------
 	if (optind >= argc) {
+		editing = 1;	// 0= exit,  1= one file,  2= multiple files
 		edit_file(0);
 	} else {
 		for (; optind < argc; optind++) {
-			edit_file(argv[optind]);
+			editing = 1;	// 0=exit, 1=one file, 2+ =many files
+			free(cfn);
+			cfn = (Byte *) bb_xstrdup(argv[optind]);
+			edit_file(cfn);
 		}
 	}
 	//-----------------------------------------------------------
 
-	return 0;
+	return (0);
 }
 
-/* read text from file or create an empty buf */
-/* will also update current_filename */
-static int init_text_buffer(char *fn)
+#ifdef CONFIG_FEATURE_VI_WIN_RESIZE
+//----- See what the window size currently is --------------------
+static inline void window_size_get(int fd)
 {
-	int rc;
-	int size = file_size(fn);	// file size. -1 means does not exist.
-
-	/* allocate/reallocate text buffer */
-	free(text);
-	text_size = size * 2;
-	if (text_size < 10240)
-		text_size = 10240;	// have a minimum size for new files
-	screenbegin = dot = end = text = xzalloc(text_size);
-
-	if (fn != current_filename) {
-		free(current_filename);
-		current_filename = xstrdup(fn);
-	}
-	if (size < 0) {
-		// file dont exist. Start empty buf with dummy line
-		char_insert(text, '\n');
-		rc = 0;
-	} else {
-		rc = file_insert(fn, text
-			USE_FEATURE_VI_READONLY(, 1));
-	}
-	file_modified = 0;
-	last_file_modified = -1;
-#if ENABLE_FEATURE_VI_YANKMARK
-	/* init the marks. */
-	memset(mark, 0, sizeof(mark));
-#endif
-	return rc;
+	get_terminal_width_height(fd, &columns, &rows);
 }
+#endif							/* CONFIG_FEATURE_VI_WIN_RESIZE */
 
-static void edit_file(char * fn)
+static void edit_file(Byte * fn)
 {
-	char c;
-	int size;
+	Byte c;
+	int cnt, size, ch;
 
-#if ENABLE_FEATURE_VI_USE_SIGNALS
+#ifdef CONFIG_FEATURE_VI_USE_SIGNALS
 	int sig;
-#endif
-#if ENABLE_FEATURE_VI_YANKMARK
-	static char *cur_line;
-#endif
+#endif							/* CONFIG_FEATURE_VI_USE_SIGNALS */
+#ifdef CONFIG_FEATURE_VI_YANKMARK
+	static Byte *cur_line;
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
 
-	editing = 1;	// 0= exit,  1= one file, 2= multiple files
 	rawmode();
 	rows = 24;
 	columns = 80;
-	size = 0;
-	if (ENABLE_FEATURE_VI_WIN_RESIZE)
-		get_terminal_width_height(0, &columns, &rows);
+	ch= -1;
+#ifdef CONFIG_FEATURE_VI_WIN_RESIZE
+	window_size_get(0);
+#endif							/* CONFIG_FEATURE_VI_WIN_RESIZE */
 	new_screen(rows, columns);	// get memory for virtual screen
-	init_text_buffer(fn);
 
-#if ENABLE_FEATURE_VI_YANKMARK
+	cnt = file_size(fn);	// file size
+	size = 2 * cnt;		// 200% of file size
+	new_text(size);		// get a text[] buffer
+	screenbegin = dot = end = text;
+	if (fn != 0) {
+		ch= file_insert(fn, text, cnt);
+	}
+	if (ch < 1) {
+		(void) char_insert(text, '\n');	// start empty buf with dummy line
+	}
+	file_modified = FALSE;
+#ifdef CONFIG_FEATURE_VI_YANKMARK
 	YDreg = 26;			// default Yank/Delete reg
 	Ureg = 27;			// hold orig line for "U" cmd
+	for (cnt = 0; cnt < 28; cnt++) {
+		mark[cnt] = 0;
+	}					// init the marks
 	mark[26] = mark[27] = text;	// init "previous context"
-#endif
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
 
 	last_forward_char = last_input_char = '\0';
 	crow = 0;
 	ccol = 0;
 
-#if ENABLE_FEATURE_VI_USE_SIGNALS
+#ifdef CONFIG_FEATURE_VI_USE_SIGNALS
 	catch_sig(0);
+	core_sig(0);
 	signal(SIGWINCH, winch_sig);
 	signal(SIGTSTP, suspend_sig);
 	sig = setjmp(restart);
 	if (sig != 0) {
+		const char *msg = "";
+
+		if (sig == SIGWINCH)
+			msg = "(window resize)";
+		if (sig == SIGHUP)
+			msg = "(hangup)";
+		if (sig == SIGINT)
+			msg = "(interrupt)";
+		if (sig == SIGTERM)
+			msg = "(terminate)";
+		if (sig == SIGBUS)
+			msg = "(bus error)";
+		if (sig == SIGSEGV)
+			msg = "(I tried to touch invalid memory)";
+		if (sig == SIGALRM)
+			msg = "(alarm)";
+
+		psbs("-- caught signal %d %s--", sig, msg);
 		screenbegin = dot = text;
 	}
-#endif
+#endif							/* CONFIG_FEATURE_VI_USE_SIGNALS */
 
+	editing = 1;
 	cmd_mode = 0;		// 0=command  1=insert  2='R'eplace
 	cmdcnt = 0;
 	tabstop = 8;
 	offset = 0;			// no horizontal offset
 	c = '\0';
-#if ENABLE_FEATURE_VI_DOT_CMD
+#ifdef CONFIG_FEATURE_VI_DOT_CMD
 	free(last_modifying_cmd);
 	free(ioq_start);
-	ioq = ioq_start = last_modifying_cmd = NULL;
+	ioq = ioq_start = last_modifying_cmd = 0;
 	adding2q = 0;
-#endif
+#endif							/* CONFIG_FEATURE_VI_DOT_CMD */
 	redraw(FALSE);			// dont force every col re-draw
+	edit_status();
+	show_status_line();
 
-#if ENABLE_FEATURE_VI_COLON
-	{
-		char *p, *q;
-		int n = 0;
-
-		while ((p = initial_cmds[n])) {
-			do {
-				q = p;
-				p = strchr(q,'\n');
-				if (p)
-					while (*p == '\n')
-						*p++ = '\0';
-				if (*q)
-					colon(q);
-			} while (p);
-			free(initial_cmds[n]);
-			initial_cmds[n] = NULL;
-			n++;
-		}
-	}
-#endif
 	//------This is the main Vi cmd handling loop -----------------------
 	while (editing > 0) {
-#if ENABLE_FEATURE_VI_CRASHME
+#ifdef CONFIG_FEATURE_VI_CRASHME
 		if (crashme > 0) {
 			if ((end - text) > 1) {
 				crash_dummy();	// generate a random command
 			} else {
 				crashme = 0;
-				dot = string_insert(text, "\n\n#####  Ran out of text to work on.  #####\n\n"); // insert the string
+				dot =
+					string_insert(text, (Byte *) "\n\n#####  Ran out of text to work on.  #####\n\n");	// insert the string
 				refresh(FALSE);
 			}
 		}
-#endif
+#endif							/* CONFIG_FEATURE_VI_CRASHME */
 		last_input_char = c = get_one_char();	// get a cmd from user
-#if ENABLE_FEATURE_VI_YANKMARK
+#ifdef CONFIG_FEATURE_VI_YANKMARK
 		// save a copy of the current line- for the 'U" command
 		if (begin_line(dot) != cur_line) {
 			cur_line = begin_line(dot);
 			text_yank(begin_line(dot), end_line(dot), Ureg);
 		}
-#endif
-#if ENABLE_FEATURE_VI_DOT_CMD
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
+#ifdef CONFIG_FEATURE_VI_DOT_CMD
 		// These are commands that change text[].
 		// Remember the input for the "." command
 		if (!adding2q && ioq_start == 0
-		 && strchr(modifying_cmds, c)
-		) {
+			&& strchr((char *) modifying_cmds, c) != NULL) {
 			start_new_cmd_q(c);
 		}
-#endif
+#endif							/* CONFIG_FEATURE_VI_DOT_CMD */
 		do_cmd(c);		// execute the user command
 		//
 		// poll to see if there is input already waiting. if we are
@@ -553,10 +549,10 @@ static void edit_file(char * fn)
 			refresh(FALSE);
 			show_status_line();
 		}
-#if ENABLE_FEATURE_VI_CRASHME
+#ifdef CONFIG_FEATURE_VI_CRASHME
 		if (crashme > 0)
 			crash_test();	// test editor variables
-#endif
+#endif							/* CONFIG_FEATURE_VI_CRASHME */
 	}
 	//-------------------------------------------------------------------
 
@@ -566,25 +562,25 @@ static void edit_file(char * fn)
 }
 
 //----- The Colon commands -------------------------------------
-#if ENABLE_FEATURE_VI_COLON
-static char *get_one_address(char * p, int *addr)	// get colon addr, if present
+#ifdef CONFIG_FEATURE_VI_COLON
+static Byte *get_one_address(Byte * p, int *addr)	// get colon addr, if present
 {
 	int st;
-	char *q;
+	Byte *q;
 
-#if ENABLE_FEATURE_VI_YANKMARK
-	char c;
-#endif
-#if ENABLE_FEATURE_VI_SEARCH
-	char *pat, buf[MAX_LINELEN];
-#endif
+#ifdef CONFIG_FEATURE_VI_YANKMARK
+	Byte c;
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
+#ifdef CONFIG_FEATURE_VI_SEARCH
+	Byte *pat, buf[BUFSIZ];
+#endif							/* CONFIG_FEATURE_VI_SEARCH */
 
 	*addr = -1;			// assume no addr
 	if (*p == '.') {	// the current line
 		p++;
 		q = begin_line(dot);
 		*addr = count_lines(text, q);
-#if ENABLE_FEATURE_VI_YANKMARK
+#ifdef CONFIG_FEATURE_VI_YANKMARK
 	} else if (*p == '\'') {	// is this a mark addr
 		p++;
 		c = tolower(*p);
@@ -592,13 +588,13 @@ static char *get_one_address(char * p, int *addr)	// get colon addr, if present
 		if (c >= 'a' && c <= 'z') {
 			// we have a mark
 			c = c - 'a';
-			q = mark[(unsigned char) c];
+			q = mark[(int) c];
 			if (q != NULL) {	// is mark valid
 				*addr = count_lines(text, q);	// count lines
 			}
 		}
-#endif
-#if ENABLE_FEATURE_VI_SEARCH
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
+#ifdef CONFIG_FEATURE_VI_SEARCH
 	} else if (*p == '/') {	// a search pattern
 		q = buf;
 		for (p++; *p; p++) {
@@ -607,7 +603,7 @@ static char *get_one_address(char * p, int *addr)	// get colon addr, if present
 			*q++ = *p;
 			*q = '\0';
 		}
-		pat = xstrdup(buf);	// save copy of pattern
+		pat = (Byte *) bb_xstrdup((char *) buf);	// save copy of pattern
 		if (*p == '/')
 			p++;
 		q = char_search(dot, pat, FORWARD, FULL);
@@ -615,26 +611,26 @@ static char *get_one_address(char * p, int *addr)	// get colon addr, if present
 			*addr = count_lines(text, q);
 		}
 		free(pat);
-#endif
+#endif							/* CONFIG_FEATURE_VI_SEARCH */
 	} else if (*p == '$') {	// the last line in file
 		p++;
 		q = begin_line(end - 1);
 		*addr = count_lines(text, q);
 	} else if (isdigit(*p)) {	// specific line number
-		sscanf(p, "%d%n", addr, &st);
+		sscanf((char *) p, "%d%n", addr, &st);
 		p += st;
 	} else {			// I don't reconise this
 		// unrecognised address- assume -1
 		*addr = -1;
 	}
-	return p;
+	return (p);
 }
 
-static char *get_address(char *p, int *b, int *e)	// get two colon addrs, if present
+static Byte *get_address(Byte *p, int *b, int *e)	// get two colon addrs, if present
 {
 	//----- get the address' i.e., 1,3   'a,'b  -----
 	// get FIRST addr, if present
-	while (isblank(*p))
+	while (isblnk(*p))
 		p++;				// skip over leading spaces
 	if (*p == '%') {			// alias for 1,$
 		p++;
@@ -643,45 +639,45 @@ static char *get_address(char *p, int *b, int *e)	// get two colon addrs, if pre
 		goto ga0;
 	}
 	p = get_one_address(p, b);
-	while (isblank(*p))
+	while (isblnk(*p))
 		p++;
 	if (*p == ',') {			// is there a address separator
 		p++;
-		while (isblank(*p))
+		while (isblnk(*p))
 			p++;
 		// get SECOND addr, if present
 		p = get_one_address(p, e);
 	}
- ga0:
-	while (isblank(*p))
+ga0:
+	while (isblnk(*p))
 		p++;				// skip over trailing spaces
-	return p;
+	return (p);
 }
 
-#if ENABLE_FEATURE_VI_SET && ENABLE_FEATURE_VI_SETOPTS
-static void setops(const char *args, const char *opname, int flg_no,
+#ifdef CONFIG_FEATURE_VI_SETOPTS
+static void setops(const Byte *args, const char *opname, int flg_no,
 			const char *short_opname, int opt)
 {
-	const char *a = args + flg_no;
+	const char *a = (char *) args + flg_no;
 	int l = strlen(opname) - 1; /* opname have + ' ' */
 
-	if (strncasecmp(a, opname, l) == 0
-	 || strncasecmp(a, short_opname, 2) == 0
-	) {
-		if (flg_no)
+	if (strncasecmp(a, opname, l) == 0 ||
+			strncasecmp(a, short_opname, 2) == 0) {
+		if(flg_no)
 			vi_setops &= ~opt;
-		else
+		 else
 			vi_setops |= opt;
 	}
 }
 #endif
 
-static void colon(char * buf)
+static void colon(Byte * buf)
 {
-	char c, *orig_buf, *buf1, *q, *r;
-	char *fn, cmd[MAX_LINELEN], args[MAX_LINELEN];
-	int i, l, li, ch, b, e;
+	Byte c, *orig_buf, *buf1, *q, *r;
+	Byte *fn, cmd[BUFSIZ], args[BUFSIZ];
+	int i, l, li, ch, st, b, e;
 	int useforce = FALSE, forced = FALSE;
+	struct stat st_buf;
 
 	// :3154	// if (-e line 3154) goto it  else stay put
 	// :4,33w! foo	// write a portion of buffer to file "foo"
@@ -698,19 +694,19 @@ static void colon(char * buf)
 	// :!<cmd>	// run <cmd> then return
 	//
 
-	if (!buf[0])
+	if (strlen((char *) buf) <= 0)
 		goto vc1;
 	if (*buf == ':')
 		buf++;			// move past the ':'
 
-	li = ch = i = 0;
+	li = st = ch = i = 0;
 	b = e = -1;
 	q = text;			// assume 1,$ for the range
 	r = end - 1;
 	li = count_lines(text, end - 1);
-	fn = current_filename;			// default to current file
-	memset(cmd, '\0', MAX_LINELEN);	// clear cmd[]
-	memset(args, '\0', MAX_LINELEN);	// clear args[]
+	fn = cfn;			// default to current file
+	memset(cmd, '\0', BUFSIZ);	// clear cmd[]
+	memset(args, '\0', BUFSIZ);	// clear args[]
 
 	// look for optional address(es)  :.  :1  :1,9   :'q,'a   :%
 	buf = get_address(buf, &b, &e);
@@ -726,10 +722,10 @@ static void colon(char * buf)
 		*buf1++ = *buf++;
 	}
 	// get any ARGuments
-	while (isblank(*buf))
+	while (isblnk(*buf))
 		buf++;
-	strcpy(args, buf);
-	buf1 = last_char_is(cmd, '!');
+	strcpy((char *) args, (char *) buf);
+	buf1 = last_char_is((char *)cmd, '!');
 	if (buf1) {
 		useforce = TRUE;
 		*buf1 = '\0';   // get rid of !
@@ -751,63 +747,95 @@ static void colon(char * buf)
 		li = e - b + 1;
 	}
 	// ------------ now look for the command ------------
-	i = strlen(cmd);
+	i = strlen((char *) cmd);
 	if (i == 0) {		// :123CR goto line #123
 		if (b >= 0) {
 			dot = find_line(b);	// what line is #b
 			dot_skip_over_ws();
 		}
-	}
-#if ENABLE_FEATURE_ALLOW_EXEC
-	else if (strncmp(cmd, "!", 1) == 0) {	// run a cmd
-		int retcode;
+	} else if (strncmp((char *) cmd, "!", 1) == 0) {	// run a cmd
 		// :!ls   run the <cmd>
-		alarm(0);		// wait for input- no alarms
+		(void) alarm(0);		// wait for input- no alarms
 		place_cursor(rows - 1, 0, FALSE);	// go to Status line
 		clear_to_eol();			// clear the line
 		cookmode();
-		retcode = system(orig_buf + 1);	// run the cmd
-		if (retcode)
-			printf("\nshell returned %i\n\n", retcode);
+		system(orig_buf+1);		// run the cmd
 		rawmode();
 		Hit_Return();			// let user see results
-		alarm(3);		// done waiting for input
-	}
-#endif
-	else if (strncmp(cmd, "=", i) == 0) {	// where is the address
+		(void) alarm(3);		// done waiting for input
+	} else if (strncmp((char *) cmd, "=", i) == 0) {	// where is the address
 		if (b < 0) {	// no addr given- use defaults
 			b = e = count_lines(text, dot);
 		}
 		psb("%d", b);
-	} else if (strncasecmp(cmd, "delete", i) == 0) {	// delete lines
+	} else if (strncasecmp((char *) cmd, "delete", i) == 0) {	// delete lines
 		if (b < 0) {	// no addr given- use defaults
 			q = begin_line(dot);	// assume .,. for the range
 			r = end_line(dot);
 		}
 		dot = yank_delete(q, r, 1, YANKDEL);	// save, then delete lines
 		dot_skip_over_ws();
-	} else if (strncasecmp(cmd, "edit", i) == 0) {	// Edit a file
+	} else if (strncasecmp((char *) cmd, "edit", i) == 0) {	// Edit a file
+		int sr;
+		sr= 0;
 		// don't edit, if the current file has been modified
 		if (file_modified && ! useforce) {
 			psbs("No write since last change (:edit! overrides)");
 			goto vc1;
 		}
-		if (args[0]) {
+		if (strlen(args) > 0) {
 			// the user supplied a file name
-			fn = args;
-		} else if (current_filename && current_filename[0]) {
+			fn= args;
+		} else if (cfn != 0 && strlen(cfn) > 0) {
 			// no user supplied name- use the current filename
-			// fn = current_filename;  was set by default
+			fn= cfn;
+			goto vc5;
 		} else {
 			// no user file name, no current name- punt
 			psbs("No current filename");
 			goto vc1;
 		}
 
-		if (init_text_buffer(fn) < 0)
-			goto vc1;
+		// see if file exists- if not, its just a new file request
+		if ((sr=stat((char*)fn, &st_buf)) < 0) {
+			// This is just a request for a new file creation.
+			// The file_insert below will fail but we get
+			// an empty buffer with a file name.  Then the "write"
+			// command can do the create.
+		} else {
+			if ((st_buf.st_mode & (S_IFREG)) == 0) {
+				// This is not a regular file
+				psbs("\"%s\" is not a regular file", fn);
+				goto vc1;
+			}
+			if ((st_buf.st_mode & (S_IRUSR | S_IRGRP | S_IROTH)) == 0) {
+				// dont have any read permissions
+				psbs("\"%s\" is not readable", fn);
+				goto vc1;
+			}
+		}
 
-#if ENABLE_FEATURE_VI_YANKMARK
+		// There is a read-able regular file
+		// make this the current file
+		q = (Byte *) bb_xstrdup((char *) fn);	// save the cfn
+		free(cfn);		// free the old name
+		cfn = q;			// remember new cfn
+
+	  vc5:
+		// delete all the contents of text[]
+		new_text(2 * file_size(fn));
+		screenbegin = dot = end = text;
+
+		// insert new file
+		ch = file_insert(fn, text, file_size(fn));
+
+		if (ch < 1) {
+			// start empty buf with dummy line
+			(void) char_insert(text, '\n');
+			ch= 1;
+		}
+		file_modified = FALSE;
+#ifdef CONFIG_FEATURE_VI_YANKMARK
 		if (Ureg >= 0 && Ureg < 28 && reg[Ureg] != 0) {
 			free(reg[Ureg]);	//   free orig line reg- for 'U'
 			reg[Ureg]= 0;
@@ -816,31 +844,37 @@ static void colon(char * buf)
 			free(reg[YDreg]);	//   free default yank/delete register
 			reg[YDreg]= 0;
 		}
-#endif
+		for (li = 0; li < 28; li++) {
+			mark[li] = 0;
+		}				// init the marks
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
 		// how many lines in text[]?
 		li = count_lines(text, end - 1);
 		psb("\"%s\"%s"
-			USE_FEATURE_VI_READONLY("%s")
-			" %dL, %dC", current_filename,
-			(file_size(fn) < 0 ? " [New file]" : ""),
-			USE_FEATURE_VI_READONLY(
-				((readonly_mode) ? " [Readonly]" : ""),
-			)
+#ifdef CONFIG_FEATURE_VI_READONLY
+			"%s"
+#endif							/* CONFIG_FEATURE_VI_READONLY */
+			" %dL, %dC", cfn,
+			(sr < 0 ? " [New file]" : ""),
+#ifdef CONFIG_FEATURE_VI_READONLY
+			((vi_readonly || readonly) ? " [Read only]" : ""),
+#endif							/* CONFIG_FEATURE_VI_READONLY */
 			li, ch);
-	} else if (strncasecmp(cmd, "file", i) == 0) {	// what File is this
+	} else if (strncasecmp((char *) cmd, "file", i) == 0) {	// what File is this
 		if (b != -1 || e != -1) {
-			ni("No address allowed on this command");
+			ni((Byte *) "No address allowed on this command");
 			goto vc1;
 		}
-		if (args[0]) {
+		if (strlen((char *) args) > 0) {
 			// user wants a new filename
-			free(current_filename);
-			current_filename = xstrdup(args);
+			free(cfn);
+			cfn = (Byte *) bb_xstrdup((char *) args);
 		} else {
 			// user wants file status info
-			last_status_cksum = 0;	// force status update
+			edit_status();
+			show_status_line();
 		}
-	} else if (strncasecmp(cmd, "features", i) == 0) {	// what features are available
+	} else if (strncasecmp((char *) cmd, "features", i) == 0) {	// what features are available
 		// print out values of all features
 		place_cursor(rows - 1, 0, FALSE);	// go to Status line, bottom of screen
 		clear_to_eol();	// clear the line
@@ -848,7 +882,7 @@ static void colon(char * buf)
 		show_help();
 		rawmode();
 		Hit_Return();
-	} else if (strncasecmp(cmd, "list", i) == 0) {	// literal print line
+	} else if (strncasecmp((char *) cmd, "list", i) == 0) {	// literal print line
 		if (b < 0) {	// no addr given- use defaults
 			q = begin_line(dot);	// assume .,. for the range
 			r = end_line(dot);
@@ -860,7 +894,7 @@ static void colon(char * buf)
 			int c_is_no_print;
 
 			c = *q;
-			c_is_no_print = (c & 0x80) && !Isprint(c);
+			c_is_no_print = c > 127 && !Isprint(c);
 			if (c_is_no_print) {
 				c = '.';
 				standout_start();
@@ -868,23 +902,22 @@ static void colon(char * buf)
 			if (c == '\n') {
 				write1("$\r");
 			} else if (c < ' ' || c == 127) {
-				bb_putchar('^');
-				if (c == 127)
+				putchar('^');
+				if(c == 127)
 					c = '?';
-				else
-					c += '@';
+				 else
+				c += '@';
 			}
-			bb_putchar(c);
+			putchar(c);
 			if (c_is_no_print)
 				standout_end();
 		}
-#if ENABLE_FEATURE_VI_SET
- vc2:
-#endif
+#ifdef CONFIG_FEATURE_VI_SET
+	  vc2:
+#endif							/* CONFIG_FEATURE_VI_SET */
 		Hit_Return();
-	} else if (strncasecmp(cmd, "quit", i) == 0 // Quit
-	        || strncasecmp(cmd, "next", i) == 0 // edit next file
-	) {
+	} else if ((strncasecmp((char *) cmd, "quit", i) == 0) ||	// Quit
+			   (strncasecmp((char *) cmd, "next", i) == 0)) {	// edit next file
 		if (useforce) {
 			// force end of argv list
 			if (*cmd == 'q') {
@@ -909,9 +942,9 @@ static void colon(char * buf)
 			goto vc1;
 		}
 		editing = 0;
-	} else if (strncasecmp(cmd, "read", i) == 0) {	// read file into text[]
+	} else if (strncasecmp((char *) cmd, "read", i) == 0) {	// read file into text[]
 		fn = args;
-		if (!fn[0]) {
+		if (strlen((char *) fn) <= 0) {
 			psbs("No filename given");
 			goto vc1;
 		}
@@ -921,23 +954,33 @@ static void colon(char * buf)
 		// read after current line- unless user said ":0r foo"
 		if (b != 0)
 			q = next_line(q);
-		ch = file_insert(fn, q  USE_FEATURE_VI_READONLY(, 0));
+#ifdef CONFIG_FEATURE_VI_READONLY
+		l= readonly;			// remember current files' status
+#endif
+		ch = file_insert(fn, q, file_size(fn));
+#ifdef CONFIG_FEATURE_VI_READONLY
+		readonly= l;
+#endif
 		if (ch < 0)
 			goto vc1;	// nothing was inserted
 		// how many lines in text[]?
 		li = count_lines(q, q + ch - 1);
 		psb("\"%s\""
-			USE_FEATURE_VI_READONLY("%s")
+#ifdef CONFIG_FEATURE_VI_READONLY
+			"%s"
+#endif							/* CONFIG_FEATURE_VI_READONLY */
 			" %dL, %dC", fn,
-			USE_FEATURE_VI_READONLY((readonly_mode ? " [Readonly]" : ""),)
+#ifdef CONFIG_FEATURE_VI_READONLY
+			((vi_readonly || readonly) ? " [Read only]" : ""),
+#endif							/* CONFIG_FEATURE_VI_READONLY */
 			li, ch);
 		if (ch > 0) {
 			// if the insert is before "dot" then we need to update
 			if (q <= dot)
 				dot += ch;
-			file_modified++;
+			file_modified = TRUE;
 		}
-	} else if (strncasecmp(cmd, "rewind", i) == 0) {	// rewind cmd line args
+	} else if (strncasecmp((char *) cmd, "rewind", i) == 0) {	// rewind cmd line args
 		if (file_modified && ! useforce) {
 			psbs("No write since last change (:rewind! overrides)");
 		} else {
@@ -945,19 +988,15 @@ static void colon(char * buf)
 			optind = fn_start - 1;
 			editing = 0;
 		}
-#if ENABLE_FEATURE_VI_SET
-	} else if (strncasecmp(cmd, "set", i) == 0) {	// set or clear features
-#if ENABLE_FEATURE_VI_SETOPTS
-		char *argp;
-#endif
+#ifdef CONFIG_FEATURE_VI_SET
+	} else if (strncasecmp((char *) cmd, "set", i) == 0) {	// set or clear features
 		i = 0;			// offset into args
-		// only blank is regarded as args delmiter. What about tab '\t' ?
-		if (!args[0] || strcasecmp(args, "all") == 0) {
+		if (strlen((char *) args) == 0) {
 			// print out values of all options
 			place_cursor(rows - 1, 0, FALSE);	// go to Status line, bottom of screen
 			clear_to_eol();	// clear the line
 			printf("----------------------------------------\r\n");
-#if ENABLE_FEATURE_VI_SETOPTS
+#ifdef CONFIG_FEATURE_VI_SETOPTS
 			if (!autoindent)
 				printf("no");
 			printf("autoindent ");
@@ -971,35 +1010,27 @@ static void colon(char * buf)
 				printf("no");
 			printf("showmatch ");
 			printf("tabstop=%d ", tabstop);
-#endif
+#endif							/* CONFIG_FEATURE_VI_SETOPTS */
 			printf("\r\n");
 			goto vc2;
 		}
-#if ENABLE_FEATURE_VI_SETOPTS
-		argp = args;
-		while (*argp) {
-			if (strncasecmp(argp, "no", 2) == 0)
-				i = 2;		// ":set noautoindent"
-			setops(argp, "autoindent ", i, "ai", VI_AUTOINDENT);
-			setops(argp, "flash ", i, "fl", VI_ERR_METHOD);
-			setops(argp, "ignorecase ", i, "ic", VI_IGNORECASE);
-			setops(argp, "showmatch ", i, "ic", VI_SHOWMATCH);
-			/* tabstopXXXX */
-			if (strncasecmp(argp + i, "tabstop=%d ", 7) == 0) {
-				sscanf(strchr(argp + i, '='), "tabstop=%d" + 7, &ch);
-				if (ch > 0 && ch < columns - 1)
-					tabstop = ch;
-			}
-			while (*argp && *argp != ' ')
-				argp++; // skip to arg delimiter (i.e. blank)
-			while (*argp && *argp == ' ')
-				argp++; // skip all delimiting blanks
+		if (strncasecmp((char *) args, "no", 2) == 0)
+			i = 2;		// ":set noautoindent"
+#ifdef CONFIG_FEATURE_VI_SETOPTS
+		setops(args, "autoindent ", i, "ai", VI_AUTOINDENT);
+		setops(args, "flash ", i, "fl", VI_ERR_METHOD);
+		setops(args, "ignorecase ", i, "ic", VI_IGNORECASE);
+		setops(args, "showmatch ", i, "ic", VI_SHOWMATCH);
+		if (strncasecmp((char *) args + i, "tabstop=%d ", 7) == 0) {
+			sscanf(strchr((char *) args + i, '='), "=%d", &ch);
+			if (ch > 0 && ch < columns - 1)
+				tabstop = ch;
 		}
-#endif /* FEATURE_VI_SETOPTS */
-#endif /* FEATURE_VI_SET */
-#if ENABLE_FEATURE_VI_SEARCH
-	} else if (strncasecmp(cmd, "s", 1) == 0) {	// substitute a pattern with a replacement pattern
-		char *ls, *F, *R;
+#endif							/* CONFIG_FEATURE_VI_SETOPTS */
+#endif							/* CONFIG_FEATURE_VI_SET */
+#ifdef CONFIG_FEATURE_VI_SEARCH
+	} else if (strncasecmp((char *) cmd, "s", 1) == 0) {	// substitute a pattern with a replacement pattern
+		Byte *ls, *F, *R;
 		int gflag;
 
 		// F points to the "find" pattern
@@ -1008,10 +1039,10 @@ static void colon(char * buf)
 		gflag = 0;		// global replace flag
 		c = orig_buf[1];	// what is the delimiter
 		F = orig_buf + 2;	// start of "find"
-		R = strchr(F, c);	// middle delimiter
+		R = (Byte *) strchr((char *) F, c);	// middle delimiter
 		if (!R) goto colon_s_fail;
 		*R++ = '\0';	// terminate "find"
-		buf1 = strchr(R, c);
+		buf1 = (Byte *) strchr((char *) R, c);
 		if (!buf1) goto colon_s_fail;
 		*buf1++ = '\0';	// terminate "replace"
 		if (*buf1 == 'g') {	// :s/foo/bar/g
@@ -1027,41 +1058,39 @@ static void colon(char * buf)
 			e = b;		// maybe :.s/foo/bar/
 		for (i = b; i <= e; i++) {	// so, :20,23 s \0 find \0 replace \0
 			ls = q;		// orig line start
- vc4:
+		  vc4:
 			buf1 = char_search(q, F, FORWARD, LIMITED);	// search cur line only for "find"
-			if (buf1) {
-				// we found the "find" pattern - delete it
-				text_hole_delete(buf1, buf1 + strlen(F) - 1);
+			if (buf1 != NULL) {
+				// we found the "find" pattern- delete it
+				(void) text_hole_delete(buf1, buf1 + strlen((char *) F) - 1);
 				// inset the "replace" patern
-				string_insert(buf1, R);	// insert the string
+				(void) string_insert(buf1, R);	// insert the string
 				// check for "global"  :s/foo/bar/g
 				if (gflag == 1) {
-					if ((buf1 + strlen(R)) < end_line(ls)) {
-						q = buf1 + strlen(R);
+					if ((buf1 + strlen((char *) R)) < end_line(ls)) {
+						q = buf1 + strlen((char *) R);
 						goto vc4;	// don't let q move past cur line
 					}
 				}
 			}
 			q = next_line(ls);
 		}
-#endif /* FEATURE_VI_SEARCH */
-	} else if (strncasecmp(cmd, "version", i) == 0) {  // show software version
-		psb("%s", BB_VER " " BB_BT);
-	} else if (strncasecmp(cmd, "write", i) == 0  // write text to file
-	        || strncasecmp(cmd, "wq", i) == 0
-	        || strncasecmp(cmd, "wn", i) == 0
-	        || strncasecmp(cmd, "x", i) == 0
-	) {
+#endif							/* CONFIG_FEATURE_VI_SEARCH */
+	} else if (strncasecmp((char *) cmd, "version", i) == 0) {	// show software version
+		psb("%s", vi_Version);
+	} else if ((strncasecmp((char *) cmd, "write", i) == 0) ||	// write text to file
+			   (strncasecmp((char *) cmd, "wq", i) == 0) ||
+			   (strncasecmp((char *) cmd, "x", i) == 0)) {
 		// is there a file name to write to?
-		if (args[0]) {
+		if (strlen((char *) args) > 0) {
 			fn = args;
 		}
-#if ENABLE_FEATURE_VI_READONLY
-		if (readonly_mode && !useforce) {
+#ifdef CONFIG_FEATURE_VI_READONLY
+		if ((vi_readonly || readonly) && ! useforce) {
 			psbs("\"%s\" File is read only", fn);
 			goto vc3;
 		}
-#endif
+#endif							/* CONFIG_FEATURE_VI_READONLY */
 		// how many lines in text[]?
 		li = count_lines(q, r);
 		ch = r - q + 1;
@@ -1079,26 +1108,17 @@ static void colon(char * buf)
 			// system(syscmd);
 			forced = FALSE;
 		}
-		if (l < 0) {
-			if (l == -1)
-				psbs("\"%s\" %s", fn, strerror(errno));
-		} else {
-			psb("\"%s\" %dL, %dC", fn, li, l);
-			if (q == text && r == end - 1 && l == ch) {
-				file_modified = 0;
-				last_file_modified = -1;
-			}
-			if ((cmd[0] == 'x' || cmd[1] == 'q' || cmd[1] == 'n' ||
-			     cmd[0] == 'X' || cmd[1] == 'Q' || cmd[1] == 'N')
-			     && l == ch) {
-				editing = 0;
-			}
+		psb("\"%s\" %dL, %dC", fn, li, l);
+		if (q == text && r == end - 1 && l == ch)
+			file_modified = FALSE;
+		if ((cmd[0] == 'x' || cmd[1] == 'q') && l == ch) {
+			editing = 0;
 		}
-#if ENABLE_FEATURE_VI_READONLY
- vc3:;
-#endif
-#if ENABLE_FEATURE_VI_YANKMARK
-	} else if (strncasecmp(cmd, "yank", i) == 0) {	// yank lines
+#ifdef CONFIG_FEATURE_VI_READONLY
+	  vc3:;
+#endif							/* CONFIG_FEATURE_VI_READONLY */
+#ifdef CONFIG_FEATURE_VI_YANKMARK
+	} else if (strncasecmp((char *) cmd, "yank", i) == 0) {	// yank lines
 		if (b < 0) {	// no addr given- use defaults
 			q = begin_line(dot);	// assume .,. for the range
 			r = end_line(dot);
@@ -1106,22 +1126,20 @@ static void colon(char * buf)
 		text_yank(q, r, YDreg);
 		li = count_lines(q, r);
 		psb("Yank %d lines (%d chars) into [%c]",
-				li, strlen(reg[YDreg]), what_reg());
-#endif
+			li, strlen((char *) reg[YDreg]), what_reg());
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
 	} else {
 		// cmd unknown
-		ni(cmd);
+		ni((Byte *) cmd);
 	}
- vc1:
+  vc1:
 	dot = bound_dot(dot);	// make sure "dot" is valid
 	return;
-#if ENABLE_FEATURE_VI_SEARCH
- colon_s_fail:
+#ifdef CONFIG_FEATURE_VI_SEARCH
+colon_s_fail:
 	psb(":s expression missing delimiters");
 #endif
 }
-
-#endif /* FEATURE_VI_COLON */
 
 static void Hit_Return(void)
 {
@@ -1134,29 +1152,27 @@ static void Hit_Return(void)
 		;
 	redraw(TRUE);		// force redraw all
 }
-
-static int next_tabstop(int col)
-{
-	return col + ((tabstop - 1) - (col % tabstop));
-}
+#endif							/* CONFIG_FEATURE_VI_COLON */
 
 //----- Synchronize the cursor to Dot --------------------------
-static void sync_cursor(char * d, int *row, int *col)
+static void sync_cursor(Byte * d, int *row, int *col)
 {
-	char *beg_cur;	// begin and end of "d" line
-	char *end_scr;	// begin and end of screen
-	char *tp;
+	Byte *beg_cur, *end_cur;	// begin and end of "d" line
+	Byte *beg_scr, *end_scr;	// begin and end of screen
+	Byte *tp;
 	int cnt, ro, co;
 
 	beg_cur = begin_line(d);	// first char of cur line
+	end_cur = end_line(d);	// last char of cur line
 
+	beg_scr = end_scr = screenbegin;	// first char of screen
 	end_scr = end_screen();	// last char of screen
 
 	if (beg_cur < screenbegin) {
 		// "d" is before  top line on screen
 		// how many lines do we have to move
 		cnt = count_lines(beg_cur, screenbegin);
- sc1:
+	  sc1:
 		screenbegin = beg_cur;
 		if (cnt > (rows - 1) / 2) {
 			// we moved too many lines. put "dot" in middle of screen
@@ -1192,11 +1208,8 @@ static void sync_cursor(char * d, int *row, int *col)
 		if (*tp == '\n' || *tp == '\0')
 			break;
 		if (*tp == '\t') {
-			if (d == tp && cmd_mode) { /* handle tabs like real vi */
-				break;
-			} else {
-				co = next_tabstop(co);
-			}
+			//         7       - (co %    8  )
+			co += ((tabstop - 1) - (co % tabstop));
 		} else if (*tp < ' ' || *tp == 127) {
 			co++;		// display as ^X, use 2 columns
 		}
@@ -1233,51 +1246,51 @@ static void sync_cursor(char * d, int *row, int *col)
 }
 
 //----- Text Movement Routines ---------------------------------
-static char *begin_line(char * p) // return pointer to first char cur line
+static Byte *begin_line(Byte * p) // return pointer to first char cur line
 {
 	while (p > text && p[-1] != '\n')
 		p--;			// go to cur line B-o-l
-	return p;
+	return (p);
 }
 
-static char *end_line(char * p) // return pointer to NL of cur line line
+static Byte *end_line(Byte * p) // return pointer to NL of cur line line
 {
 	while (p < end - 1 && *p != '\n')
 		p++;			// go to cur line E-o-l
-	return p;
+	return (p);
 }
 
-static inline char *dollar_line(char * p) // return pointer to just before NL line
+static inline Byte *dollar_line(Byte * p) // return pointer to just before NL line
 {
 	while (p < end - 1 && *p != '\n')
 		p++;			// go to cur line E-o-l
 	// Try to stay off of the Newline
 	if (*p == '\n' && (p - begin_line(p)) > 0)
 		p--;
-	return p;
+	return (p);
 }
 
-static char *prev_line(char * p) // return pointer first char prev line
+static Byte *prev_line(Byte * p) // return pointer first char prev line
 {
 	p = begin_line(p);	// goto begining of cur line
 	if (p[-1] == '\n' && p > text)
 		p--;			// step to prev line
 	p = begin_line(p);	// goto begining of prev line
-	return p;
+	return (p);
 }
 
-static char *next_line(char * p) // return pointer first char next line
+static Byte *next_line(Byte * p) // return pointer first char next line
 {
 	p = end_line(p);
 	if (*p == '\n' && p < end - 1)
 		p++;			// step to next line
-	return p;
+	return (p);
 }
 
 //----- Text Information Routines ------------------------------
-static char *end_screen(void)
+static Byte *end_screen(void)
 {
-	char *q;
+	Byte *q;
 	int cnt;
 
 	// find new bottom line
@@ -1285,12 +1298,12 @@ static char *end_screen(void)
 	for (cnt = 0; cnt < rows - 2; cnt++)
 		q = next_line(q);
 	q = end_line(q);
-	return q;
+	return (q);
 }
 
-static int count_lines(char * start, char * stop) // count line from start to stop
+static int count_lines(Byte * start, Byte * stop) // count line from start to stop
 {
-	char *q;
+	Byte *q;
 	int cnt;
 
 	if (stop < start) {	// start and stop are backwards- reverse them
@@ -1304,17 +1317,17 @@ static int count_lines(char * start, char * stop) // count line from start to st
 		if (*q == '\n')
 			cnt++;
 	}
-	return cnt;
+	return (cnt);
 }
 
-static char *find_line(int li)	// find begining of line #li
+static Byte *find_line(int li)	// find begining of line #li
 {
-	char *q;
+	Byte *q;
 
 	for (q = text; li > 1; li--) {
 		q = next_line(q);
 	}
-	return q;
+	return (q);
 }
 
 //----- Dot Movement Routines ----------------------------------
@@ -1322,25 +1335,33 @@ static void dot_left(void)
 {
 	if (dot > text && dot[-1] != '\n')
 		dot--;
+	edit_status();			// show current file status
+	show_status_line();
 }
 
 static void dot_right(void)
 {
 	if (dot < end - 1 && *dot != '\n')
 		dot++;
+	edit_status();			// show current file status
+	show_status_line();
 }
 
 static void dot_begin(void)
 {
 	dot = begin_line(dot);	// return pointer to first char cur line
+	edit_status();			// show current file status
+	show_status_line();
 }
 
 static void dot_end(void)
 {
 	dot = end_line(dot);	// return pointer to last char cur line
+	edit_status();			// show current file status
+	show_status_line();
 }
 
-static char *move_to_col(char * p, int l)
+static Byte *move_to_col(Byte * p, int l)
 {
 	int co;
 
@@ -1350,27 +1371,32 @@ static char *move_to_col(char * p, int l)
 		if (*p == '\n' || *p == '\0')
 			break;
 		if (*p == '\t') {
-			co = next_tabstop(co);
+			//         7       - (co %    8  )
+			co += ((tabstop - 1) - (co % tabstop));
 		} else if (*p < ' ' || *p == 127) {
 			co++;		// display as ^X, use 2 columns
 		}
 	} while (++co <= l && p++ < end);
-	return p;
+	return (p);
 }
 
 static void dot_next(void)
 {
 	dot = next_line(dot);
+	edit_status();			// show current file status
+	show_status_line();
 }
 
 static void dot_prev(void)
 {
 	dot = prev_line(dot);
+	edit_status();			// show current file status
+	show_status_line();
 }
 
 static void dot_scroll(int cnt, int dir)
 {
-	char *q;
+	Byte *q;
 
 	for (; cnt > 0; cnt--) {
 		if (dir < 0) {
@@ -1390,6 +1416,8 @@ static void dot_scroll(int cnt, int dir)
 	if (dot > q)
 		dot = begin_line(q);	// is dot is below bottom line?
 	dot_skip_over_ws();
+	edit_status();			// show current file status
+	show_status_line();
 }
 
 static void dot_skip_over_ws(void)
@@ -1401,10 +1429,10 @@ static void dot_skip_over_ws(void)
 
 static void dot_delete(void)	// delete the char at 'dot'
 {
-	text_hole_delete(dot, dot);
+	(void) text_hole_delete(dot, dot);
 }
 
-static char *bound_dot(char * p) // make sure  text[0] <= P < "end"
+static Byte *bound_dot(Byte * p) // make sure  text[0] <= P < "end"
 {
 	if (p >= end && end > text) {
 		p = end - 1;
@@ -1414,7 +1442,7 @@ static char *bound_dot(char * p) // make sure  text[0] <= P < "end"
 		p = text;
 		indicate_error('2');
 	}
-	return p;
+	return (p);
 }
 
 //----- Helper Utility Routines --------------------------------
@@ -1430,49 +1458,63 @@ static char *bound_dot(char * p) // make sure  text[0] <= P < "end"
  * DO NOT COUNT NEWLINE AS WHITESPACE
  */
 
-static char *new_screen(int ro, int co)
+static Byte *new_screen(int ro, int co)
 {
 	int li;
 
 	free(screen);
 	screensize = ro * co + 8;
-	screen = xmalloc(screensize);
+	screen = (Byte *) xmalloc(screensize);
 	// initialize the new screen. assume this will be a empty file.
 	screen_erase();
 	//   non-existent text[] lines start with a tilde (~).
 	for (li = 1; li < ro - 1; li++) {
 		screen[(li * co) + 0] = '~';
 	}
-	return screen;
+	return (screen);
 }
 
-#if ENABLE_FEATURE_VI_SEARCH
-static int mycmp(const char * s1, const char * s2, int len)
+static Byte *new_text(int size)
+{
+	if (size < 10240)
+		size = 10240;	// have a minimum size for new files
+	free(text);
+	text = (Byte *) xmalloc(size + 8);
+	memset(text, '\0', size);	// clear new text[]
+	//text += 4;		// leave some room for "oops"
+	textend = text + size - 1;
+	//textend -= 4;		// leave some root for "oops"
+	return (text);
+}
+
+#ifdef CONFIG_FEATURE_VI_SEARCH
+static int mycmp(Byte * s1, Byte * s2, int len)
 {
 	int i;
 
-	i = strncmp(s1, s2, len);
-	if (ENABLE_FEATURE_VI_SETOPTS && ignorecase) {
-		i = strncasecmp(s1, s2, len);
+	i = strncmp((char *) s1, (char *) s2, len);
+#ifdef CONFIG_FEATURE_VI_SETOPTS
+	if (ignorecase) {
+		i = strncasecmp((char *) s1, (char *) s2, len);
 	}
-	return i;
+#endif							/* CONFIG_FEATURE_VI_SETOPTS */
+	return (i);
 }
 
-// search for pattern starting at p
-static char *char_search(char * p, const char * pat, int dir, int range)
+static Byte *char_search(Byte * p, Byte * pat, int dir, int range)	// search for pattern starting at p
 {
 #ifndef REGEX_SEARCH
-	char *start, *stop;
+	Byte *start, *stop;
 	int len;
 
-	len = strlen(pat);
+	len = strlen((char *) pat);
 	if (dir == FORWARD) {
 		stop = end - 1;	// assume range is p - end-1
 		if (range == LIMITED)
 			stop = next_line(p);	// range is to next line
 		for (start = p; start < stop; start++) {
 			if (mycmp(start, pat, len) == 0) {
-				return start;
+				return (start);
 			}
 		}
 	} else if (dir == BACK) {
@@ -1481,13 +1523,13 @@ static char *char_search(char * p, const char * pat, int dir, int range)
 			stop = prev_line(p);	// range is to prev line
 		for (start = p - len; start >= stop; start--) {
 			if (mycmp(start, pat, len) == 0) {
-				return start;
+				return (start);
 			}
 		}
 	}
 	// pattern not found
-	return NULL;
-#else /* REGEX_SEARCH */
+	return (NULL);
+#else							/*REGEX_SEARCH */
 	char *q;
 	struct re_pattern_buffer preg;
 	int i;
@@ -1514,7 +1556,7 @@ static char *char_search(char * p, const char * pat, int dir, int range)
 	// RANGE could be negative if we are searching backwards
 	range = q - p;
 
-	q = re_compile_pattern(pat, strlen(pat), &preg);
+	q = (char *) re_compile_pattern(pat, strlen((char *) pat), &preg);
 	if (q != 0) {
 		// The pattern was not compiled
 		psbs("bad search pattern: \"%s\": %s", pat, q);
@@ -1541,18 +1583,18 @@ static char *char_search(char * p, const char * pat, int dir, int range)
 		p = 0;
 		i = 0;			// return NULL if pattern not found
 	}
- cs1:
+  cs1:
 	if (dir == FORWARD) {
 		p = p + i;
 	} else {
 		p = p - i;
 	}
-	return p;
-#endif /* REGEX_SEARCH */
+	return (p);
+#endif							/*REGEX_SEARCH */
 }
-#endif /* FEATURE_VI_SEARCH */
+#endif							/* CONFIG_FEATURE_VI_SEARCH */
 
-static char *char_insert(char * p, char c) // insert the char c at 'p'
+static Byte *char_insert(Byte * p, Byte c) // insert the char c at 'p'
 {
 	if (c == 22) {		// Is this an ctrl-V?
 		p = stupid_insert(p, '^');	// use ^ to indicate literal next
@@ -1561,13 +1603,13 @@ static char *char_insert(char * p, char c) // insert the char c at 'p'
 		c = get_one_char();
 		*p = c;
 		p++;
-		file_modified++;	// has the file been modified
+		file_modified = TRUE;	// has the file been modified
 	} else if (c == 27) {	// Is this an ESC?
 		cmd_mode = 0;
 		cmdcnt = 0;
 		end_cmd_q();	// stop adding to q
-		last_status_cksum = 0;	// force status update
-		if ((p[-1] != '\n') && (dot > text)) {
+		*status_buffer = '\0';  // clear the status buffer
+		if ((p[-1] != '\n') && (dot>text)) {
 			p--;
 		}
 	} else if (c == erase_char || c == 8 || c == 127) { // Is this a BS
@@ -1575,46 +1617,56 @@ static char *char_insert(char * p, char c) // insert the char c at 'p'
 		if ((p[-1] != '\n') && (dot>text)) {
 			p--;
 			p = text_hole_delete(p, p);	// shrink buffer 1 char
+#ifdef CONFIG_FEATURE_VI_DOT_CMD
+			// also rmove char from last_modifying_cmd
+			if (last_modifying_cmd != 0 && strlen((char *) last_modifying_cmd) > 0) {
+				Byte *q;
+
+				q = last_modifying_cmd;
+				q[strlen((char *) q) - 1] = '\0';	// erase BS
+				q[strlen((char *) q) - 1] = '\0';	// erase prev char
+			}
+#endif							/* CONFIG_FEATURE_VI_DOT_CMD */
 		}
 	} else {
 		// insert a char into text[]
-		char *sp;		// "save p"
+		Byte *sp;		// "save p"
 
 		if (c == 13)
 			c = '\n';	// translate \r to \n
 		sp = p;			// remember addr of insert
 		p = stupid_insert(p, c);	// insert the char
-#if ENABLE_FEATURE_VI_SETOPTS
+#ifdef CONFIG_FEATURE_VI_SETOPTS
 		if (showmatch && strchr(")]}", *sp) != NULL) {
 			showmatching(sp);
 		}
 		if (autoindent && c == '\n') {	// auto indent the new line
-			char *q;
+			Byte *q;
 
 			q = prev_line(p);	// use prev line as templet
-			for (; isblank(*q); q++) {
+			for (; isblnk(*q); q++) {
 				p = stupid_insert(p, *q);	// insert the char
 			}
 		}
-#endif
+#endif							/* CONFIG_FEATURE_VI_SETOPTS */
 	}
-	return p;
+	return (p);
 }
 
-static char *stupid_insert(char * p, char c) // stupidly insert the char c at 'p'
+static Byte *stupid_insert(Byte * p, Byte c) // stupidly insert the char c at 'p'
 {
 	p = text_hole_make(p, 1);
 	if (p != 0) {
 		*p = c;
-		file_modified++;	// has the file been modified
+		file_modified = TRUE;	// has the file been modified
 		p++;
 	}
-	return p;
+	return (p);
 }
 
-static char find_range(char ** start, char ** stop, char c)
+static Byte find_range(Byte ** start, Byte ** stop, Byte c)
 {
-	char *save_dot, *p, *q;
+	Byte *save_dot, *p, *q;
 	int cnt;
 
 	save_dot = dot;
@@ -1633,13 +1685,13 @@ static char find_range(char ** start, char ** stop, char c)
 		q = dot;
 	} else if (strchr("wW", c)) {
 		do_cmd(c);		// execute movement cmd
-		// if we are at the next word's first char
-		// step back one char
-		// but check the possibilities when it is true
+ 		// if we are at the next word's first char
+ 		// step back one char
+ 		// but check the possibilities when it is true
 		if (dot > text && ((isspace(dot[-1]) && !isspace(dot[0]))
-				|| (ispunct(dot[-1]) && !ispunct(dot[0]))
-				|| (isalnum(dot[-1]) && !isalnum(dot[0]))))
-			dot--;		// move back off of next word
+ 				|| (ispunct(dot[-1]) && !ispunct(dot[0]))
+ 				|| (isalnum(dot[-1]) && !isalnum(dot[0]))))
+  			dot--;		// move back off of next word
 		if (dot > text && *dot == '\n')
 			dot--;		// stay off NL
 		q = dot;
@@ -1666,12 +1718,12 @@ static char find_range(char ** start, char ** stop, char c)
 		*stop = p;
 	}
 	dot = save_dot;
-	return c;
+	return (c);
 }
 
-static int st_test(char * p, int type, int dir, char * tested)
+static int st_test(Byte * p, int type, int dir, Byte * tested)
 {
-	char c, c0, ci;
+	Byte c, c0, ci;
 	int test, inc;
 
 	inc = dir;
@@ -1700,12 +1752,12 @@ static int st_test(char * p, int type, int dir, char * tested)
 		test = ((isalnum(c)) || c == '_');
 	}
 	*tested = c;
-	return test;
+	return (test);
 }
 
-static char *skip_thing(char * p, int linecnt, int dir, int type)
+static Byte *skip_thing(Byte * p, int linecnt, int dir, int type)
 {
-	char c;
+	Byte c;
 
 	while (st_test(p, type, dir, &c)) {
 		// make sure we limit search to correct number of lines
@@ -1717,13 +1769,13 @@ static char *skip_thing(char * p, int linecnt, int dir, int type)
 			break;
 		p += dir;		// move to next char
 	}
-	return p;
+	return (p);
 }
 
 // find matching char of pair  ()  []  {}
-static char *find_pair(char * p, const char c)
+static Byte *find_pair(Byte * p, Byte c)
 {
-	char match, *q;
+	Byte match, *q;
 	int dir, level;
 
 	match = ')';
@@ -1763,14 +1815,14 @@ static char *find_pair(char * p, const char c)
 	}
 	if (level != 0)
 		q = NULL;		// indicate no match
-	return q;
+	return (q);
 }
 
-#if ENABLE_FEATURE_VI_SETOPTS
+#ifdef CONFIG_FEATURE_VI_SETOPTS
 // show the matching char of a pair,  ()  []  {}
-static void showmatching(char * p)
+static void showmatching(Byte * p)
 {
-	char *q, *save_dot;
+	Byte *q, *save_dot;
 
 	// we found half of a pair
 	q = find_pair(p, *p);	// get loc of matching char
@@ -1781,17 +1833,17 @@ static void showmatching(char * p)
 		save_dot = dot;	// remember where we are
 		dot = q;		// go to new loc
 		refresh(FALSE);	// let the user see it
-		mysleep(40);	// give user some time
+		(void) mysleep(40);	// give user some time
 		dot = save_dot;	// go back to old loc
 		refresh(FALSE);
 	}
 }
-#endif /* FEATURE_VI_SETOPTS */
+#endif							/* CONFIG_FEATURE_VI_SETOPTS */
 
 //  open a hole in text[]
-static char *text_hole_make(char * p, int size)	// at "p", make a 'size' byte hole
+static Byte *text_hole_make(Byte * p, int size)	// at "p", make a 'size' byte hole
 {
-	char *src, *dest;
+	Byte *src, *dest;
 	int cnt;
 
 	if (size <= 0)
@@ -1799,23 +1851,20 @@ static char *text_hole_make(char * p, int size)	// at "p", make a 'size' byte ho
 	src = p;
 	dest = p + size;
 	cnt = end - src;	// the rest of buffer
-	if ( ((end + size) >= (text + text_size)) // TODO: realloc here
-			|| memmove(dest, src, cnt) != dest) {
+	if (memmove(dest, src, cnt) != dest) {
 		psbs("can't create room for new characters");
-		p = NULL;
-		goto thm0;
 	}
 	memset(p, ' ', size);	// clear new hole
-	end += size;		// adjust the new END
-	file_modified++;	// has the file been modified
- thm0:
-	return p;
+	end = end + size;	// adjust the new END
+	file_modified = TRUE;	// has the file been modified
+  thm0:
+	return (p);
 }
 
 //  close a hole in text[]
-static char *text_hole_delete(char * p, char * q) // delete "p" thru "q", inclusive
+static Byte *text_hole_delete(Byte * p, Byte * q) // delete "p" thru "q", inclusive
 {
-	char *src, *dest;
+	Byte *src, *dest;
 	int cnt, hole_size;
 
 	// move forwards, from beginning
@@ -1837,23 +1886,23 @@ static char *text_hole_delete(char * p, char * q) // delete "p" thru "q", inclus
 	if (memmove(dest, src, cnt) != dest) {
 		psbs("can't delete the character");
 	}
- thd_atend:
+  thd_atend:
 	end = end - hole_size;	// adjust the new END
 	if (dest >= end)
 		dest = end - 1;	// make sure dest in below end-1
 	if (end <= text)
 		dest = end = text;	// keep pointers valid
-	file_modified++;	// has the file been modified
- thd0:
-	return dest;
+	file_modified = TRUE;	// has the file been modified
+  thd0:
+	return (dest);
 }
 
 // copy text into register, then delete text.
 // if dist <= 0, do not include, or go past, a NewLine
 //
-static char *yank_delete(char * start, char * stop, int dist, int yf)
+static Byte *yank_delete(Byte * start, Byte * stop, int dist, int yf)
 {
-	char *p;
+	Byte *p;
 
 	// make sure start <= stop
 	if (start > stop) {
@@ -1863,10 +1912,10 @@ static char *yank_delete(char * start, char * stop, int dist, int yf)
 		stop = p;
 	}
 	if (dist <= 0) {
-		// we cannot cross NL boundaries
+		// we can not cross NL boundaries
 		p = start;
 		if (*p == '\n')
-			return p;
+			return (p);
 		// dont go past a NewLine
 		for (; p + 1 <= stop; p++) {
 			if (p[1] == '\n') {
@@ -1876,132 +1925,132 @@ static char *yank_delete(char * start, char * stop, int dist, int yf)
 		}
 	}
 	p = start;
-#if ENABLE_FEATURE_VI_YANKMARK
+#ifdef CONFIG_FEATURE_VI_YANKMARK
 	text_yank(start, stop, YDreg);
-#endif
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
 	if (yf == YANKDEL) {
 		p = text_hole_delete(start, stop);
 	}					// delete lines
-	return p;
+	return (p);
 }
 
 static void show_help(void)
 {
 	puts("These features are available:"
-#if ENABLE_FEATURE_VI_SEARCH
+#ifdef CONFIG_FEATURE_VI_SEARCH
 	"\n\tPattern searches with / and ?"
-#endif
-#if ENABLE_FEATURE_VI_DOT_CMD
+#endif							/* CONFIG_FEATURE_VI_SEARCH */
+#ifdef CONFIG_FEATURE_VI_DOT_CMD
 	"\n\tLast command repeat with \'.\'"
-#endif
-#if ENABLE_FEATURE_VI_YANKMARK
-	"\n\tLine marking with 'x"
-	"\n\tNamed buffers with \"x"
-#endif
-#if ENABLE_FEATURE_VI_READONLY
+#endif							/* CONFIG_FEATURE_VI_DOT_CMD */
+#ifdef CONFIG_FEATURE_VI_YANKMARK
+	"\n\tLine marking with  'x"
+	"\n\tNamed buffers with  \"x"
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
+#ifdef CONFIG_FEATURE_VI_READONLY
 	"\n\tReadonly if vi is called as \"view\""
 	"\n\tReadonly with -R command line arg"
-#endif
-#if ENABLE_FEATURE_VI_SET
+#endif							/* CONFIG_FEATURE_VI_READONLY */
+#ifdef CONFIG_FEATURE_VI_SET
 	"\n\tSome colon mode commands with \':\'"
-#endif
-#if ENABLE_FEATURE_VI_SETOPTS
+#endif							/* CONFIG_FEATURE_VI_SET */
+#ifdef CONFIG_FEATURE_VI_SETOPTS
 	"\n\tSettable options with \":set\""
-#endif
-#if ENABLE_FEATURE_VI_USE_SIGNALS
+#endif							/* CONFIG_FEATURE_VI_SETOPTS */
+#ifdef CONFIG_FEATURE_VI_USE_SIGNALS
 	"\n\tSignal catching- ^C"
 	"\n\tJob suspend and resume with ^Z"
-#endif
-#if ENABLE_FEATURE_VI_WIN_RESIZE
+#endif							/* CONFIG_FEATURE_VI_USE_SIGNALS */
+#ifdef CONFIG_FEATURE_VI_WIN_RESIZE
 	"\n\tAdapt to window re-sizes"
-#endif
+#endif							/* CONFIG_FEATURE_VI_WIN_RESIZE */
 	);
 }
 
-static inline void print_literal(char * buf, const char * s) // copy s to buf, convert unprintable
+static inline void print_literal(Byte * buf, Byte * s) // copy s to buf, convert unprintable
 {
-	unsigned char c;
-	char b[2];
+	Byte c, b[2];
 
 	b[1] = '\0';
-	buf[0] = '\0';
-	if (!s[0])
-		s = "(NULL)";
-	for (; *s; s++) {
+	strcpy((char *) buf, "");	// init buf
+	if (strlen((char *) s) <= 0)
+		s = (Byte *) "(NULL)";
+	for (; *s > '\0'; s++) {
 		int c_is_no_print;
 
 		c = *s;
-		c_is_no_print = (c & 0x80) && !Isprint(c);
+		c_is_no_print = c > 127 && !Isprint(c);
 		if (c_is_no_print) {
-			strcat(buf, SOn);
+			strcat((char *) buf, SOn);
 			c = '.';
 		}
 		if (c < ' ' || c == 127) {
-			strcat(buf, "^");
-			if (c == 127)
+			strcat((char *) buf, "^");
+			if(c == 127)
 				c = '?';
-			else
-				c += '@';
+			 else
+			c += '@';
 		}
 		b[0] = c;
-		strcat(buf, b);
+		strcat((char *) buf, (char *) b);
 		if (c_is_no_print)
-			strcat(buf, SOs);
-		if (*s == '\n')
-			strcat(buf, "$");
+			strcat((char *) buf, SOs);
+		if (*s == '\n') {
+			strcat((char *) buf, "$");
+		}
 	}
 }
 
-#if ENABLE_FEATURE_VI_DOT_CMD
-static void start_new_cmd_q(char c)
+#ifdef CONFIG_FEATURE_VI_DOT_CMD
+static void start_new_cmd_q(Byte c)
 {
 	// release old cmd
 	free(last_modifying_cmd);
 	// get buffer for new cmd
-	last_modifying_cmd = xzalloc(MAX_LINELEN);
+	last_modifying_cmd = (Byte *) xmalloc(BUFSIZ);
+	memset(last_modifying_cmd, '\0', BUFSIZ);	// clear new cmd queue
 	// if there is a current cmd count put it in the buffer first
 	if (cmdcnt > 0)
-		sprintf(last_modifying_cmd, "%d%c", cmdcnt, c);
-	else // just save char c onto queue
-		last_modifying_cmd[0] = c;
+		sprintf((char *) last_modifying_cmd, "%d", cmdcnt);
+	// save char c onto queue
+	last_modifying_cmd[strlen((char *) last_modifying_cmd)] = c;
 	adding2q = 1;
+	return;
 }
 
 static void end_cmd_q(void)
 {
-#if ENABLE_FEATURE_VI_YANKMARK
+#ifdef CONFIG_FEATURE_VI_YANKMARK
 	YDreg = 26;			// go back to default Yank/Delete reg
-#endif
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
 	adding2q = 0;
+	return;
 }
-#endif /* FEATURE_VI_DOT_CMD */
+#endif							/* CONFIG_FEATURE_VI_DOT_CMD */
 
-#if ENABLE_FEATURE_VI_YANKMARK \
- || (ENABLE_FEATURE_VI_COLON && ENABLE_FEATURE_VI_SEARCH) \
- || ENABLE_FEATURE_VI_CRASHME
-static char *string_insert(char * p, char * s) // insert the string at 'p'
+#if defined(CONFIG_FEATURE_VI_YANKMARK) || defined(CONFIG_FEATURE_VI_COLON) || defined(CONFIG_FEATURE_VI_CRASHME)
+static Byte *string_insert(Byte * p, Byte * s) // insert the string at 'p'
 {
 	int cnt, i;
 
-	i = strlen(s);
-	if (text_hole_make(p, i)) {
-		strncpy(p, s, i);
-		for (cnt = 0; *s != '\0'; s++) {
-			if (*s == '\n')
-				cnt++;
-		}
-#if ENABLE_FEATURE_VI_YANKMARK
-		psb("Put %d lines (%d chars) from [%c]", cnt, i, what_reg());
-#endif
+	i = strlen((char *) s);
+	p = text_hole_make(p, i);
+	strncpy((char *) p, (char *) s, i);
+	for (cnt = 0; *s != '\0'; s++) {
+		if (*s == '\n')
+			cnt++;
 	}
-	return p;
+#ifdef CONFIG_FEATURE_VI_YANKMARK
+	psb("Put %d lines (%d chars) from [%c]", cnt, i, what_reg());
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
+	return (p);
 }
-#endif
+#endif							/* CONFIG_FEATURE_VI_YANKMARK || CONFIG_FEATURE_VI_COLON || CONFIG_FEATURE_VI_CRASHME */
 
-#if ENABLE_FEATURE_VI_YANKMARK
-static char *text_yank(char * p, char * q, int dest)	// copy text into a register
+#ifdef CONFIG_FEATURE_VI_YANKMARK
+static Byte *text_yank(Byte * p, Byte * q, int dest)	// copy text into a register
 {
-	char *t;
+	Byte *t;
 	int cnt;
 
 	if (q < p) {		// they are backwards- reverse them
@@ -2012,34 +2061,36 @@ static char *text_yank(char * p, char * q, int dest)	// copy text into a registe
 	cnt = q - p + 1;
 	t = reg[dest];
 	free(t);		//  if already a yank register, free it
-	t = xmalloc(cnt + 1);	// get a new register
+	t = (Byte *) xmalloc(cnt + 1);	// get a new register
 	memset(t, '\0', cnt + 1);	// clear new text[]
-	strncpy(t, p, cnt);	// copy text[] into bufer
+	strncpy((char *) t, (char *) p, cnt);	// copy text[] into bufer
 	reg[dest] = t;
-	return p;
+	return (p);
 }
 
-static char what_reg(void)
+static Byte what_reg(void)
 {
-	char c;
+	Byte c;
+	int i;
 
+	i = 0;
 	c = 'D';			// default to D-reg
 	if (0 <= YDreg && YDreg <= 25)
-		c = 'a' + (char) YDreg;
+		c = 'a' + (Byte) YDreg;
 	if (YDreg == 26)
 		c = 'D';
 	if (YDreg == 27)
 		c = 'U';
-	return c;
+	return (c);
 }
 
-static void check_context(char cmd)
+static void check_context(Byte cmd)
 {
 	// A context is defined to be "modifying text"
 	// Any modifying command establishes a new context.
 
 	if (dot < context_start || dot > context_end) {
-		if (strchr(modifying_cmds, cmd) != NULL) {
+		if (strchr((char *) modifying_cmds, cmd) != NULL) {
 			// we are trying to modify text[]- make this the current context
 			mark[27] = mark[26];	// move cur to prev
 			mark[26] = dot;	// move local to cur
@@ -2048,11 +2099,12 @@ static void check_context(char cmd)
 			//loiter= start_loiter= now;
 		}
 	}
+	return;
 }
 
-static inline char *swap_context(char * p) // goto new context for '' command make this the current context
+static inline Byte *swap_context(Byte * p) // goto new context for '' command make this the current context
 {
-	char *tmp;
+	Byte *tmp;
 
 	// the current context is in mark[26]
 	// the previous context is in mark[27]
@@ -2065,9 +2117,14 @@ static inline char *swap_context(char * p) // goto new context for '' command ma
 		context_start = prev_line(prev_line(prev_line(p)));
 		context_end = next_line(next_line(next_line(p)));
 	}
-	return p;
+	return (p);
 }
-#endif /* FEATURE_VI_YANKMARK */
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
+
+static int isblnk(Byte c) // is the char a blank or tab
+{
+	return (c == ' ' || c == '\t');
+}
 
 //----- Set terminal attributes --------------------------------
 static void rawmode(void)
@@ -2090,21 +2147,22 @@ static void cookmode(void)
 }
 
 //----- Come here when we get a window resize signal ---------
-#if ENABLE_FEATURE_VI_USE_SIGNALS
-static void winch_sig(int sig ATTRIBUTE_UNUSED)
+#ifdef CONFIG_FEATURE_VI_USE_SIGNALS
+static void winch_sig(int sig)
 {
 	signal(SIGWINCH, winch_sig);
-	if (ENABLE_FEATURE_VI_WIN_RESIZE)
-		get_terminal_width_height(0, &columns, &rows);
+#ifdef CONFIG_FEATURE_VI_WIN_RESIZE
+	window_size_get(0);
+#endif							/* CONFIG_FEATURE_VI_WIN_RESIZE */
 	new_screen(rows, columns);	// get memory for virtual screen
 	redraw(TRUE);		// re-draw the screen
 }
 
 //----- Come here when we get a continue signal -------------------
-static void cont_sig(int sig ATTRIBUTE_UNUSED)
+static void cont_sig(int sig)
 {
 	rawmode();			// terminal to "raw"
-	last_status_cksum = 0;	// force status update
+	*status_buffer = '\0';	// clear the status buffer
 	redraw(TRUE);		// re-draw the screen
 
 	signal(SIGTSTP, suspend_sig);
@@ -2113,7 +2171,7 @@ static void cont_sig(int sig ATTRIBUTE_UNUSED)
 }
 
 //----- Come here when we get a Suspend signal -------------------
-static void suspend_sig(int sig ATTRIBUTE_UNUSED)
+static void suspend_sig(int sig)
 {
 	place_cursor(rows - 1, 0, FALSE);	// go to bottom of screen
 	clear_to_eol();		// Erase to end of line
@@ -2127,117 +2185,155 @@ static void suspend_sig(int sig ATTRIBUTE_UNUSED)
 //----- Come here when we get a signal ---------------------------
 static void catch_sig(int sig)
 {
+	signal(SIGHUP, catch_sig);
 	signal(SIGINT, catch_sig);
-	if (sig)
-		longjmp(restart, sig);
+	signal(SIGTERM, catch_sig);
+	signal(SIGALRM, catch_sig);
+	if(sig)
+	longjmp(restart, sig);
 }
-#endif /* FEATURE_VI_USE_SIGNALS */
+
+//----- Come here when we get a core dump signal -----------------
+static void core_sig(int sig)
+{
+	signal(SIGQUIT, core_sig);
+	signal(SIGILL, core_sig);
+	signal(SIGTRAP, core_sig);
+	signal(SIGIOT, core_sig);
+	signal(SIGABRT, core_sig);
+	signal(SIGFPE, core_sig);
+	signal(SIGBUS, core_sig);
+	signal(SIGSEGV, core_sig);
+#ifdef SIGSYS
+	signal(SIGSYS, core_sig);
+#endif
+
+	if(sig) {       // signaled
+	dot = bound_dot(dot);	// make sure "dot" is valid
+
+	longjmp(restart, sig);
+	}
+}
+#endif							/* CONFIG_FEATURE_VI_USE_SIGNALS */
 
 static int mysleep(int hund)	// sleep for 'h' 1/100 seconds
 {
-	struct pollfd pfd[1];
-
-	pfd[0].fd = 0;
-	pfd[0].events = POLLIN;
-	return safe_poll(pfd, 1, hund*10) > 0;
+	// Don't hang- Wait 5/100 seconds-  1 Sec= 1000000
+	fflush(stdout);
+	FD_ZERO(&rfds);
+	FD_SET(0, &rfds);
+	tv.tv_sec = 0;
+	tv.tv_usec = hund * 10000;
+	select(1, &rfds, NULL, NULL, &tv);
+	return (FD_ISSET(0, &rfds));
 }
 
-#define readbuffer bb_common_bufsiz1
-
+static Byte readbuffer[BUFSIZ];
 static int readed_for_parse;
 
 //----- IO Routines --------------------------------------------
-static char readit(void)	// read (maybe cursor) key from stdin
+static Byte readit(void)	// read (maybe cursor) key from stdin
 {
-	char c;
+	Byte c;
 	int n;
 	struct esc_cmds {
-		const char seq[4];
-		char val;
+		const char *seq;
+		Byte val;
 	};
 
 	static const struct esc_cmds esccmds[] = {
-		{"OA", VI_K_UP},       // cursor key Up
-		{"OB", VI_K_DOWN},     // cursor key Down
-		{"OC", VI_K_RIGHT},    // Cursor Key Right
-		{"OD", VI_K_LEFT},     // cursor key Left
-		{"OH", VI_K_HOME},     // Cursor Key Home
-		{"OF", VI_K_END},      // Cursor Key End
-		{"[A", VI_K_UP},       // cursor key Up
-		{"[B", VI_K_DOWN},     // cursor key Down
-		{"[C", VI_K_RIGHT},    // Cursor Key Right
-		{"[D", VI_K_LEFT},     // cursor key Left
-		{"[H", VI_K_HOME},     // Cursor Key Home
-		{"[F", VI_K_END},      // Cursor Key End
-		{"[1~", VI_K_HOME},    // Cursor Key Home
-		{"[2~", VI_K_INSERT},  // Cursor Key Insert
-		{"[4~", VI_K_END},     // Cursor Key End
-		{"[5~", VI_K_PAGEUP},  // Cursor Key Page Up
-		{"[6~", VI_K_PAGEDOWN},// Cursor Key Page Down
-		{"OP", VI_K_FUN1},     // Function Key F1
-		{"OQ", VI_K_FUN2},     // Function Key F2
-		{"OR", VI_K_FUN3},     // Function Key F3
-		{"OS", VI_K_FUN4},     // Function Key F4
-		// careful: these have no terminating NUL!
-		{"[15~", VI_K_FUN5},   // Function Key F5
-		{"[17~", VI_K_FUN6},   // Function Key F6
-		{"[18~", VI_K_FUN7},   // Function Key F7
-		{"[19~", VI_K_FUN8},   // Function Key F8
-		{"[20~", VI_K_FUN9},   // Function Key F9
-		{"[21~", VI_K_FUN10},  // Function Key F10
-		{"[23~", VI_K_FUN11},  // Function Key F11
-		{"[24~", VI_K_FUN12},  // Function Key F12
-		{"[11~", VI_K_FUN1},   // Function Key F1
-		{"[12~", VI_K_FUN2},   // Function Key F2
-		{"[13~", VI_K_FUN3},   // Function Key F3
-		{"[14~", VI_K_FUN4},   // Function Key F4
+		{"OA", (Byte) VI_K_UP},       // cursor key Up
+		{"OB", (Byte) VI_K_DOWN},     // cursor key Down
+		{"OC", (Byte) VI_K_RIGHT},    // Cursor Key Right
+		{"OD", (Byte) VI_K_LEFT},     // cursor key Left
+		{"OH", (Byte) VI_K_HOME},     // Cursor Key Home
+		{"OF", (Byte) VI_K_END},      // Cursor Key End
+		{"[A", (Byte) VI_K_UP},       // cursor key Up
+		{"[B", (Byte) VI_K_DOWN},     // cursor key Down
+		{"[C", (Byte) VI_K_RIGHT},    // Cursor Key Right
+		{"[D", (Byte) VI_K_LEFT},     // cursor key Left
+		{"[H", (Byte) VI_K_HOME},     // Cursor Key Home
+		{"[F", (Byte) VI_K_END},      // Cursor Key End
+		{"[1~", (Byte) VI_K_HOME},     // Cursor Key Home
+		{"[2~", (Byte) VI_K_INSERT},  // Cursor Key Insert
+		{"[4~", (Byte) VI_K_END},      // Cursor Key End
+		{"[5~", (Byte) VI_K_PAGEUP},  // Cursor Key Page Up
+		{"[6~", (Byte) VI_K_PAGEDOWN},        // Cursor Key Page Down
+		{"OP", (Byte) VI_K_FUN1},     // Function Key F1
+		{"OQ", (Byte) VI_K_FUN2},     // Function Key F2
+		{"OR", (Byte) VI_K_FUN3},     // Function Key F3
+		{"OS", (Byte) VI_K_FUN4},     // Function Key F4
+		{"[15~", (Byte) VI_K_FUN5},   // Function Key F5
+		{"[17~", (Byte) VI_K_FUN6},   // Function Key F6
+		{"[18~", (Byte) VI_K_FUN7},   // Function Key F7
+		{"[19~", (Byte) VI_K_FUN8},   // Function Key F8
+		{"[20~", (Byte) VI_K_FUN9},   // Function Key F9
+		{"[21~", (Byte) VI_K_FUN10},  // Function Key F10
+		{"[23~", (Byte) VI_K_FUN11},  // Function Key F11
+		{"[24~", (Byte) VI_K_FUN12},  // Function Key F12
+		{"[11~", (Byte) VI_K_FUN1},   // Function Key F1
+		{"[12~", (Byte) VI_K_FUN2},   // Function Key F2
+		{"[13~", (Byte) VI_K_FUN3},   // Function Key F3
+		{"[14~", (Byte) VI_K_FUN4},   // Function Key F4
 	};
-	enum { ESCCMDS_COUNT = ARRAY_SIZE(esccmds) };
 
-	alarm(0);	// turn alarm OFF while we wait for input
+#define ESCCMDS_COUNT (sizeof(esccmds)/sizeof(struct esc_cmds))
+
+	(void) alarm(0);	// turn alarm OFF while we wait for input
 	fflush(stdout);
 	n = readed_for_parse;
 	// get input from User- are there already input chars in Q?
 	if (n <= 0) {
+	  ri0:
 		// the Q is empty, wait for a typed char
-		n = safe_read(0, readbuffer, MAX_LINELEN - 1);
+		n = read(0, readbuffer, BUFSIZ - 1);
 		if (n < 0) {
-			if (errno == EBADF || errno == EFAULT || errno == EINVAL
-					|| errno == EIO)
+			if (errno == EINTR)
+				goto ri0;	// interrupted sys call
+			if (errno == EBADF)
+				editing = 0;
+			if (errno == EFAULT)
+				editing = 0;
+			if (errno == EINVAL)
+				editing = 0;
+			if (errno == EIO)
 				editing = 0;
 			errno = 0;
 		}
-		if (n <= 0)
+		if(n <= 0)
 			return 0;       // error
 		if (readbuffer[0] == 27) {
-			// This is an ESC char. Is this Esc sequence?
-			// Could be bare Esc key. See if there are any
-			// more chars to read after the ESC. This would
-			// be a Function or Cursor Key sequence.
-			struct pollfd pfd[1];
-			pfd[0].fd = 0;
-			pfd[0].events = POLLIN;
-			// keep reading while there are input chars and room in buffer
-			while (safe_poll(pfd, 1, 0) > 0 && n <= (MAX_LINELEN - 5)) {
-				// read the rest of the ESC string
-				int r = safe_read(0, readbuffer + n, MAX_LINELEN - n);
-				if (r > 0)
+	// This is an ESC char. Is this Esc sequence?
+	// Could be bare Esc key. See if there are any
+	// more chars to read after the ESC. This would
+	// be a Function or Cursor Key sequence.
+	FD_ZERO(&rfds);
+	FD_SET(0, &rfds);
+	tv.tv_sec = 0;
+	tv.tv_usec = 50000;	// Wait 5/100 seconds- 1 Sec=1000000
+
+	// keep reading while there are input chars and room in buffer
+			while (select(1, &rfds, NULL, NULL, &tv) > 0 && n <= (BUFSIZ - 5)) {
+		// read the rest of the ESC string
+				int r = read(0, (void *) (readbuffer + n), BUFSIZ - n);
+				if (r > 0) {
 					n += r;
+				}
 			}
 		}
 		readed_for_parse = n;
 	}
 	c = readbuffer[0];
-	if (c == 27 && n > 1) {
-		// Maybe cursor or function key?
+	if(c == 27 && n > 1) {
+	// Maybe cursor or function key?
 		const struct esc_cmds *eindex;
 
 		for (eindex = esccmds; eindex < &esccmds[ESCCMDS_COUNT]; eindex++) {
-			int cnt = strnlen(eindex->seq, 4);
+			int cnt = strlen(eindex->seq);
 
-			if (n <= cnt)
+			if(n <= cnt)
 				continue;
-			if (strncmp(eindex->seq, readbuffer + 1, cnt))
+			if(strncmp(eindex->seq, (char *) readbuffer + 1, cnt))
 				continue;
 			// is a Cursor key- put derived value back into Q
 			c = eindex->val;
@@ -2245,7 +2341,7 @@ static char readit(void)	// read (maybe cursor) key from stdin
 			n = cnt + 1;
 			break;
 		}
-		if (eindex == &esccmds[ESCCMDS_COUNT]) {
+		if(eindex == &esccmds[ESCCMDS_COUNT]) {
 			/* defined ESC sequence not found, set only one ESC */
 			n = 1;
 	}
@@ -2254,17 +2350,17 @@ static char readit(void)	// read (maybe cursor) key from stdin
 	}
 	// remove key sequence from Q
 	readed_for_parse -= n;
-	memmove(readbuffer, readbuffer + n, MAX_LINELEN - n);
-	alarm(3);	// we are done waiting for input, turn alarm ON
-	return c;
+	memmove(readbuffer, readbuffer + n, BUFSIZ - n);
+	(void) alarm(3);	// we are done waiting for input, turn alarm ON
+	return (c);
 }
 
 //----- IO Routines --------------------------------------------
-static char get_one_char(void)
+static Byte get_one_char(void)
 {
-	static char c;
+	static Byte c;
 
-#if ENABLE_FEATURE_VI_DOT_CMD
+#ifdef CONFIG_FEATURE_VI_DOT_CMD
 	// ! adding2q  && ioq == 0  read()
 	// ! adding2q  && ioq != 0  *ioq
 	// adding2q         *last_modifying_cmd= read()
@@ -2288,8 +2384,8 @@ static char get_one_char(void)
 		// adding STDIN chars to q
 		c = readit();	// get the users input
 		if (last_modifying_cmd != 0) {
-			int len = strlen(last_modifying_cmd);
-			if (len >= MAX_LINELEN - 1) {
+			int len = strlen((char *) last_modifying_cmd);
+			if (len + 1 >= BUFSIZ) {
 				psbs("last_modifying_cmd overrun");
 			} else {
 				// add new char to q
@@ -2297,33 +2393,30 @@ static char get_one_char(void)
 			}
 		}
 	}
-#else
+#else							/* CONFIG_FEATURE_VI_DOT_CMD */
 	c = readit();		// get the users input
-#endif /* FEATURE_VI_DOT_CMD */
-	return c;			// return the char, where ever it came from
+#endif							/* CONFIG_FEATURE_VI_DOT_CMD */
+	return (c);			// return the char, where ever it came from
 }
 
-static char *get_input_line(const char * prompt) // get input line- use "status line"
+static Byte *get_input_line(Byte * prompt) // get input line- use "status line"
 {
-	static char *obufp;
-
-	char buf[MAX_LINELEN];
-	char c;
+	Byte buf[BUFSIZ];
+	Byte c;
 	int i;
+	static Byte *obufp = NULL;
 
-	strcpy(buf, prompt);
-	last_status_cksum = 0;	// force status update
+	strcpy((char *) buf, (char *) prompt);
+	*status_buffer = '\0';	// clear the status buffer
 	place_cursor(rows - 1, 0, FALSE);	// go to Status line, bottom of screen
 	clear_to_eol();		// clear the line
 	write1(prompt);      // write out the :, /, or ? prompt
 
-	i = strlen(buf);
-	while (i < MAX_LINELEN) {
+	for (i = strlen((char *) buf); i < BUFSIZ;) {
 		c = get_one_char();	// read user input
 		if (c == '\n' || c == '\r' || c == 27)
 			break;		// is this end of input
-		if (c == erase_char || c == 8 || c == 127) {
-			// user wants to erase prev char
+		if (c == erase_char) {	// user wants to erase prev char
 			i--;		// backup to prev char
 			buf[i] = '\0';	// erase the char
 			buf[i + 1] = '\0';	// null terminate buffer
@@ -2334,117 +2427,118 @@ static char *get_input_line(const char * prompt) // get input line- use "status 
 		} else {
 			buf[i] = c;	// save char in buffer
 			buf[i + 1] = '\0';	// make sure buffer is null terminated
-			bb_putchar(c);   // echo the char back to user
+			putchar(c);   // echo the char back to user
 			i++;
 		}
 	}
 	refresh(FALSE);
 	free(obufp);
-	obufp = xstrdup(buf);
-	return obufp;
+	obufp = (Byte *) bb_xstrdup((char *) buf);
+	return (obufp);
 }
 
-static int file_size(const char *fn) // what is the byte size of "fn"
+static int file_size(const Byte * fn) // what is the byte size of "fn"
 {
 	struct stat st_buf;
-	int cnt;
+	int cnt, sr;
 
+	if (fn == 0 || strlen(fn) <= 0)
+		return (-1);
 	cnt = -1;
-	if (fn && fn[0] && stat(fn, &st_buf) == 0)	// see if file exists
+	sr = stat((char *) fn, &st_buf);	// see if file exists
+	if (sr >= 0) {
 		cnt = (int) st_buf.st_size;
-	return cnt;
+	}
+	return (cnt);
 }
 
-static int file_insert(const char * fn, char *p
-		USE_FEATURE_VI_READONLY(, int update_ro_status))
+static int file_insert(Byte * fn, Byte * p, int size)
 {
-	int cnt = -1;
-	int fd, size;
-	struct stat statbuf;
+	int fd, cnt;
 
-	/* Validate file */
-	if (stat(fn, &statbuf) < 0) {
-		psbs("\"%s\" %s", fn, strerror(errno));
+	cnt = -1;
+#ifdef CONFIG_FEATURE_VI_READONLY
+	readonly = FALSE;
+#endif							/* CONFIG_FEATURE_VI_READONLY */
+	if (fn == 0 || strlen((char*) fn) <= 0) {
+		psbs("No filename given");
 		goto fi0;
 	}
-	if ((statbuf.st_mode & S_IFREG) == 0) {
-		// This is not a regular file
-		psbs("\"%s\" Not a regular file", fn);
+	if (size == 0) {
+		// OK- this is just a no-op
+		cnt = 0;
 		goto fi0;
 	}
-	/* // this check is done by open()
-	if ((statbuf.st_mode & (S_IRUSR | S_IRGRP | S_IROTH)) == 0) {
-		// dont have any read permissions
-		psbs("\"%s\" Not readable", fn);
+	if (size < 0) {
+		psbs("Trying to insert a negative number (%d) of characters", size);
 		goto fi0;
 	}
-	*/
 	if (p < text || p > end) {
 		psbs("Trying to insert file outside of memory");
 		goto fi0;
 	}
 
-	// read file to buffer
-	fd = open(fn, O_RDONLY);
+	// see if we can open the file
+#ifdef CONFIG_FEATURE_VI_READONLY
+	if (vi_readonly) goto fi1;		// do not try write-mode
+#endif
+	fd = open((char *) fn, O_RDWR);			// assume read & write
 	if (fd < 0) {
-		psbs("\"%s\" %s", fn, strerror(errno));
-		goto fi0;
+		// could not open for writing- maybe file is read only
+#ifdef CONFIG_FEATURE_VI_READONLY
+  fi1:
+#endif
+		fd = open((char *) fn, O_RDONLY);	// try read-only
+		if (fd < 0) {
+			psbs("\"%s\" %s", fn, "could not open file");
+			goto fi0;
+		}
+#ifdef CONFIG_FEATURE_VI_READONLY
+		// got the file- read-only
+		readonly = TRUE;
+#endif							/* CONFIG_FEATURE_VI_READONLY */
 	}
-	size = statbuf.st_size;
 	p = text_hole_make(p, size);
-	if (p == NULL)
-		goto fi0;
-	cnt = safe_read(fd, p, size);
+	cnt = read(fd, p, size);
+	close(fd);
 	if (cnt < 0) {
-		psbs("\"%s\" %s", fn, strerror(errno));
+		cnt = -1;
 		p = text_hole_delete(p, p + size - 1);	// un-do buffer insert
+		psbs("could not read file \"%s\"", fn);
 	} else if (cnt < size) {
 		// There was a partial read, shrink unused space text[]
 		p = text_hole_delete(p + cnt, p + (size - cnt) - 1);	// un-do buffer insert
-		psbs("cannot read all of file \"%s\"", fn);
+		psbs("could not read all of file \"%s\"", fn);
 	}
 	if (cnt >= size)
-		file_modified++;
-	close(fd);
- fi0:
-#if ENABLE_FEATURE_VI_READONLY
-	if (update_ro_status
-	 && ((access(fn, W_OK) < 0) ||
-		/* root will always have access()
-		 * so we check fileperms too */
-		!(statbuf.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH))
-	    )
-	) {
-		SET_READONLY_FILE(readonly_mode);
-	}
-#endif
-	return cnt;
+		file_modified = TRUE;
+  fi0:
+	return (cnt);
 }
 
-
-static int file_write(char * fn, char * first, char * last)
+static int file_write(Byte * fn, Byte * first, Byte * last)
 {
 	int fd, cnt, charcnt;
 
 	if (fn == 0) {
 		psbs("No current filename");
-		return -2;
+		return (-1);
 	}
 	charcnt = 0;
 	// FIXIT- use the correct umask()
-	fd = open(fn, (O_WRONLY | O_CREAT | O_TRUNC), 0664);
+	fd = open((char *) fn, (O_WRONLY | O_CREAT | O_TRUNC), 0664);
 	if (fd < 0)
-		return -1;
+		return (-1);
 	cnt = last - first + 1;
 	charcnt = write(fd, first, cnt);
 	if (charcnt == cnt) {
 		// good write
-		//file_modified = FALSE; // the file has not been modified
+		//file_modified= FALSE; // the file has not been modified
 	} else {
 		charcnt = 0;
 	}
 	close(fd);
-	return charcnt;
+	return (charcnt);
 }
 
 //----- Terminal Drawing ---------------------------------------
@@ -2462,16 +2556,16 @@ static int file_write(char * fn, char * first, char * last)
 //----- Move the cursor to row x col (count from 0, not 1) -------
 static void place_cursor(int row, int col, int opti)
 {
-	char cm1[MAX_LINELEN];
+	char cm1[BUFSIZ];
 	char *cm;
-#if ENABLE_FEATURE_VI_OPTIMIZE_CURSOR
-	char cm2[MAX_LINELEN];
-	char *screenp;
-	// char cm3[MAX_LINELEN];
-	int Rrow = last_row;
-#endif
+#ifdef CONFIG_FEATURE_VI_OPTIMIZE_CURSOR
+	char cm2[BUFSIZ];
+	Byte *screenp;
+	// char cm3[BUFSIZ];
+	int Rrow= last_row;
+#endif							/* CONFIG_FEATURE_VI_OPTIMIZE_CURSOR */
 
-	memset(cm1, '\0', MAX_LINELEN);  // clear the buffer
+	memset(cm1, '\0', BUFSIZ - 1);  // clear the buffer
 
 	if (row < 0) row = 0;
 	if (row >= rows) row = rows - 1;
@@ -2479,15 +2573,14 @@ static void place_cursor(int row, int col, int opti)
 	if (col >= columns) col = columns - 1;
 
 	//----- 1.  Try the standard terminal ESC sequence
-	sprintf(cm1, CMrc, row + 1, col + 1);
-	cm = cm1;
-	if (!opti)
-		goto pc0;
+	sprintf((char *) cm1, CMrc, row + 1, col + 1);
+	cm= cm1;
+	if (! opti) goto pc0;
 
-#if ENABLE_FEATURE_VI_OPTIMIZE_CURSOR
+#ifdef CONFIG_FEATURE_VI_OPTIMIZE_CURSOR
 	//----- find the minimum # of chars to move cursor -------------
 	//----- 2.  Try moving with discreet chars (Newline, [back]space, ...)
-	memset(cm2, '\0', MAX_LINELEN);  // clear the buffer
+	memset(cm2, '\0', BUFSIZ - 1);  // clear the buffer
 
 	// move to the correct row
 	while (row < Rrow) {
@@ -2511,14 +2604,14 @@ static void place_cursor(int row, int col, int opti)
 	//---------------------------------------------
 
 	// pick the shortest cursor motion to send out
-	cm = cm1;
+	cm= cm1;
 	if (strlen(cm2) < strlen(cm)) {
-		cm = cm2;
+		cm= cm2;
 	}  /* else if (strlen(cm3) < strlen(cm)) {
 		cm= cm3;
 	} */
-#endif /* FEATURE_VI_OPTIMIZE_CURSOR */
- pc0:
+#endif							/* CONFIG_FEATURE_VI_OPTIMIZE_CURSOR */
+  pc0:
 	write1(cm);                 // move the cursor
 }
 
@@ -2551,17 +2644,17 @@ static void flash(int h)
 {
 	standout_start();	// send "start reverse video" sequence
 	redraw(TRUE);
-	mysleep(h);
+	(void) mysleep(h);
 	standout_end();		// send "end reverse video" sequence
 	redraw(TRUE);
 }
 
 static void Indicate_Error(void)
 {
-#if ENABLE_FEATURE_VI_CRASHME
+#ifdef CONFIG_FEATURE_VI_CRASHME
 	if (crashme > 0)
 		return;			// generate a random command
-#endif
+#endif							/* CONFIG_FEATURE_VI_CRASHME */
 	if (!err_method) {
 		write1(bell);   // send out a bell character
 	} else {
@@ -2576,103 +2669,68 @@ static void screen_erase(void)
 	memset(screen, ' ', screensize);	// clear new screen
 }
 
-static int bufsum(char *buf, int count)
-{
-	int sum = 0;
-	char *e = buf + count;
-
-	while (buf < e)
-		sum += (unsigned char) *buf++;
-	return sum;
-}
-
 //----- Draw the status line at bottom of the screen -------------
 static void show_status_line(void)
 {
-	int cnt = 0, cksum = 0;
+	static int last_cksum;
+	int l, cnt, cksum;
 
-	// either we already have an error or status message, or we
-	// create one.
-	if (!have_status_msg) {
-		cnt = format_edit_status();
-		cksum = bufsum(status_buffer, cnt);
-	}
-	if (have_status_msg || ((cnt > 0 && last_status_cksum != cksum))) {
-		last_status_cksum= cksum;		// remember if we have seen this line
+	//edit_status();
+	cnt = strlen((char *) status_buffer);
+	for (cksum= l= 0; l < cnt; l++) { cksum += (int)(status_buffer[l]); }
+	// don't write the status line unless it changes
+	if (cnt > 0 && last_cksum != cksum) {
+		last_cksum= cksum;		// remember if we have seen this line
 		place_cursor(rows - 1, 0, FALSE);	// put cursor on status line
 		write1(status_buffer);
 		clear_to_eol();
-		if (have_status_msg) {
-			if (((int)strlen(status_buffer) - (have_status_msg - 1)) >
-					(columns - 1) ) {
-				have_status_msg = 0;
-				Hit_Return();
-			}
-			have_status_msg = 0;
-		}
 		place_cursor(crow, ccol, FALSE);	// put cursor back in correct place
 	}
 	fflush(stdout);
 }
 
 //----- format the status buffer, the bottom line of screen ------
-// format status buffer, with STANDOUT mode
+// print status buffer, with STANDOUT mode
 static void psbs(const char *format, ...)
 {
 	va_list args;
 
 	va_start(args, format);
-	strcpy(status_buffer, SOs);	// Terminal standout mode on
-	vsprintf(status_buffer + strlen(status_buffer), format, args);
-	strcat(status_buffer, SOn);	// Terminal standout mode off
+	strcpy((char *) status_buffer, SOs);	// Terminal standout mode on
+	vsprintf((char *) status_buffer + strlen((char *) status_buffer), format, args);
+	strcat((char *) status_buffer, SOn);	// Terminal standout mode off
 	va_end(args);
+	show_status_line();
 
-	have_status_msg = 1 + sizeof(SOs) + sizeof(SOn) - 2;
+	return;
 }
 
-// format status buffer
+// print status buffer
 static void psb(const char *format, ...)
 {
 	va_list args;
 
 	va_start(args, format);
-	vsprintf(status_buffer, format, args);
+	vsprintf((char *) status_buffer, format, args);
 	va_end(args);
-
-	have_status_msg = 1;
+	show_status_line();
+	return;
 }
 
-static void ni(const char * s) // display messages
+static void ni(Byte * s) // display messages
 {
-	char buf[MAX_LINELEN];
+	Byte buf[BUFSIZ];
 
 	print_literal(buf, s);
 	psbs("\'%s\' is not implemented", buf);
 }
 
-static int format_edit_status(void)	// show file status on status line
+static void edit_status(void)	// show file status on status line
 {
-	static int tot;
-	static const char cmd_mode_indicator[] ALIGN1 = "-IR-";
-	int cur, percent, ret, trunc_at;
+	int cur, tot, percent;
 
-	// file_modified is now a counter rather than a flag.  this
-	// helps reduce the amount of line counting we need to do.
-	// (this will cause a mis-reporting of modified status
-	// once every MAXINT editing operations.)
-
-	// it would be nice to do a similar optimization here -- if
-	// we haven't done a motion that could have changed which line
-	// we're on, then we shouldn't have to do this count_lines()
 	cur = count_lines(text, dot);
-
-	// reduce counting -- the total lines can't have
-	// changed if we haven't done any edits.
-	if (file_modified != last_file_modified) {
-		tot = cur + count_lines(dot, end - 1) - 1;
-		last_file_modified = file_modified;
-	}
-
+	tot = count_lines(text, end - 1);
 	//    current line         percent
 	//   -------------    ~~ ----------
 	//    total lines            100
@@ -2683,27 +2741,18 @@ static int format_edit_status(void)	// show file status on status line
 		percent = 100;
 	}
 
-	trunc_at = columns < STATUS_BUFFER_LEN-1 ?
-		columns : STATUS_BUFFER_LEN-1;
-
-	ret = snprintf(status_buffer, trunc_at+1,
-#if ENABLE_FEATURE_VI_READONLY
-		"%c %s%s%s %d/%d %d%%",
-#else
-		"%c %s%s %d/%d %d%%",
-#endif
-		cmd_mode_indicator[cmd_mode & 3],
-		(current_filename != NULL ? current_filename : "No file"),
-#if ENABLE_FEATURE_VI_READONLY
-		(readonly_mode ? " [Readonly]" : ""),
-#endif
-		(file_modified ? " [Modified]" : ""),
-		cur, tot, percent);
-
-	if (ret >= 0 && ret < trunc_at)
-		return ret;  /* it all fit */
-
-	return trunc_at;  /* had to truncate */
+	sprintf((char *) status_buffer,
+			"\"%s\""
+#ifdef CONFIG_FEATURE_VI_READONLY
+			"%s"
+#endif							/* CONFIG_FEATURE_VI_READONLY */
+			"%s line %d of %d --%d%%--",
+			(cfn != 0 ? (char *) cfn : "No file"),
+#ifdef CONFIG_FEATURE_VI_READONLY
+			((vi_readonly || readonly) ? " [Read only]" : ""),
+#endif							/* CONFIG_FEATURE_VI_READONLY */
+			(file_modified ? " [modified]" : ""),
+			cur, tot, percent);
 }
 
 //----- Force refresh of all Lines -----------------------------
@@ -2712,19 +2761,17 @@ static void redraw(int full_screen)
 	place_cursor(0, 0, FALSE);	// put cursor in correct place
 	clear_to_eos();		// tel terminal to erase display
 	screen_erase();		// erase the internal screen buffer
-	last_status_cksum = 0;	// force status update
 	refresh(full_screen);	// this will redraw the entire display
-	show_status_line();
 }
 
 //----- Format a text[] line into a buffer ---------------------
-static void format_line(char *dest, char *src, int li)
+static void format_line(Byte *dest, Byte *src, int li)
 {
 	int co;
-	char c;
+	Byte c;
 
-	for (co = 0; co < MAX_SCR_COLS; co++) {
-		c = ' ';		// assume blank
+	for (co= 0; co < MAX_SCR_COLS; co++) {
+		c= ' ';		// assume blank
 		if (li > 0 && co == 0) {
 			c = '~';        // not first line, assume Tilde
 		}
@@ -2734,10 +2781,10 @@ static void format_line(char *dest, char *src, int li)
 		}
 		if (c == '\n')
 			break;
-		if ((c & 0x80) && !Isprint(c)) {
+		if (c > 127 && !Isprint(c)) {
 			c = '.';
 		}
-		if ((unsigned char)(c) < ' ' || c == 0x7f) {
+		if (c < ' ' || c == 127) {
 			if (c == '\t') {
 				c = ' ';
 				//       co %    8     !=     7
@@ -2746,9 +2793,9 @@ static void format_line(char *dest, char *src, int li)
 				}
 			} else {
 				dest[co++] = '^';
-				if (c == 0x7f)
+				if(c == 127)
 					c = '?';
-				else
+				 else
 					c += '@';       // make it visible
 			}
 		}
@@ -2768,16 +2815,16 @@ static void format_line(char *dest, char *src, int li)
 static void refresh(int full_screen)
 {
 	static int old_offset;
-
 	int li, changed;
-	char buf[MAX_SCR_COLS];
-	char *tp, *sp;		// pointer into text[] and screen[]
-#if ENABLE_FEATURE_VI_OPTIMIZE_CURSOR
-	int last_li = -2; // last line that changed- for optimizing cursor movement
-#endif
+	Byte buf[MAX_SCR_COLS];
+	Byte *tp, *sp;		// pointer into text[] and screen[]
+#ifdef CONFIG_FEATURE_VI_OPTIMIZE_CURSOR
+	int last_li= -2;				// last line that changed- for optimizing cursor movement
+#endif							/* CONFIG_FEATURE_VI_OPTIMIZE_CURSOR */
 
-	if (ENABLE_FEATURE_VI_WIN_RESIZE)
-		get_terminal_width_height(0, &columns, &rows);
+#ifdef CONFIG_FEATURE_VI_WIN_RESIZE
+	window_size_get(0);
+#endif							/* CONFIG_FEATURE_VI_WIN_RESIZE */
 	sync_cursor(dot, &crow, &ccol);	// where cursor will be (on "dot")
 	tp = screenbegin;	// index into text[] of top line
 
@@ -2790,7 +2837,7 @@ static void refresh(int full_screen)
 		format_line(buf, tp, li);
 
 		// skip to the end of the current text[] line
-		while (tp < end && *tp++ != '\n') /*no-op*/;
+		while (tp < end && *tp++ != '\n') /*no-op*/ ;
 
 		// see if there are any changes between vitual screen and buf
 		changed = FALSE;	// assume no change
@@ -2803,7 +2850,7 @@ static void refresh(int full_screen)
 		}
 		// compare newly formatted buffer with virtual screen
 		// look forward for first difference between buf and screen
-		for (; cs <= ce; cs++) {
+		for ( ; cs <= ce; cs++) {
 			if (buf[cs + offset] != sp[cs]) {
 				changed = TRUE;	// mark for redraw
 				break;
@@ -2821,7 +2868,7 @@ static void refresh(int full_screen)
 
 		// if horz offset has changed, force a redraw
 		if (offset != old_offset) {
- re0:
+  re0:
 			changed = TRUE;
 		}
 
@@ -2840,39 +2887,41 @@ static void refresh(int full_screen)
 				// to handle offsets correctly
 				place_cursor(li, cs, FALSE);
 			} else {
-#if ENABLE_FEATURE_VI_OPTIMIZE_CURSOR
+#ifdef CONFIG_FEATURE_VI_OPTIMIZE_CURSOR
 				// if this just the next line
 				//  try to optimize cursor movement
 				//  otherwise, use standard ESC sequence
 				place_cursor(li, cs, li == (last_li+1) ? TRUE : FALSE);
 				last_li= li;
-#else
+#else							/* CONFIG_FEATURE_VI_OPTIMIZE_CURSOR */
 				place_cursor(li, cs, FALSE);	// use standard ESC sequence
-#endif /* FEATURE_VI_OPTIMIZE_CURSOR */
+#endif							/* CONFIG_FEATURE_VI_OPTIMIZE_CURSOR */
 			}
 
+			edit_status();			// show current file status
+			show_status_line();
 			// write line out to terminal
 			{
-				int nic = ce - cs + 1;
-				char *out = sp + cs;
+				int nic = ce-cs+1;
+				char *out = sp+cs;
 
-				while (nic-- > 0) {
-					bb_putchar(*out);
+				while(nic-- > 0) {
+					putchar(*out);
 					out++;
 				}
 			}
-#if ENABLE_FEATURE_VI_OPTIMIZE_CURSOR
+#ifdef CONFIG_FEATURE_VI_OPTIMIZE_CURSOR
 			last_row = li;
-#endif
+#endif							/* CONFIG_FEATURE_VI_OPTIMIZE_CURSOR */
 		}
 	}
 
-#if ENABLE_FEATURE_VI_OPTIMIZE_CURSOR
+#ifdef CONFIG_FEATURE_VI_OPTIMIZE_CURSOR
 	place_cursor(crow, ccol, (crow == last_row) ? TRUE : FALSE);
 	last_row = crow;
 #else
 	place_cursor(crow, ccol, FALSE);
-#endif
+#endif							/* CONFIG_FEATURE_VI_OPTIMIZE_CURSOR */
 
 	if (offset != old_offset)
 		old_offset = offset;
@@ -2900,18 +2949,15 @@ static void refresh(int full_screen)
 //---------------------------------------------------------------------
 
 //----- Execute a Vi Command -----------------------------------
-static void do_cmd(char c)
+static void do_cmd(Byte c)
 {
-	const char *msg;
-	char c1, *p, *q, buf[9], *save_dot;
+	Byte c1, *p, *q, *msg, buf[9], *save_dot;
 	int cnt, i, j, dir, yf;
 
 	c1 = c;				// quiet the compiler
 	cnt = yf = dir = 0;	// quiet the compiler
-	msg = p = q = save_dot = buf;	// quiet the compiler
+	p = q = save_dot = msg = buf;	// quiet the compiler
 	memset(buf, '\0', 9);	// clear buf
-
-	show_status_line();
 
 	/* if this is a cursor key, skip these checks */
 	switch (c) {
@@ -2928,8 +2974,7 @@ static void do_cmd(char c)
 
 	if (cmd_mode == 2) {
 		//  flip-flop Insert/Replace mode
-		if (c == VI_K_INSERT)
-			goto dc_i;
+		if (c == VI_K_INSERT) goto dc_i;
 		// we are 'R'eplacing the current *dot with new char
 		if (*dot == '\n') {
 			// don't Replace past E-o-l
@@ -2953,7 +2998,7 @@ static void do_cmd(char c)
 		goto dc1;
 	}
 
- key_cmd_mode:
+key_cmd_mode:
 	switch (c) {
 		//case 0x01:	// soh
 		//case 0x09:	// ht
@@ -2963,11 +3008,11 @@ static void do_cmd(char c)
 		//case 0x10:	// dle
 		//case 0x11:	// dc1
 		//case 0x13:	// dc3
-#if ENABLE_FEATURE_VI_CRASHME
+#ifdef CONFIG_FEATURE_VI_CRASHME
 	case 0x14:			// dc4  ctrl-T
 		crashme = (crashme == 0) ? 1 : 0;
 		break;
-#endif
+#endif							/* CONFIG_FEATURE_VI_CRASHME */
 		//case 0x16:	// syn
 		//case 0x17:	// etb
 		//case 0x18:	// can
@@ -3006,7 +3051,7 @@ static void do_cmd(char c)
 			buf[1] = c + '@';
 			buf[2] = '\0';
 		}
-		ni(buf);
+		ni((Byte *) buf);
 		end_cmd_q();	// stop adding to q
 	case 0x00:			// nul- ignore
 		break;
@@ -3014,14 +3059,14 @@ static void do_cmd(char c)
 	case VI_K_PAGEUP:	// Cursor Key Page Up
 		dot_scroll(rows - 2, -1);
 		break;
-#if ENABLE_FEATURE_VI_USE_SIGNALS
+#ifdef CONFIG_FEATURE_VI_USE_SIGNALS
 	case 0x03:			// ctrl-C   interrupt
 		longjmp(restart, 1);
 		break;
 	case 26:			// ctrl-Z suspend
 		suspend_sig(SIGTSTP);
 		break;
-#endif
+#endif							/* CONFIG_FEATURE_VI_USE_SIGNALS */
 	case 4:			// ctrl-D  scroll down half screen
 		dot_scroll((rows - 2) / 2, 1);
 		break;
@@ -3033,16 +3078,19 @@ static void do_cmd(char c)
 		dot_scroll(rows - 2, 1);
 		break;
 	case 7:			// ctrl-G  show current status
-		last_status_cksum = 0;	// force status update
+		edit_status();
+		show_status_line();
 		break;
 	case 'h':			// h- move left
 	case VI_K_LEFT:	// cursor key Left
 	case 8:		// ctrl-H- move left    (This may be ERASE char)
-	case 0x7f:	// DEL- move left   (This may be ERASE char)
+	case 127:	// DEL- move left   (This may be ERASE char)
 		if (cmdcnt-- > 1) {
 			do_cmd(c);
 		}				// repeat cnt
 		dot_left();
+		edit_status();			// show current file status
+		show_status_line();
 		break;
 	case 10:			// Newline ^J
 	case 'j':			// j- goto next line, same col
@@ -3057,9 +3105,8 @@ static void do_cmd(char c)
 	case 18:			// ctrl-R  force redraw
 		place_cursor(0, 0, FALSE);	// put cursor in correct place
 		clear_to_eos();	// tel terminal to erase display
-		mysleep(10);
+		(void) mysleep(10);
 		screen_erase();	// erase the internal screen buffer
-		last_status_cksum = 0;	// force status update
 		refresh(TRUE);	// this will redraw the entire display
 		break;
 	case 13:			// Carriage Return ^M
@@ -3081,7 +3128,7 @@ static void do_cmd(char c)
 			indicate_error(c);
 		cmd_mode = 0;	// stop insrting
 		end_cmd_q();
-		last_status_cksum = 0;	// force status update
+		*status_buffer = '\0';	// clear status buffer
 		break;
 	case ' ':			// move right
 	case 'l':			// move right
@@ -3091,7 +3138,7 @@ static void do_cmd(char c)
 		}				// repeat cnt
 		dot_right();
 		break;
-#if ENABLE_FEATURE_VI_YANKMARK
+#ifdef CONFIG_FEATURE_VI_YANKMARK
 	case '"':			// "- name a register to use for Delete/Yank
 		c1 = get_one_char();
 		c1 = tolower(c1);
@@ -3107,7 +3154,7 @@ static void do_cmd(char c)
 		if (islower(c1)) {
 			c1 = c1 - 'a';
 			// get the b-o-l
-			q = mark[(unsigned char) c1];
+			q = mark[(int) c1];
 			if (text <= q && q < end) {
 				dot = q;
 				dot_begin();	// go to B-o-l
@@ -3144,7 +3191,7 @@ static void do_cmd(char c)
 			break;
 		}
 		// are we putting whole lines or strings
-		if (strchr(p, '\n') != NULL) {
+		if (strchr((char *) p, '\n') != NULL) {
 			if (c == 'P') {
 				dot_begin();	// putting lines- Put above
 			}
@@ -3173,7 +3220,7 @@ static void do_cmd(char c)
 			dot_skip_over_ws();
 		}
 		break;
-#endif /* FEATURE_VI_YANKMARK */
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
 	case '$':			// $- goto end of line
 	case VI_K_END:		// Cursor Key End
 		if (cmdcnt-- > 1) {
@@ -3207,8 +3254,7 @@ static void do_cmd(char c)
 		if (cmdcnt-- > 1) {
 			do_cmd(';');
 		}				// repeat cnt
-		if (last_forward_char == 0)
-			break;
+		if (last_forward_char == 0) break;
 		q = dot + 1;
 		while (q < end - 1 && *q != '\n' && *q != last_forward_char) {
 			q++;
@@ -3223,27 +3269,27 @@ static void do_cmd(char c)
 		dot_prev();
 		dot_skip_over_ws();
 		break;
-#if ENABLE_FEATURE_VI_DOT_CMD
+#ifdef CONFIG_FEATURE_VI_DOT_CMD
 	case '.':			// .- repeat the last modifying command
 		// Stuff the last_modifying_cmd back into stdin
 		// and let it be re-executed.
 		if (last_modifying_cmd != 0) {
-			ioq = ioq_start = xstrdup(last_modifying_cmd);
+			ioq = ioq_start = (Byte *) bb_xstrdup((char *) last_modifying_cmd);
 		}
 		break;
-#endif
-#if ENABLE_FEATURE_VI_SEARCH
+#endif							/* CONFIG_FEATURE_VI_DOT_CMD */
+#ifdef CONFIG_FEATURE_VI_SEARCH
 	case '?':			// /- search for a pattern
 	case '/':			// /- search for a pattern
 		buf[0] = c;
 		buf[1] = '\0';
 		q = get_input_line(buf);	// get input line- use "status line"
-		if (q[0] && !q[1])
-			goto dc3; // if no pat re-use old pat
-		if (q[0]) {       // strlen(q) > 1: new pat- save it and find
+		if (strlen((char *) q) == 1)
+			goto dc3;	// if no pat re-use old pat
+		if (strlen((char *) q) > 1) {	// new pat- save it and find
 			// there is a new pat
 			free(last_search_pattern);
-			last_search_pattern = xstrdup(q);
+			last_search_pattern = (Byte *) bb_xstrdup((char *) q);
 			goto dc3;	// now find the pattern
 		}
 		// user changed mind and erased the "/"-  do nothing
@@ -3266,9 +3312,9 @@ static void do_cmd(char c)
 		if (cmdcnt-- > 1) {
 			do_cmd(c);
 		}				// repeat cnt
- dc3:
+	  dc3:
 		if (last_search_pattern == 0) {
-			msg = "No previous regular expression";
+			msg = (Byte *) "No previous regular expression";
 			goto dc2;
 		}
 		if (last_search_pattern[0] == '/') {
@@ -3279,11 +3325,11 @@ static void do_cmd(char c)
 			dir = BACK;
 			p = dot - 1;
 		}
- dc4:
+	  dc4:
 		q = char_search(p, last_search_pattern + 1, dir, FULL);
 		if (q != NULL) {
 			dot = q;	// good search, update "dot"
-			msg = "";
+			msg = (Byte *) "";
 			goto dc2;
 		}
 		// no pattern found between "dot" and "end"- continue at top
@@ -3294,30 +3340,29 @@ static void do_cmd(char c)
 		q = char_search(p, last_search_pattern + 1, dir, FULL);
 		if (q != NULL) {	// found something
 			dot = q;	// found new pattern- goto it
-			msg = "search hit BOTTOM, continuing at TOP";
+			msg = (Byte *) "search hit BOTTOM, continuing at TOP";
 			if (dir == BACK) {
-				msg = "search hit TOP, continuing at BOTTOM";
+				msg = (Byte *) "search hit TOP, continuing at BOTTOM";
 			}
 		} else {
-			msg = "Pattern not found";
+			msg = (Byte *) "Pattern not found";
 		}
- dc2:
-		if (*msg)
-			psbs("%s", msg);
+	  dc2:
+		psbs("%s", msg);
 		break;
 	case '{':			// {- move backward paragraph
-		q = char_search(dot, "\n\n", BACK, FULL);
+		q = char_search(dot, (Byte *) "\n\n", BACK, FULL);
 		if (q != NULL) {	// found blank line
 			dot = next_line(q);	// move to next blank line
 		}
 		break;
 	case '}':			// }- move forward paragraph
-		q = char_search(dot, "\n\n", FORWARD, FULL);
+		q = char_search(dot, (Byte *) "\n\n", FORWARD, FULL);
 		if (q != NULL) {	// found blank line
 			dot = next_line(q);	// move to next blank line
 		}
 		break;
-#endif /* FEATURE_VI_SEARCH */
+#endif							/* CONFIG_FEATURE_VI_SEARCH */
 	case '0':			// 0- goto begining of line
 	case '1':			// 1-
 	case '2':			// 2-
@@ -3335,58 +3380,48 @@ static void do_cmd(char c)
 		}
 		break;
 	case ':':			// :- the colon mode commands
-		p = get_input_line(":");	// get input line- use "status line"
-#if ENABLE_FEATURE_VI_COLON
+		p = get_input_line((Byte *) ":");	// get input line- use "status line"
+#ifdef CONFIG_FEATURE_VI_COLON
 		colon(p);		// execute the command
-#else
+#else							/* CONFIG_FEATURE_VI_COLON */
 		if (*p == ':')
 			p++;				// move past the ':'
-		cnt = strlen(p);
+		cnt = strlen((char *) p);
 		if (cnt <= 0)
 			break;
-		if (strncasecmp(p, "quit", cnt) == 0
-		 || strncasecmp(p, "q!", cnt) == 0   // delete lines
-		) {
+		if (strncasecmp((char *) p, "quit", cnt) == 0 ||
+			strncasecmp((char *) p, "q!", cnt) == 0) {	// delete lines
 			if (file_modified && p[1] != '!') {
 				psbs("No write since last change (:quit! overrides)");
 			} else {
 				editing = 0;
 			}
-		} else if (strncasecmp(p, "write", cnt) == 0
-		        || strncasecmp(p, "wq", cnt) == 0
-		        || strncasecmp(p, "wn", cnt) == 0
-		        || strncasecmp(p, "x", cnt) == 0
-		) {
-			cnt = file_write(current_filename, text, end - 1);
-			if (cnt < 0) {
-				if (cnt == -1)
-					psbs("Write error: %s", strerror(errno));
-			} else {
-				file_modified = 0;
-				last_file_modified = -1;
-				psb("\"%s\" %dL, %dC", current_filename, count_lines(text, end - 1), cnt);
-				if (p[0] == 'x' || p[1] == 'q' || p[1] == 'n'
-				 || p[0] == 'X' || p[1] == 'Q' || p[1] == 'N'
-				) {
-					editing = 0;
-				}
+		} else if (strncasecmp((char *) p, "write", cnt) == 0 ||
+				   strncasecmp((char *) p, "wq", cnt) == 0 ||
+				   strncasecmp((char *) p, "x", cnt) == 0) {
+			cnt = file_write(cfn, text, end - 1);
+			file_modified = FALSE;
+			psb("\"%s\" %dL, %dC", cfn, count_lines(text, end - 1), cnt);
+			if (p[0] == 'x' || p[1] == 'q') {
+				editing = 0;
 			}
-		} else if (strncasecmp(p, "file", cnt) == 0) {
-			last_status_cksum = 0;	// force status update
-		} else if (sscanf(p, "%d", &j) > 0) {
+		} else if (strncasecmp((char *) p, "file", cnt) == 0 ) {
+			edit_status();			// show current file status
+			show_status_line();
+		} else if (sscanf((char *) p, "%d", &j) > 0) {
 			dot = find_line(j);		// go to line # j
 			dot_skip_over_ws();
 		} else {		// unrecognised cmd
-			ni(p);
+			ni((Byte *) p);
 		}
-#endif /* !FEATURE_VI_COLON */
+#endif							/* CONFIG_FEATURE_VI_COLON */
 		break;
 	case '<':			// <- Left  shift something
 	case '>':			// >- Right shift something
 		cnt = count_lines(text, dot);	// remember what line we are on
 		c1 = get_one_char();	// get the type of thing to delete
 		find_range(&p, &q, c1);
-		yank_delete(p, q, 1, YANKONLY);	// save copy before change
+		(void) yank_delete(p, q, 1, YANKONLY);	// save copy before change
 		p = begin_line(p);
 		q = end_line(q);
 		i = count_lines(p, q);	// # of lines we are shifting
@@ -3395,16 +3430,16 @@ static void do_cmd(char c)
 				// shift left- remove tab or 8 spaces
 				if (*p == '\t') {
 					// shrink buffer 1 char
-					text_hole_delete(p, p);
+					(void) text_hole_delete(p, p);
 				} else if (*p == ' ') {
 					// we should be calculating columns, not just SPACE
 					for (j = 0; *p == ' ' && j < tabstop; j++) {
-						text_hole_delete(p, p);
+						(void) text_hole_delete(p, p);
 					}
 				}
 			} else if (c == '>') {
 				// shift right -- add tab or 8 spaces
-				char_insert(p, '\t');
+				(void) char_insert(p, '\t');
 			}
 		}
 		dot = find_line(cnt);	// what line were we on
@@ -3443,10 +3478,10 @@ static void do_cmd(char c)
 		dot = yank_delete(save_dot, dot, 0, YANKDEL);	// delete to e-o-l
 		if (c == 'C')
 			goto dc_i;	// start inserting
-#if ENABLE_FEATURE_VI_DOT_CMD
+#ifdef CONFIG_FEATURE_VI_DOT_CMD
 		if (c == 'D')
 			end_cmd_q();	// stop adding to q
-#endif
+#endif							/* CONFIG_FEATURE_VI_DOT_CMD */
 		break;
 	case 'G':		// G- goto to a line number (default= E-O-F)
 		dot = end - 1;				// assume E-O-F
@@ -3471,8 +3506,9 @@ static void do_cmd(char c)
 		//**** fall thru to ... 'i'
 	case 'i':			// i- insert before current char
 	case VI_K_INSERT:	// Cursor Key Insert
- dc_i:
+	  dc_i:
 		cmd_mode = 1;	// start insrting
+		psb("-- Insert --");
 		break;
 	case 'J':			// J- join current and next lines together
 		if (cmdcnt-- > 2) {
@@ -3481,8 +3517,8 @@ static void do_cmd(char c)
 		dot_end();		// move to NL
 		if (dot < end - 1) {	// make sure not last char in text[]
 			*dot++ = ' ';	// replace NL with space
-			file_modified++;
-			while (isblank(*dot)) {	// delete leading WS
+			file_modified = TRUE;
+			while (isblnk(*dot)) {	// delete leading WS
 				dot_delete();
 			}
 		}
@@ -3520,8 +3556,9 @@ static void do_cmd(char c)
 		goto dc_i;
 		break;
 	case 'R':			// R- continuous Replace char
- dc5:
+	  dc5:
 		cmd_mode = 2;
+		psb("-- Replace --");
 		break;
 	case 'X':			// X- delete char before dot
 	case 'x':			// x- delete the current char
@@ -3548,16 +3585,14 @@ static void do_cmd(char c)
 			indicate_error(c);
 			break;
 		}
-		if (file_modified) {
-			if (ENABLE_FEATURE_VI_READONLY && readonly_mode) {
-				psbs("\"%s\" File is read only", current_filename);
-				break;
-			}
-			cnt = file_write(current_filename, text, end - 1);
-			if (cnt < 0) {
-				if (cnt == -1)
-					psbs("Write error: %s", strerror(errno));
-			} else if (cnt == (end - 1 - text + 1)) {
+		if (file_modified
+#ifdef CONFIG_FEATURE_VI_READONLY
+			&& ! vi_readonly
+			&& ! readonly
+#endif							/* CONFIG_FEATURE_VI_READONLY */
+			) {
+			cnt = file_write(cfn, text, end - 1);
+			if (cnt == (end - 1 - text + 1)) {
 				editing = 0;
 			}
 		} else {
@@ -3590,15 +3625,15 @@ static void do_cmd(char c)
 		break;
 	case 'c':			// c- change something
 	case 'd':			// d- delete something
-#if ENABLE_FEATURE_VI_YANKMARK
+#ifdef CONFIG_FEATURE_VI_YANKMARK
 	case 'y':			// y- yank   something
 	case 'Y':			// Y- Yank a line
-#endif
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
 		yf = YANKDEL;	// assume either "c" or "d"
-#if ENABLE_FEATURE_VI_YANKMARK
+#ifdef CONFIG_FEATURE_VI_YANKMARK
 		if (c == 'y' || c == 'Y')
 			yf = YANKONLY;
-#endif
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
 		c1 = 'y';
 		if (c != 'Y')
 			c1 = get_one_char();	// get the type of thing to delete
@@ -3608,7 +3643,7 @@ static void do_cmd(char c)
 		} else if (strchr("wW", c1)) {
 			if (c == 'c') {
 				// don't include trailing WS as part of word
-				while (isblank(*q)) {
+				while (isblnk(*q)) {
 					if (q <= text || q[-1] == '\n')
 						break;
 					q--;
@@ -3639,25 +3674,25 @@ static void do_cmd(char c)
 		if (c1 != 27) {
 			// if CHANGING, not deleting, start inserting after the delete
 			if (c == 'c') {
-				strcpy(buf, "Change");
+				strcpy((char *) buf, "Change");
 				goto dc_i;	// start inserting
 			}
 			if (c == 'd') {
-				strcpy(buf, "Delete");
+				strcpy((char *) buf, "Delete");
 			}
-#if ENABLE_FEATURE_VI_YANKMARK
+#ifdef CONFIG_FEATURE_VI_YANKMARK
 			if (c == 'y' || c == 'Y') {
-				strcpy(buf, "Yank");
+				strcpy((char *) buf, "Yank");
 			}
 			p = reg[YDreg];
-			q = p + strlen(p);
+			q = p + strlen((char *) p);
 			for (cnt = 0; p <= q; p++) {
 				if (*p == '\n')
 					cnt++;
 			}
 			psb("%s %d lines (%d chars) using [%c]",
-				buf, cnt, strlen(reg[YDreg]), what_reg());
-#endif
+				buf, cnt, strlen((char *) reg[YDreg]), what_reg());
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
 			end_cmd_q();	// stop adding to q
 		}
 		break;
@@ -3673,16 +3708,16 @@ static void do_cmd(char c)
 		c1 = get_one_char();	// get the replacement char
 		if (*dot != '\n') {
 			*dot = c1;
-			file_modified++;	// has the file been modified
+			file_modified = TRUE;	// has the file been modified
 		}
 		end_cmd_q();	// stop adding to q
 		break;
 	case 't':			// t- move to char prior to next x
-		last_forward_char = get_one_char();
-		do_cmd(';');
-		if (*dot == last_forward_char)
-			dot_left();
-		last_forward_char= 0;
+                last_forward_char = get_one_char();
+                do_cmd(';');
+                if (*dot == last_forward_char)
+                        dot_left();
+                last_forward_char= 0;
 		break;
 	case 'w':			// w- forward a word
 		if (cmdcnt-- > 1) {
@@ -3718,10 +3753,10 @@ static void do_cmd(char c)
 		}				// repeat cnt
 		if (islower(*dot)) {
 			*dot = toupper(*dot);
-			file_modified++;	// has the file been modified
+			file_modified = TRUE;	// has the file been modified
 		} else if (isupper(*dot)) {
 			*dot = tolower(*dot);
-			file_modified++;	// has the file been modified
+			file_modified = TRUE;	// has the file been modified
 		}
 		dot_right();
 		end_cmd_q();	// stop adding to q
@@ -3746,19 +3781,19 @@ static void do_cmd(char c)
 		break;
 	}
 
- dc1:
+  dc1:
 	// if text[] just became empty, add back an empty line
 	if (end == text) {
-		char_insert(text, '\n');	// start empty buf with dummy line
+		(void) char_insert(text, '\n');	// start empty buf with dummy line
 		dot = text;
 	}
 	// it is OK for dot to exactly equal to end, otherwise check dot validity
 	if (dot != end) {
 		dot = bound_dot(dot);	// make sure "dot" is valid
 	}
-#if ENABLE_FEATURE_VI_YANKMARK
+#ifdef CONFIG_FEATURE_VI_YANKMARK
 	check_context(c);	// update the current context
-#endif
+#endif							/* CONFIG_FEATURE_VI_YANKMARK */
 
 	if (!isdigit(c))
 		cmdcnt = 0;		// cmd was not a number, reset cmdcnt
@@ -3768,7 +3803,7 @@ static void do_cmd(char c)
 		dot--;
 }
 
-#if ENABLE_FEATURE_VI_CRASHME
+#ifdef CONFIG_FEATURE_VI_CRASHME
 static int totalcmds = 0;
 static int Mp = 85;             // Movement command Probability
 static int Np = 90;             // Non-movement command Probability
@@ -3777,15 +3812,14 @@ static int Ip = 97;             // Insert command Probability
 static int Yp = 98;             // Yank command Probability
 static int Pp = 99;             // Put command Probability
 static int M = 0, N = 0, I = 0, D = 0, Y = 0, P = 0, U = 0;
-const char chars[20] = "\t012345 abcdABCD-=.$";
-const char *const words[20] = {
-	"this", "is", "a", "test",
+char chars[20] = "\t012345 abcdABCD-=.$";
+char *words[20] = { "this", "is", "a", "test",
 	"broadcast", "the", "emergency", "of",
 	"system", "quick", "brown", "fox",
 	"jumped", "over", "lazy", "dogs",
 	"back", "January", "Febuary", "March"
 };
-const char *const lines[20] = {
+char *lines[20] = {
 	"You should have received a copy of the GNU General Public License\n",
 	"char c, cm, *cmd, *cmd1;\n",
 	"generate a command by percentages\n",
@@ -3843,10 +3877,10 @@ static void crash_dummy()
 	// is there already a command running?
 	if (readed_for_parse > 0)
 		goto cd1;
- cd0:
+  cd0:
 	startrbi = rbi = 0;
 	sleeptime = 0;          // how long to pause between commands
-	memset(readbuffer, '\0', MAX_LINELEN);   // clear the read buffer
+	memset(readbuffer, '\0', BUFSIZ);   // clear the read buffer
 	// generate a command by percentages
 	percent = (int) lrand48() % 100;        // get a number from 0-99
 	if (percent < Mp) {     //  Movement commands
@@ -3905,60 +3939,59 @@ static void crash_dummy()
 			if (thing == 0) {       // insert chars
 				readbuffer[rbi++] = chars[((int) lrand48() % strlen(chars))];
 			} else if (thing == 1) {        // insert words
-				strcat(readbuffer, words[(int) lrand48() % 20]);
-				strcat(readbuffer, " ");
+				strcat((char *) readbuffer, words[(int) lrand48() % 20]);
+				strcat((char *) readbuffer, " ");
 				sleeptime = 0;  // how fast to type
 			} else if (thing == 2) {        // insert lines
-				strcat(readbuffer, lines[(int) lrand48() % 20]);
+				strcat((char *) readbuffer, lines[(int) lrand48() % 20]);
 				sleeptime = 0;  // how fast to type
 			} else {        // insert multi-lines
-				strcat(readbuffer, multilines[(int) lrand48() % 20]);
+				strcat((char *) readbuffer, multilines[(int) lrand48() % 20]);
 				sleeptime = 0;  // how fast to type
 			}
 		}
-		strcat(readbuffer, "\033");
+		strcat((char *) readbuffer, "\033");
 	}
 	readed_for_parse = strlen(readbuffer);
- cd1:
+  cd1:
 	totalcmds++;
 	if (sleeptime > 0)
-		mysleep(sleeptime);      // sleep 1/100 sec
+		(void) mysleep(sleeptime);      // sleep 1/100 sec
 }
 
 // test to see if there are any errors
 static void crash_test()
 {
 	static time_t oldtim;
-
 	time_t tim;
-	char d[2], msg[MAX_LINELEN];
+	char d[2], msg[BUFSIZ];
 
 	msg[0] = '\0';
 	if (end < text) {
-		strcat(msg, "end<text ");
+		strcat((char *) msg, "end<text ");
 	}
 	if (end > textend) {
-		strcat(msg, "end>textend ");
+		strcat((char *) msg, "end>textend ");
 	}
 	if (dot < text) {
-		strcat(msg, "dot<text ");
+		strcat((char *) msg, "dot<text ");
 	}
 	if (dot > end) {
-		strcat(msg, "dot>end ");
+		strcat((char *) msg, "dot>end ");
 	}
 	if (screenbegin < text) {
-		strcat(msg, "screenbegin<text ");
+		strcat((char *) msg, "screenbegin<text ");
 	}
 	if (screenbegin > end - 1) {
-		strcat(msg, "screenbegin>end-1 ");
+		strcat((char *) msg, "screenbegin>end-1 ");
 	}
 
-	if (msg[0]) {
+	if (strlen(msg) > 0) {
 		alarm(0);
 		printf("\n\n%d: \'%c\' %s\n\n\n%s[Hit return to continue]%s",
 			totalcmds, last_input_char, msg, SOs, SOn);
 		fflush(stdout);
-		while (safe_read(0, d, 1) > 0) {
+		while (read(0, d, 1) > 0) {
 			if (d[0] == '\n' || d[0] == '\r')
 				break;
 		}
@@ -3966,10 +3999,11 @@ static void crash_test()
 	}
 	tim = (time_t) time((time_t *) 0);
 	if (tim >= (oldtim + 3)) {
-		sprintf(status_buffer,
+		sprintf((char *) status_buffer,
 				"Tot=%d: M=%d N=%d I=%d D=%d Y=%d P=%d U=%d size=%d",
 				totalcmds, M, N, I, D, Y, P, U, end - text + 1);
 		oldtim = tim;
 	}
+	return;
 }
-#endif
+#endif                                                  /* CONFIG_FEATURE_VI_CRASHME */

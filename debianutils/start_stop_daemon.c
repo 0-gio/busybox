@@ -3,91 +3,105 @@
  * Mini start-stop-daemon implementation(s) for busybox
  *
  * Written by Marek Michalkiewicz <marekm@i17linuxb.ists.pwr.wroc.pl>,
+ * public domain.
  * Adapted for busybox David Kimdon <dwhedon@gordian.com>
- *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
-/* NB: we have a problem here with /proc/NN/exe usage, similar to
- * one fixed in killall/pidof */
-
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <signal.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <dirent.h>
+#include <unistd.h>
 #include <getopt.h>
-#include <sys/resource.h>
 
-/* Override ENABLE_FEATURE_PIDFILE */
-#define WANT_PIDFILE 1
-#include "libbb.h"
+#include "busybox.h"
+#include "pwd_.h"
 
 static int signal_nr = 15;
 static int user_id = -1;
-static char *userspec;
-static char *cmdname;
-static char *execname;
-static char *pidfile;
-static smallint quiet;
+static int quiet = 0;
+static char *userspec = NULL;
+static char *cmdname = NULL;
+static char *execname = NULL;
+static char *pidfile = NULL;
 
 struct pid_list {
 	struct pid_list *next;
 	pid_t pid;
 };
 
-static struct pid_list *found;
+static struct pid_list *found = NULL;
 
-static int pid_is_exec(pid_t pid, const char *name)
+static inline void
+push(pid_t pid)
 {
-	char buf[sizeof("/proc//exe") + sizeof(int)*3];
-	char *execbuf;
-	int n;
+	struct pid_list *p;
 
-	sprintf(buf, "/proc/%u/exe", pid);
-	n = strlen(name) + 1;
-	execbuf = xzalloc(n + 1);
-	readlink(buf, execbuf, n);
-
-	/* if readlink fails, execbuf still contains "" */
-	n = strcmp(execbuf, name);
-	if (ENABLE_FEATURE_CLEAN_UP)
-		free(execbuf);
-	return !n; /* nonzero (true) if execbuf == name */
+	p = xmalloc(sizeof(*p));
+	p->next = found;
+	p->pid = pid;
+	found = p;
 }
 
-static int pid_is_user(int pid, int uid)
+static int
+pid_is_exec(pid_t pid, const char *name)
+{
+	char buf[32];
+	struct stat sb, exec_stat;
+
+	if (name && stat(name, &exec_stat))
+		bb_perror_msg_and_die("stat %s", name);
+
+	sprintf(buf, "/proc/%d/exe", pid);
+	if (stat(buf, &sb) != 0)
+		return 0;
+	return (sb.st_dev == exec_stat.st_dev && sb.st_ino == exec_stat.st_ino);
+}
+
+static int
+pid_is_user(int pid, int uid)
 {
 	struct stat sb;
-	char buf[sizeof("/proc/") + sizeof(int)*3];
+	char buf[32];
 
-	sprintf(buf, "/proc/%u", pid);
+	sprintf(buf, "/proc/%d", pid);
 	if (stat(buf, &sb) != 0)
 		return 0;
 	return (sb.st_uid == uid);
 }
 
-static int pid_is_cmd(pid_t pid, const char *name)
+static int
+pid_is_cmd(pid_t pid, const char *name)
 {
-	char fname[sizeof("/proc//stat") + sizeof(int)*3];
-	char *buf;
-	int r = 0;
+	char buf[32];
+	FILE *f;
+	int c;
 
-	sprintf(fname, "/proc/%u/stat", pid);
-	buf = xmalloc_open_read_close(fname, NULL);
-	if (buf) {
-		char *p = strchr(buf, '(');
-		if (p) {
-			char *pe = strrchr(++p, ')');
-			if (pe) {
-				*pe = '\0';
-				r = !strcmp(p, name);
-			}
-		}
-		free(buf);
+	sprintf(buf, "/proc/%d/stat", pid);
+	f = fopen(buf, "r");
+	if (!f)
+		return 0;
+	while ((c = getc(f)) != EOF && c != '(')
+		;
+	if (c != '(') {
+		fclose(f);
+		return 0;
 	}
-	return r;
+	/* this hopefully handles command names containing ')' */
+	while ((c = getc(f)) != EOF && c == *name)
+		name++;
+	fclose(f);
+	return (c == ')' && *name == '\0');
 }
 
-static void check(int pid)
-{
-	struct pid_list *p;
 
+static void
+check(int pid)
+{
 	if (execname && !pid_is_exec(pid, execname)) {
 		return;
 	}
@@ -97,27 +111,28 @@ static void check(int pid)
 	if (cmdname && !pid_is_cmd(pid, cmdname)) {
 		return;
 	}
-	p = xmalloc(sizeof(*p));
-	p->next = found;
-	p->pid = pid;
-	found = p;
+	push(pid);
 }
 
-static void do_pidfile(void)
+
+static void
+do_pidfile(void)
 {
 	FILE *f;
-	unsigned pid;
+	pid_t pid;
 
 	f = fopen(pidfile, "r");
 	if (f) {
-		if (fscanf(f, "%u", &pid) == 1)
+		if (fscanf(f, "%d", &pid) == 1)
 			check(pid);
 		fclose(f);
 	} else if (errno != ENOENT)
 		bb_perror_msg_and_die("open pidfile %s", pidfile);
+
 }
 
-static void do_procinit(void)
+static void
+do_procinit(void)
 {
 	DIR *procdir;
 	struct dirent *entry;
@@ -128,217 +143,157 @@ static void do_procinit(void)
 		return;
 	}
 
-	procdir = xopendir("/proc");
+	procdir = opendir("/proc");
+	if (!procdir)
+		bb_perror_msg_and_die ("opendir /proc");
 
 	foundany = 0;
 	while ((entry = readdir(procdir)) != NULL) {
-		pid = bb_strtou(entry->d_name, NULL, 10);
-		if (errno)
+		if (sscanf(entry->d_name, "%d", &pid) != 1)
 			continue;
 		foundany++;
 		check(pid);
 	}
 	closedir(procdir);
 	if (!foundany)
-		bb_error_msg_and_die("nothing in /proc - not mounted?");
+		bb_error_msg_and_die ("nothing in /proc - not mounted?");
 }
 
-static int do_stop(void)
+
+static void
+do_stop(void)
 {
-	char *what;
+	char what[1024];
 	struct pid_list *p;
 	int killed = 0;
 
 	do_procinit();
 
-	if (cmdname) {
-		if (ENABLE_FEATURE_CLEAN_UP) what = xstrdup(cmdname);
-		if (!ENABLE_FEATURE_CLEAN_UP) what = cmdname;
-	} else if (execname) {
-		if (ENABLE_FEATURE_CLEAN_UP) what = xstrdup(execname);
-		if (!ENABLE_FEATURE_CLEAN_UP) what = execname;
-	} else if (pidfile)
-		what = xasprintf("process in pidfile '%s'", pidfile);
+	if (cmdname)
+		strcpy(what, cmdname);
+	else if (execname)
+		strcpy(what, execname);
+	else if (pidfile)
+		sprintf(what, "process in pidfile `%.200s'", pidfile);
 	else if (userspec)
-		what = xasprintf("process(es) owned by '%s'", userspec);
+		sprintf(what, "process(es) owned by `%s'", userspec);
 	else
-		bb_error_msg_and_die("internal error, please report");
+		bb_error_msg_and_die ("internal error, please report");
 
 	if (!found) {
 		if (!quiet)
-			printf("no %s found; none killed\n", what);
-		killed = -1;
-		goto ret;
+			printf("no %s found; none killed.\n", what);
+		return;
 	}
 	for (p = found; p; p = p->next) {
 		if (kill(p->pid, signal_nr) == 0) {
-			p->pid = - p->pid;
+			p->pid = -p->pid;
 			killed++;
 		} else {
-			bb_perror_msg("warning: killing process %u", p->pid);
+			bb_perror_msg("warning: failed to kill %d", p->pid);
 		}
 	}
 	if (!quiet && killed) {
 		printf("stopped %s (pid", what);
 		for (p = found; p; p = p->next)
-			if (p->pid < 0)
-				printf(" %u", - p->pid);
-		puts(")");
+			if(p->pid < 0)
+				printf(" %d", -p->pid);
+		printf(").\n");
 	}
- ret:
-	if (ENABLE_FEATURE_CLEAN_UP)
-		free(what);
-	return killed;
 }
 
-#if ENABLE_FEATURE_START_STOP_DAEMON_LONG_OPTIONS
-static const char start_stop_daemon_longopts[] ALIGN1 =
-	"stop\0"         No_argument       "K"
-	"start\0"        No_argument       "S"
-	"background\0"   No_argument       "b"
-	"quiet\0"        No_argument       "q"
-	"make-pidfile\0" No_argument       "m"
-#if ENABLE_FEATURE_START_STOP_DAEMON_FANCY
-	"oknodo\0"       No_argument       "o"
-	"verbose\0"      No_argument       "v"
-	"nicelevel\0"    Required_argument "N"
-#endif
-	"startas\0"      Required_argument "a"
-	"name\0"         Required_argument "n"
-	"signal\0"       Required_argument "s"
-	"user\0"         Required_argument "u"
-	"chuid\0"        Required_argument "c"
-	"exec\0"         Required_argument "x"
-	"pidfile\0"      Required_argument "p"
-#if ENABLE_FEATURE_START_STOP_DAEMON_FANCY
-	"retry\0"        Required_argument "R"
-#endif
-	;
-#endif
 
-enum {
-	CTX_STOP       = 0x1,
-	CTX_START      = 0x2,
-	OPT_BACKGROUND = 0x4, // -b
-	OPT_QUIET      = 0x8, // -q
-	OPT_MAKEPID    = 0x10, // -m
-	OPT_a          = 0x20, // -a
-	OPT_n          = 0x40, // -n
-	OPT_s          = 0x80, // -s
-	OPT_u          = 0x100, // -u
-	OPT_c          = 0x200, // -c
-	OPT_x          = 0x400, // -x
-	OPT_p          = 0x800, // -p
-	OPT_OKNODO     = 0x1000 * ENABLE_FEATURE_START_STOP_DAEMON_FANCY, // -o
-	OPT_VERBOSE    = 0x2000 * ENABLE_FEATURE_START_STOP_DAEMON_FANCY, // -v
-	OPT_NICELEVEL  = 0x4000 * ENABLE_FEATURE_START_STOP_DAEMON_FANCY, // -N
+static const struct option ssd_long_options[] = {
+	{ "stop",				0,		NULL,		'K' },
+	{ "start",				0,		NULL,		'S' },
+	{ "background",			0,		NULL,		'b' },
+	{ "quiet",				0,		NULL,		'q' },
+	{ "make-pidfile",		0,		NULL,		'm' },
+	{ "startas",			1,		NULL,		'a' },
+	{ "name",				1,		NULL,		'n' },
+	{ "signal",				1,		NULL,		's' },
+	{ "user",				1,		NULL,		'u' },
+	{ "exec",				1,		NULL,		'x' },
+	{ "pidfile",			1,		NULL,		'p' },
+	{ 0,			0,		0,			0 }
 };
 
-int start_stop_daemon_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
-int start_stop_daemon_main(int argc, char **argv)
+#define SSD_CTX_STOP		1
+#define SSD_CTX_START		2
+#define SSD_OPT_BACKGROUND	4
+#define SSD_OPT_QUIET		8
+#define SSD_OPT_MAKEPID		16
+
+int
+start_stop_daemon_main(int argc, char **argv)
 {
-	unsigned opt;
-	char *signame;
-	char *startas;
-	char *chuid;
-#if ENABLE_FEATURE_START_STOP_DAEMON_FANCY
-//	char *retry_arg = NULL;
-//	int retries = -1;
-	char *opt_N;
-#endif
-#if ENABLE_FEATURE_START_STOP_DAEMON_LONG_OPTIONS
-	applet_long_options = start_stop_daemon_longopts;
-#endif
+	unsigned long opt;
+	char *signame = NULL;
+	char *startas = NULL;
 
-	/* Check required one context option was given */
-	opt_complementary = "K:S:K--S:S--K:m?p:K?xpun:S?xa";
-	opt = getopt32(argv, "KSbqma:n:s:u:c:x:p:"
-		USE_FEATURE_START_STOP_DAEMON_FANCY("ovN:"),
-//		USE_FEATURE_START_STOP_DAEMON_FANCY("ovN:R:"),
-		&startas, &cmdname, &signame, &userspec, &chuid, &execname, &pidfile
-		USE_FEATURE_START_STOP_DAEMON_FANCY(,&opt_N)
-//		USE_FEATURE_START_STOP_DAEMON_FANCY(,&retry_arg)
-	);
+	bb_applet_long_options = ssd_long_options;
 
-	quiet = (opt & OPT_QUIET) && !(opt & OPT_VERBOSE);
+	bb_opt_complementaly = "K~S:S~K";
+	opt = bb_getopt_ulflags(argc, argv, "KSbqma:n:s:u:x:p:",
+			&startas, &cmdname, &signame, &userspec, &execname, &pidfile);
 
-	if (opt & OPT_s) {
-		signal_nr = get_signum(signame);
-		if (signal_nr < 0) bb_show_usage();
+	/* Check one and only one context option was given */
+	if ((opt & BB_GETOPT_ERROR) || (opt & (SSD_CTX_STOP | SSD_CTX_START)) == 0) {
+		bb_show_usage();
 	}
 
-	if (!(opt & OPT_a))
+	if (opt & SSD_OPT_QUIET)
+		quiet = 1;
+
+	if (signame) {
+		signal_nr = bb_xgetlarg(signame, 10, 0, NSIG);
+	}
+
+	if (!execname && !pidfile && !userspec && !cmdname)
+		bb_error_msg_and_die ("need at least one of -x, -p, -u, or -n");
+
+	if (!startas)
 		startas = execname;
 
-//	USE_FEATURE_START_STOP_DAEMON_FANCY(
-//		if (retry_arg)
-//			retries = xatoi_u(retry_arg);
-//	)
+	if ((opt & SSD_CTX_START) && !startas)
+		bb_error_msg_and_die ("-S needs -x or -a");
+
+	if ((opt & SSD_OPT_MAKEPID) && pidfile == NULL)
+		bb_error_msg_and_die ("-m needs -p");
+
 	argc -= optind;
 	argv += optind;
 
-	if (userspec) {
-		user_id = bb_strtou(userspec, NULL, 10);
-		if (errno)
-			user_id = xuname2uid(userspec);
-	}
+	if (userspec && sscanf(userspec, "%d", &user_id) != 1)
+		user_id = my_getpwnam(userspec);
 
-	if (opt & CTX_STOP) {
-		int i = do_stop();
-		return (opt & OPT_OKNODO) ? 0 : (i <= 0);
+	if (opt & SSD_CTX_STOP) {
+		do_stop();
+		return EXIT_SUCCESS;
 	}
 
 	do_procinit();
 
 	if (found) {
 		if (!quiet)
-			printf("%s already running\n%d\n", execname, found->pid);
-		return !(opt & OPT_OKNODO);
+			printf("%s already running.\n%d\n", execname ,found->pid);
+		return EXIT_SUCCESS;
 	}
 	*--argv = startas;
-	if (opt & OPT_BACKGROUND) {
-#if BB_MMU
-		bb_daemonize(0);
-#else
-		pid_t pid = vfork();
-		if (pid < 0) /* error */
-			bb_perror_msg_and_die("vfork");
-		if (pid != 0) {
-			/* parent */
-			/* why _exit? the child may have changed the stack,
-			 * so "return 0" may do bad things */
-			_exit(0);
-		}
-		/* child */
-		setsid(); /* detach from controlling tty */
-		/* Redirect stdio to /dev/null, close extra FDs.
-		 * We do not actually daemonize because of DAEMON_ONLY_SANITIZE */
-		bb_daemonize_or_rexec(
-			DAEMON_DEVNULL_STDIO
-			+ DAEMON_CLOSE_EXTRA_FDS
-			+ DAEMON_ONLY_SANITIZE,
-			NULL /* argv, unused */ );
-#endif
+	if (opt & SSD_OPT_BACKGROUND) {
+		if (daemon(0, 0) == -1)
+			bb_perror_msg_and_die ("unable to fork");
+		setsid();
 	}
-	if (opt & OPT_MAKEPID) {
+	if (opt & SSD_OPT_MAKEPID) {
 		/* user wants _us_ to make the pidfile */
-		write_pidfile(pidfile);
+		FILE *pidf = fopen(pidfile, "w");
+		pid_t pidt = getpid();
+		if (pidf == NULL)
+			bb_perror_msg_and_die("Unable to write pidfile '%s'", pidfile);
+		fprintf(pidf, "%d\n", pidt);
+		fclose(pidf);
 	}
-	if (opt & OPT_c) {
-		struct bb_uidgid_t ugid;
-		parse_chown_usergroup_or_die(&ugid, chuid);
-		if (ugid.gid != (gid_t) -1) xsetgid(ugid.gid);
-		if (ugid.uid != (uid_t) -1) xsetuid(ugid.uid);
-	}
-#if ENABLE_FEATURE_START_STOP_DAEMON_FANCY
-	if (opt & OPT_NICELEVEL) {
-		/* Set process priority */
-		int prio = getpriority(PRIO_PROCESS, 0) + xatoi_range(opt_N, INT_MIN/2, INT_MAX/2);
-		if (setpriority(PRIO_PROCESS, 0, prio) < 0) {
-			bb_perror_msg_and_die("setpriority(%d)", prio);
-		}
-	}
-#endif
 	execv(startas, argv);
-	bb_perror_msg_and_die("cannot start %s", startas);
+	bb_perror_msg_and_die ("unable to start %s", startas);
 }

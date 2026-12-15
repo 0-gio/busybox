@@ -1,4 +1,3 @@
-/* vi: set sw=4 ts=4: */
 /*
  * ll_proto.c
  *
@@ -10,26 +9,21 @@
  * Authors:	Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
  */
 
-#include "libbb.h"
-#include "rt_names.h"
+#include <stdio.h>
+#include <arpa/inet.h>
+#include <string.h>
 #include "utils.h"
 
-#if defined(__GLIBC__) && __GLIBC__ >=2 && __GLIBC_MINOR__ >= 1
+#if __GLIBC__ >=2 && __GLIBC_MINOR >= 1
 #include <net/ethernet.h>
 #else
 #include <linux/if_ether.h>
 #endif
 
-#ifdef UNUSED
-/* Before re-enabling this, please (1) conditionalize exotic protocols
- * on CONFIG_something, and (2) decouple strings and numbers
- * (use llproto_ids[] = n,n,n..; and llproto_names[] = "loop\0" "pup\0" ...;)
- */
-
 #define __PF(f,n) { ETH_P_##f, #n },
 static struct {
 	int id;
-	const char *name;
+	char *name;
 } llproto_names[] = {
 __PF(LOOP,loop)
 __PF(PUP,pup)
@@ -96,25 +90,25 @@ __PF(ECONET,econet)
 #undef __PF
 
 
-const char *ll_proto_n2a(unsigned short id, char *buf, int len)
+char * ll_proto_n2a(unsigned short id, char *buf, int len)
 {
-	int i;
+        int i;
 
 	id = ntohs(id);
 
-	for (i=0; i < ARRAY_SIZE(llproto_names); i++) {
-		 if (llproto_names[i].id == id)
+        for (i=0; i<sizeof(llproto_names)/sizeof(llproto_names[0]); i++) {
+                 if (llproto_names[i].id == id)
 			return llproto_names[i].name;
 	}
-	snprintf(buf, len, "[%d]", id);
-	return buf;
+        snprintf(buf, len, "[%d]", id);
+        return buf;
 }
 
 int ll_proto_a2n(unsigned short *id, char *buf)
 {
-	int i;
-	for (i=0; i < ARRAY_SIZE(llproto_names); i++) {
-		 if (strcasecmp(llproto_names[i].name, buf) == 0) {
+        int i;
+        for (i=0; i<sizeof(llproto_names)/sizeof(llproto_names[0]); i++) {
+                 if (strcasecmp(llproto_names[i].name, buf) == 0) {
 			 *id = htons(llproto_names[i].id);
 			 return 0;
 		 }
@@ -124,5 +118,3 @@ int ll_proto_a2n(unsigned short *id, char *buf)
 	*id = htons(*id);
 	return 0;
 }
-
-#endif /* UNUSED */

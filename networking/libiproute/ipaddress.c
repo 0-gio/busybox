@@ -1,8 +1,10 @@
-/* vi: set sw=4 ts=4: */
 /*
  * ipaddress.c		"ip address".
  *
- * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
+ *		This program is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
  *
  * Authors:	Alexey Kuznetsov, <kuznet@ms2.inr.ac.ru>
  *
@@ -10,18 +12,26 @@
  *	Laszlo Valko <valko@linux.karinthy.hu> 990223: address label must be zero terminated
  */
 
-//#include <sys/socket.h>
-//#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/ioctl.h>
+
 #include <fnmatch.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include <arpa/inet.h>
+
 #include <net/if.h>
 #include <net/if_arp.h>
 
-#include "ip_common.h"  /* #include "libbb.h" is inside */
 #include "rt_names.h"
 #include "utils.h"
 
+#include "libbb.h"
 
-typedef struct filter_t {
+static struct
+{
 	int ifindex;
 	int family;
 	int oneline;
@@ -36,18 +46,15 @@ typedef struct filter_t {
 	int flushp;
 	int flushe;
 	struct rtnl_handle *rth;
-} filter_t;
+} filter;
 
-#define filter (*(filter_t*)&bb_common_bufsiz1)
-
-
-static void print_link_flags(FILE *fp, unsigned flags, unsigned mdown)
+void print_link_flags(FILE *fp, unsigned flags, unsigned mdown)
 {
 	fprintf(fp, "<");
 	flags &= ~IFF_RUNNING;
 #define _PF(f) if (flags&IFF_##f) { \
-		  flags &= ~IFF_##f; \
-		  fprintf(fp, #f "%s", flags ? "," : ""); }
+                  flags &= ~IFF_##f ; \
+                  fprintf(fp, #f "%s", flags ? "," : ""); }
 	_PF(LOOPBACK);
 	_PF(BROADCAST);
 	_PF(POINTOPOINT);
@@ -66,7 +73,7 @@ static void print_link_flags(FILE *fp, unsigned flags, unsigned mdown)
 #endif
 	_PF(UP);
 #undef _PF
-	if (flags)
+        if (flags)
 		fprintf(fp, "%x", flags);
 	if (mdown)
 		fprintf(fp, ",M-DOWN");
@@ -83,8 +90,9 @@ static void print_queuelen(char *name)
 		return;
 
 	memset(&ifr, 0, sizeof(ifr));
-	strncpy(ifr.ifr_name, name, sizeof(ifr.ifr_name));
-	if (ioctl_or_warn(s, SIOCGIFTXQLEN, &ifr) < 0) {
+	strcpy(ifr.ifr_name, name);
+	if (ioctl(s, SIOCGIFTXQLEN, &ifr) < 0) {
+		perror("SIOCGIFXQLEN");
 		close(s);
 		return;
 	}
@@ -94,8 +102,7 @@ static void print_queuelen(char *name)
 		printf("qlen %d", ifr.ifr_qlen);
 }
 
-static int print_linkinfo(struct sockaddr_nl ATTRIBUTE_UNUSED *who,
-		const struct nlmsghdr *n, void ATTRIBUTE_UNUSED *arg)
+static int print_linkinfo(struct sockaddr_nl *who, struct nlmsghdr *n, void *arg)
 {
 	FILE *fp = (FILE*)arg;
 	struct ifinfomsg *ifi = NLMSG_DATA(n);
@@ -121,12 +128,10 @@ static int print_linkinfo(struct sockaddr_nl ATTRIBUTE_UNUSED *who,
 		bb_error_msg("nil ifname");
 		return -1;
 	}
-	if (filter.label
-	 && (!filter.family || filter.family == AF_PACKET)
-	 && fnmatch(filter.label, RTA_DATA(tb[IFLA_IFNAME]), 0)
-	) {
+	if (filter.label &&
+	    (!filter.family || filter.family == AF_PACKET) &&
+	    fnmatch(filter.label, RTA_DATA(tb[IFLA_IFNAME]), 0))
 		return 0;
-	}
 
 	if (n->nlmsg_type == RTM_DELLINK)
 		fprintf(fp, "Deleted ");
@@ -164,26 +169,27 @@ static int print_linkinfo(struct sockaddr_nl ATTRIBUTE_UNUSED *who,
 
 	if (!filter.family || filter.family == AF_PACKET) {
 		SPRINT_BUF(b1);
-		fprintf(fp, "%c    link/%s ", _SL_, ll_type_n2a(ifi->ifi_type, b1, sizeof(b1)));
+		fprintf(fp, "%s", _SL_);
+		fprintf(fp, "    link/%s ", ll_type_n2a(ifi->ifi_type, b1, sizeof(b1)));
 
 		if (tb[IFLA_ADDRESS]) {
-			fputs(ll_addr_n2a(RTA_DATA(tb[IFLA_ADDRESS]),
+			fprintf(fp, "%s", ll_addr_n2a(RTA_DATA(tb[IFLA_ADDRESS]),
 						      RTA_PAYLOAD(tb[IFLA_ADDRESS]),
 						      ifi->ifi_type,
-						      b1, sizeof(b1)), fp);
+						      b1, sizeof(b1)));
 		}
 		if (tb[IFLA_BROADCAST]) {
-			if (ifi->ifi_flags & IFF_POINTOPOINT)
+			if (ifi->ifi_flags&IFF_POINTOPOINT)
 				fprintf(fp, " peer ");
 			else
 				fprintf(fp, " brd ");
-			fputs(ll_addr_n2a(RTA_DATA(tb[IFLA_BROADCAST]),
+			fprintf(fp, "%s", ll_addr_n2a(RTA_DATA(tb[IFLA_BROADCAST]),
 						      RTA_PAYLOAD(tb[IFLA_BROADCAST]),
 						      ifi->ifi_type,
-						      b1, sizeof(b1)), fp);
+						      b1, sizeof(b1)));
 		}
 	}
-	fputc('\n', fp);
+	fprintf(fp, "\n");
 	fflush(fp);
 	return 0;
 }
@@ -191,15 +197,14 @@ static int print_linkinfo(struct sockaddr_nl ATTRIBUTE_UNUSED *who,
 static int flush_update(void)
 {
 	if (rtnl_send(filter.rth, filter.flushb, filter.flushp) < 0) {
-		bb_perror_msg("failed to send flush request");
+		perror("Failed to send flush request\n");
 		return -1;
 	}
 	filter.flushp = 0;
 	return 0;
 }
 
-static int print_addrinfo(struct sockaddr_nl ATTRIBUTE_UNUSED *who,
-		struct nlmsghdr *n, void ATTRIBUTE_UNUSED *arg)
+static int print_addrinfo(struct sockaddr_nl *who, struct nlmsghdr *n, void *arg)
 {
 	FILE *fp = (FILE*)arg;
 	struct ifaddrmsg *ifa = NLMSG_DATA(n);
@@ -282,10 +287,10 @@ static int print_addrinfo(struct sockaddr_nl ATTRIBUTE_UNUSED *who,
 		fprintf(fp, "    family %d ", ifa->ifa_family);
 
 	if (rta_tb[IFA_LOCAL]) {
-		fputs(rt_addr_n2a(ifa->ifa_family,
+		fprintf(fp, "%s", rt_addr_n2a(ifa->ifa_family,
 					      RTA_PAYLOAD(rta_tb[IFA_LOCAL]),
 					      RTA_DATA(rta_tb[IFA_LOCAL]),
-					      abuf, sizeof(abuf)), fp);
+					      abuf, sizeof(abuf)));
 
 		if (rta_tb[IFA_ADDRESS] == NULL ||
 		    memcmp(RTA_DATA(rta_tb[IFA_ADDRESS]), RTA_DATA(rta_tb[IFA_LOCAL]), 4) == 0) {
@@ -334,11 +339,11 @@ static int print_addrinfo(struct sockaddr_nl ATTRIBUTE_UNUSED *who,
 	if (ifa->ifa_flags)
 		fprintf(fp, "flags %02x ", ifa->ifa_flags);
 	if (rta_tb[IFA_LABEL])
-		fputs((char*)RTA_DATA(rta_tb[IFA_LABEL]), fp);
+		fprintf(fp, "%s", (char*)RTA_DATA(rta_tb[IFA_LABEL]));
 	if (rta_tb[IFA_CACHEINFO]) {
 		struct ifa_cacheinfo *ci = RTA_DATA(rta_tb[IFA_CACHEINFO]);
 		char buf[128];
-		fputc(_SL_, fp);
+		fprintf(fp, "%s", _SL_);
 		if (ci->ifa_valid == 0xFFFFFFFFU)
 			sprintf(buf, "valid_lft forever");
 		else
@@ -349,7 +354,7 @@ static int print_addrinfo(struct sockaddr_nl ATTRIBUTE_UNUSED *who,
 			sprintf(buf+strlen(buf), " preferred_lft %dsec", ci->ifa_prefered);
 		fprintf(fp, "       %s", buf);
 	}
-	fputc('\n', fp);
+	fprintf(fp, "\n");
 	fflush(fp);
 	return 0;
 }
@@ -363,7 +368,7 @@ struct nlmsg_list
 
 static int print_selected_addrinfo(int ifindex, struct nlmsg_list *ainfo, FILE *fp)
 {
-	for (; ainfo; ainfo = ainfo->next) {
+	for ( ;ainfo ;  ainfo = ainfo->next) {
 		struct nlmsghdr *n = &ainfo->h;
 		struct ifaddrmsg *ifa = NLMSG_DATA(n);
 
@@ -409,11 +414,9 @@ static void ipaddr_reset_filter(int _oneline)
 	filter.oneline = _oneline;
 }
 
-/* Return value becomes exitcode. It's okay to not return at all */
-int ipaddr_list_or_flush(int argc, char **argv, int flush)
+extern int ipaddr_list_or_flush(int argc, char **argv, int flush)
 {
-	static const char option[] ALIGN1 = "to\0""scope\0""up\0""label\0""dev\0";
-
+	const char *option[] = { "to", "scope", "up", "label", "dev", 0 };
 	struct nlmsg_list *linfo = NULL;
 	struct nlmsg_list *ainfo = NULL;
 	struct nlmsg_list *l;
@@ -429,15 +432,17 @@ int ipaddr_list_or_flush(int argc, char **argv, int flush)
 
 	if (flush) {
 		if (argc <= 0) {
-			bb_error_msg_and_die(bb_msg_requires_arg, "flush");
+			fprintf(stderr, "Flush requires arguments.\n");
+			return -1;
 		}
 		if (filter.family == AF_PACKET) {
-			bb_error_msg_and_die("cannot flush link addresses");
+			fprintf(stderr, "Cannot flush link addresses.\n");
+			return -1;
 		}
 	}
 
 	while (argc > 0) {
-		const int option_num = index_in_strings(option, *argv);
+		const unsigned short option_num = compare_string_array(option, *argv);
 		switch (option_num) {
 			case 0: /* to */
 				NEXT_ARG();
@@ -448,12 +453,12 @@ int ipaddr_list_or_flush(int argc, char **argv, int flush)
 				break;
 			case 1: /* scope */
 			{
-				uint32_t scope = 0;
+				int scope = 0;
 				NEXT_ARG();
 				filter.scopemask = -1;
 				if (rtnl_rtscope_a2n(&scope, *argv)) {
 					if (strcmp(*argv, "all") != 0) {
-						invarg(*argv, "scope");
+						invarg("invalid \"scope\"\n", *argv);
 					}
 					scope = RT_SCOPE_NOWHERE;
 					filter.scopemask = 0;
@@ -480,16 +485,27 @@ int ipaddr_list_or_flush(int argc, char **argv, int flush)
 		argc--;
 	}
 
-	xrtnl_open(&rth);
+	if (rtnl_open(&rth, 0) < 0)
+		exit(1);
 
-	xrtnl_wilddump_request(&rth, preferred_family, RTM_GETLINK);
-	xrtnl_dump_filter(&rth, store_nlmsg, &linfo);
+	if (rtnl_wilddump_request(&rth, preferred_family, RTM_GETLINK) < 0) {
+		bb_perror_msg_and_die("Cannot send dump request");
+	}
+
+	if (rtnl_dump_filter(&rth, store_nlmsg, &linfo, NULL, NULL) < 0) {
+		bb_error_msg_and_die("Dump terminated");
+	}
 
 	if (filter_dev) {
-		filter.ifindex = xll_name_to_index(filter_dev);
+		filter.ifindex = ll_name_to_index(filter_dev);
+		if (filter.ifindex <= 0) {
+			bb_error_msg("Device \"%s\" does not exist.", filter_dev);
+			return -1;
+		}
 	}
 
 	if (flush) {
+		int round = 0;
 		char flushb[4096-512];
 
 		filter.flushb = flushb;
@@ -498,20 +514,37 @@ int ipaddr_list_or_flush(int argc, char **argv, int flush)
 		filter.rth = &rth;
 
 		for (;;) {
-			xrtnl_wilddump_request(&rth, filter.family, RTM_GETADDR);
+			if (rtnl_wilddump_request(&rth, filter.family, RTM_GETADDR) < 0) {
+				perror("Cannot send dump request");
+				exit(1);
+			}
 			filter.flushed = 0;
-			xrtnl_dump_filter(&rth, print_addrinfo, stdout);
+			if (rtnl_dump_filter(&rth, print_addrinfo, stdout, NULL, NULL) < 0) {
+				fprintf(stderr, "Flush terminated\n");
+				exit(1);
+			}
 			if (filter.flushed == 0) {
+#if 0
+				if (round == 0)
+					fprintf(stderr, "Nothing to flush.\n");
+#endif
+				fflush(stdout);
 				return 0;
 			}
+			round++;
 			if (flush_update() < 0)
-				return 1;
+				exit(1);
 		}
 	}
 
 	if (filter.family != AF_PACKET) {
-		xrtnl_wilddump_request(&rth, filter.family, RTM_GETADDR);
-		xrtnl_dump_filter(&rth, store_nlmsg, &ainfo);
+		if (rtnl_wilddump_request(&rth, filter.family, RTM_GETADDR) < 0) {
+			bb_perror_msg_and_die("Cannot send dump request");
+		}
+
+		if (rtnl_dump_filter(&rth, store_nlmsg, &ainfo, NULL, NULL) < 0) {
+			bb_error_msg_and_die("Dump terminated");
+		}
 	}
 
 
@@ -575,48 +608,46 @@ int ipaddr_list_or_flush(int argc, char **argv, int flush)
 		}
 	}
 
-	for (l = linfo; l; l = l->next) {
+	for (l=linfo; l; l = l->next) {
 		if (no_link || print_linkinfo(NULL, &l->h, stdout) == 0) {
 			struct ifinfomsg *ifi = NLMSG_DATA(&l->h);
 			if (filter.family != AF_PACKET)
 				print_selected_addrinfo(ifi->ifi_index, ainfo, stdout);
 		}
-		fflush(stdout); /* why? */
+		fflush(stdout);
 	}
 
-	return 0;
+	exit(0);
 }
 
 static int default_scope(inet_prefix *lcl)
 {
 	if (lcl->family == AF_INET) {
-		if (lcl->bytelen >= 1 && *(uint8_t*)&lcl->data == 127)
+		if (lcl->bytelen >= 1 && *(__u8*)&lcl->data == 127)
 			return RT_SCOPE_HOST;
 	}
 	return 0;
 }
 
-/* Return value becomes exitcode. It's okay to not return at all */
 static int ipaddr_modify(int cmd, int argc, char **argv)
 {
-	static const char option[] ALIGN1 =
-		"peer\0""remote\0""broadcast\0""brd\0"
-		"anycast\0""scope\0""dev\0""label\0""local\0";
+	const char *option[] = { "peer", "remote", "broadcast", "brd",
+		"anycast", "scope", "dev", "label", "local", 0 };
 	struct rtnl_handle rth;
 	struct {
-		struct nlmsghdr  n;
-		struct ifaddrmsg ifa;
-		char             buf[256];
+		struct nlmsghdr 	n;
+		struct ifaddrmsg 	ifa;
+		char   			buf[256];
 	} req;
-	char *d = NULL;
-	char *l = NULL;
+	char  *d = NULL;
+	char  *l = NULL;
 	inet_prefix lcl;
 	inet_prefix peer;
 	int local_len = 0;
 	int peer_len = 0;
 	int brd_len = 0;
 	int any_len = 0;
-	bool scoped = 0;
+	int scoped = 0;
 
 	memset(&req, 0, sizeof(req));
 
@@ -626,7 +657,7 @@ static int ipaddr_modify(int cmd, int argc, char **argv)
 	req.ifa.ifa_family = preferred_family;
 
 	while (argc > 0) {
-		const int option_num = index_in_strings(option, *argv);
+		const unsigned short option_num = compare_string_array(option, *argv);
 		switch (option_num) {
 			case 0: /* peer */
 			case 1: /* remote */
@@ -651,10 +682,10 @@ static int ipaddr_modify(int cmd, int argc, char **argv)
 				if (brd_len) {
 					duparg("broadcast", *argv);
 				}
-				if (LONE_CHAR(*argv, '+')) {
+				if (strcmp(*argv, "+") == 0) {
 					brd_len = -1;
 				}
-				else if (LONE_DASH(*argv)) {
+				else if (strcmp(*argv, "-") == 0) {
 					brd_len = -2;
 				} else {
 					get_addr(&addr, *argv, req.ifa.ifa_family);
@@ -682,10 +713,10 @@ static int ipaddr_modify(int cmd, int argc, char **argv)
 			}
 			case 5: /* scope */
 			{
-				uint32_t scope = 0;
+				int scope = 0;
 				NEXT_ARG();
 				if (rtnl_rtscope_a2n(&scope, *argv)) {
-					invarg(*argv, "scope");
+					invarg(*argv, "invalid scope value.");
 				}
 				req.ifa.ifa_scope = scope;
 				scoped = 1;
@@ -718,11 +749,11 @@ static int ipaddr_modify(int cmd, int argc, char **argv)
 	}
 
 	if (d == NULL) {
-		bb_error_msg(bb_msg_requires_arg,"\"dev\"");
+		bb_error_msg("Not enough information: \"dev\" argument is required.");
 		return -1;
 	}
-	if (l && strncmp(d, l, strlen(d)) != 0) {
-		bb_error_msg_and_die("\"dev\" (%s) must match \"label\" (%s)", d, l);
+	if (l && matches(d, l) != 0) {
+		bb_error_msg_and_die("\"dev\" (%s) must match \"label\" (%s).", d, l);
 	}
 
 	if (peer_len == 0 && local_len && cmd != RTM_DELADDR) {
@@ -736,7 +767,8 @@ static int ipaddr_modify(int cmd, int argc, char **argv)
 		inet_prefix brd;
 		int i;
 		if (req.ifa.ifa_family != AF_INET) {
-			bb_error_msg_and_die("broadcast can be set only for IPv4 addresses");
+			bb_error_msg("Broadcast can be set only for IPv4 addresses");
+			return -1;
 		}
 		brd = peer;
 		if (brd.bitlen <= 30) {
@@ -753,39 +785,41 @@ static int ipaddr_modify(int cmd, int argc, char **argv)
 	if (!scoped && cmd != RTM_DELADDR)
 		req.ifa.ifa_scope = default_scope(&lcl);
 
-	xrtnl_open(&rth);
+	if (rtnl_open(&rth, 0) < 0)
+		exit(1);
 
 	ll_init_map(&rth);
 
-	req.ifa.ifa_index = xll_name_to_index(d);
+	if ((req.ifa.ifa_index = ll_name_to_index(d)) == 0) {
+		bb_error_msg("Cannot find device \"%s\"", d);
+		return -1;
+	}
 
 	if (rtnl_talk(&rth, &req.n, 0, 0, NULL, NULL, NULL) < 0)
-		return 2;
+		exit(2);
 
-	return 0;
+	exit(0);
 }
 
-/* Return value becomes exitcode. It's okay to not return at all */
-int do_ipaddr(int argc, char **argv)
+extern int do_ipaddr(int argc, char **argv)
 {
-	static const char commands[] ALIGN1 =
-		"add\0""delete\0""list\0""show\0""lst\0""flush\0";
-
-	int command_num = 2; /* default command is list */
+	const char *commands[] = { "add", "delete", "list", "show", "lst", "flush", 0 };
+	unsigned short command_num = 2;
 
 	if (*argv) {
-		command_num = index_in_substrings(commands, *argv);
+		command_num = compare_string_array(commands, *argv);
 	}
-	if (command_num < 0 || command_num > 5)
-		bb_error_msg_and_die("unknown command %s", *argv);
-	--argc;
-	++argv;
-	if (command_num == 0) /* add */
-		return ipaddr_modify(RTM_NEWADDR, argc, argv);
-	else if (command_num == 1) /* delete */
-		return ipaddr_modify(RTM_DELADDR, argc, argv);
-	else if (command_num == 5) /* flush */
-		return ipaddr_list_or_flush(argc, argv, 1);
-	else /* 2 == list, 3 == show, 4 == lst */
-		return ipaddr_list_or_flush(argc, argv, 0);
+	switch (command_num) {
+		case 0: /* add */
+			return ipaddr_modify(RTM_NEWADDR, argc-1, argv+1);
+		case 1: /* delete */
+			return ipaddr_modify(RTM_DELADDR, argc-1, argv+1);
+		case 2: /* list */
+		case 3: /* show */
+		case 4: /* lst */
+			return ipaddr_list_or_flush(argc-1, argv+1, 0);
+		case 5: /* flush */
+			return ipaddr_list_or_flush(argc-1, argv+1, 1);
+	}
+	bb_error_msg_and_die("Unknown command %s", *argv);
 }

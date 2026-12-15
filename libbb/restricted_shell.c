@@ -28,19 +28,30 @@
  * SUCH DAMAGE.
  */
 
+#include <stdio.h>
+#include <errno.h>
+#include <unistd.h>
+#include <string.h>
+#include <stdlib.h>
+#include <syslog.h>
+#include <ctype.h>
 #include "libbb.h"
+
+
 
 /* Return 1 if SHELL is a restricted shell (one not returned by
    getusershell), else 0, meaning it is a standard shell.  */
-int restricted_shell(const char *shell)
+
+int restricted_shell ( const char *shell )
 {
 	char *line;
 
-	setusershell();
-	while ((line = getusershell())) {
-		if (*line != '#' && strcmp(line, shell) == 0)
-			return 0;
+	setusershell ( );
+	while (( line = getusershell ( ))) {
+		if (( *line != '#' ) && ( strcmp ( line, shell ) == 0 ))
+			break;
 	}
-	endusershell();
-	return 1;
+	endusershell ( );
+	return line ? 0 : 1;
 }
+
