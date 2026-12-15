@@ -4,7 +4,7 @@
  */
 
 #include "libbb.h"
-#include "bb_archive.h"
+#include "archive.h"
 
 enum {
 	//TAR_FILETYPE,
@@ -64,13 +64,13 @@ void FAST_FUNC data_extract_to_command(archive_handle_t *archive_handle)
 	file_header_t *file_header = archive_handle->file_header;
 
 #if 0 /* do we need this? ENABLE_FEATURE_TAR_SELINUX */
-	char *sctx = archive_handle->tar__sctx[PAX_NEXT_FILE];
+	char *sctx = archive_handle->tar__next_file_sctx;
 	if (!sctx)
-		sctx = archive_handle->tar__sctx[PAX_GLOBAL];
+		sctx = archive_handle->tar__global_sctx;
 	if (sctx) { /* setfscreatecon is 4 syscalls, avoid if possible */
 		setfscreatecon(sctx);
-		free(archive_handle->tar__sctx[PAX_NEXT_FILE]);
-		archive_handle->tar__sctx[PAX_NEXT_FILE] = NULL;
+		free(archive_handle->tar__next_file_sctx);
+		archive_handle->tar__next_file_sctx = NULL;
 	}
 #endif
 

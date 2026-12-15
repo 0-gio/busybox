@@ -114,12 +114,12 @@ uuidcache_check_device(const char *device,
 	return TRUE;
 }
 
-static struct uuidCache_s*
-uuidcache_init(int scan_devices)
+static void
+uuidcache_init(void)
 {
 	dbg("DBG: uuidCache=%x, uuidCache");
 	if (uuidCache)
-		return uuidCache;
+		return;
 
 	/* We were scanning /proc/partitions
 	 * and /proc/sys/dev/cdrom/info here.
@@ -131,14 +131,12 @@ uuidcache_init(int scan_devices)
 	 * This is unacceptably complex. Let's just scan /dev.
 	 * (Maybe add scanning of /sys/block/XXX/dev for devices
 	 * somehow not having their /dev/XXX entries created?) */
-	if (scan_devices)
-		recursive_action("/dev", ACTION_RECURSE,
-			uuidcache_check_device, /* file_action */
-			NULL, /* dir_action */
-			NULL, /* userData */
-			0 /* depth */);
 
-	return uuidCache;
+	recursive_action("/dev", ACTION_RECURSE,
+		uuidcache_check_device, /* file_action */
+		NULL, /* dir_action */
+		NULL, /* userData */
+		0 /* depth */);
 }
 
 #define UUID   1
@@ -150,7 +148,9 @@ get_spec_by_x(int n, const char *t, int *majorPtr, int *minorPtr)
 {
 	struct uuidCache_s *uc;
 
-	uc = uuidcache_init(/*scan_devices:*/ 1);
+	uuidcache_init();
+	uc = uuidCache;
+
 	while (uc) {
 		switch (n) {
 		case UUID:
@@ -215,23 +215,24 @@ get_spec_by_volume_label(const char *s, int *major, int *minor)
 #endif // UNUSED
 
 /* Used by blkid */
-void display_uuid_cache(int scan_devices)
+void display_uuid_cache(void)
 {
-	struct uuidCache_s *uc;
+	struct uuidCache_s *u;
 
-	uc = uuidcache_init(scan_devices);
-	while (uc) {
-		printf("%s:", uc->device);
-		if (uc->label[0])
-			printf(" LABEL=\"%s\"", uc->label);
-		if (uc->uc_uuid[0])
-			printf(" UUID=\"%s\"", uc->uc_uuid);
+	uuidcache_init();
+	u = uuidCache;
+	while (u) {
+		printf("%s:", u->device);
+		if (u->label[0])
+			printf(" LABEL=\"%s\"", u->label);
+		if (u->uc_uuid[0])
+			printf(" UUID=\"%s\"", u->uc_uuid);
 #if ENABLE_FEATURE_BLKID_TYPE
-	if (uc->type)
-		printf(" TYPE=\"%s\"", uc->type);
+	if (u->type)
+		printf(" TYPE=\"%s\"", u->type);
 #endif
 		bb_putchar('\n');
-		uc = uc->next;
+		u = u->next;
 	}
 }
 
@@ -264,7 +265,8 @@ char *get_devname_from_label(const char *spec)
 {
 	struct uuidCache_s *uc;
 
-	uc = uuidcache_init(/*scan_devices:*/ 1);
+	uuidcache_init();
+	uc = uuidCache;
 	while (uc) {
 		if (uc->label[0] && strcmp(spec, uc->label) == 0) {
 			return xstrdup(uc->device);
@@ -278,7 +280,8 @@ char *get_devname_from_uuid(const char *spec)
 {
 	struct uuidCache_s *uc;
 
-	uc = uuidcache_init(/*scan_devices:*/ 1);
+	uuidcache_init();
+	uc = uuidCache;
 	while (uc) {
 		/* case of hex numbers doesn't matter */
 		if (strcasecmp(spec, uc->uc_uuid) == 0) {
