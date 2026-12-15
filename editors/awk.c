@@ -7,7 +7,7 @@
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
 //config:config AWK
-//config:	bool "awk (24 kb)"
+//config:	bool "awk (23 kb)"
 //config:	default y
 //config:	help
 //config:	Awk is used as a pattern scanning and processing language.
@@ -40,7 +40,7 @@
 //usage:#define awk_full_usage "\n\n"
 //usage:       "	-v VAR=VAL	Set variable"
 //usage:     "\n	-F SEP		Use SEP as field separator"
-//usage:     "\n	-f/-E FILE	Read program from FILE"
+//usage:     "\n	-f FILE		Read program from FILE"
 //usage:	IF_FEATURE_AWK_GNU_EXTENSIONS(
 //usage:     "\n	-e AWK_PROGRAM"
 //usage:	)
@@ -76,8 +76,8 @@
  * 1: -argz
  */
 #define OPTSTR_AWK "+" \
-	"F:v:f:" \
-	IF_FEATURE_AWK_GNU_EXTENSIONS("e:E:") \
+	"F:v:*f:*" \
+	IF_FEATURE_AWK_GNU_EXTENSIONS("e:*") \
 	"W:"
 enum {
 	OPTBIT_F,	/* define field separator */
@@ -180,11 +180,11 @@ typedef struct node_s {
 		var *v;
 		int aidx;
 		const char *new_progname;
-		/* if TI_REGEXP node, points to regex_t[2] array (case sensitive and insensitive) */
 		regex_t *re;
 	} l;
 	union {
 		struct node_s *n;
+		regex_t *ire;
 		func *f;
 	} r;
 	union {
@@ -307,13 +307,13 @@ static void debug_parse_print_tc(uint32_t n)
                    | TC_LENGTH)
 #define	TS_CONCAT_R (TS_OPERAND | TS_UOPPRE)
 
-#define	OF_RES1     0x010000    /* evaluate(left_node) */
-#define	OF_RES2     0x020000    /* evaluate(right_node) */
-#define	OF_STR1     0x040000    /* ...and use its string value */
-#define	OF_STR2     0x080000    /* ...and use its string value */
-#define	OF_NUM1     0x100000    /* ...and use its numeric value */
-#define	OF_REQUIRED 0x200000    /* left_node must not be NULL */
-#define	OF_CHECKED  0x400000    /* range pattern flip-flop bit */
+#define	OF_RES1     0x010000
+#define	OF_RES2     0x020000
+#define	OF_STR1     0x040000
+#define	OF_STR2     0x080000
+#define	OF_NUM1     0x100000
+#define	OF_CHECKED  0x200000
+#define	OF_REQUIRED 0x400000
 
 /* combined operator flags */
 #define	xx	0
@@ -331,18 +331,15 @@ static void debug_parse_print_tc(uint32_t n)
 #define	OPCLSMASK 0xFF00
 #define	OPNMASK   0x007F
 
-/* operator precedence is the highest byte (even: r->l, odd: l->r grouping)
- * (for builtins the byte has a different meaning)
+/* operator priority is a highest byte (even: r->l, odd: l->r grouping)
+ * (for builtins it has different meaning)
  */
 #undef P
 #undef PRIMASK
 #undef PRIMASK2
+#define P(x)      (x << 24)
 #define PRIMASK   0x7F000000
 #define PRIMASK2  0x7E000000
-/* Smaller 'x' means _higher_ operator precedence */
-#define PRECEDENCE(x) (x << 24)
-#define P(x)      PRECEDENCE(x)
-#define LOWEST_PRECEDENCE PRIMASK
 
 /* Operation classes */
 #define	SHIFT_TIL_THIS	0x0600
@@ -363,7 +360,7 @@ enum {
 	OC_MOVE = 0x1f00,       OC_PGETLINE = 0x2000,   OC_REGEXP = 0x2100,
 	OC_REPLACE = 0x2200,    OC_RETURN = 0x2300,     OC_SPRINTF = 0x2400,
 	OC_TERNARY = 0x2500,    OC_UNARY = 0x2600,      OC_VAR = 0x2700,
-	OC_CONST = 0x2800,      OC_DONE = 0x2900,
+	OC_DONE = 0x2800,
 
 	ST_IF = 0x3000,         ST_DO = 0x3100,         ST_FOR = 0x3200,
 	ST_WHILE = 0x3300
@@ -434,47 +431,36 @@ static const char tokenlist[] ALIGN1 =
 	;
 
 static const uint32_t tokeninfo[] ALIGN4 = {
-	0, /* ( */
-	0, /* ) */
+	0,
+	0,
 #define TI_REGEXP OC_REGEXP
-	TI_REGEXP, /* / */
-	/* >> > | */
+	TI_REGEXP,
 	xS|'a',                  xS|'w',                  xS|'|',
-	/* ++ -- */
 	OC_UNARY|xV|P(9)|'p',    OC_UNARY|xV|P(9)|'m',
 #define TI_PREINC (OC_UNARY|xV|P(9)|'P')
 #define TI_PREDEC (OC_UNARY|xV|P(9)|'M')
-	/* ++ -- $ */
 	TI_PREINC,               TI_PREDEC,               OC_FIELD|xV|P(5),
-	/* == = += -= */
 	OC_COMPARE|VV|P(39)|5,   OC_MOVE|VV|P(74),        OC_REPLACE|NV|P(74)|'+', OC_REPLACE|NV|P(74)|'-',
-	/* *= /= %= ^= (^ is exponentiation, NOT xor) */
 	OC_REPLACE|NV|P(74)|'*', OC_REPLACE|NV|P(74)|'/', OC_REPLACE|NV|P(74)|'%', OC_REPLACE|NV|P(74)|'&',
-	/* + - **= ** */
 	OC_BINARY|NV|P(29)|'+',  OC_BINARY|NV|P(29)|'-',  OC_REPLACE|NV|P(74)|'&', OC_BINARY|NV|P(15)|'&',
-	/* / % ^ * */
 	OC_BINARY|NV|P(25)|'/',  OC_BINARY|NV|P(25)|'%',  OC_BINARY|NV|P(15)|'&',  OC_BINARY|NV|P(25)|'*',
-	/* != >= <= > */
 	OC_COMPARE|VV|P(39)|4,   OC_COMPARE|VV|P(39)|3,   OC_COMPARE|VV|P(39)|0,   OC_COMPARE|VV|P(39)|1,
 #define TI_LESS     (OC_COMPARE|VV|P(39)|2)
-	/* < !~ ~ && */
 	TI_LESS,                 OC_MATCH|Sx|P(45)|'!',   OC_MATCH|Sx|P(45)|'~',   OC_LAND|Vx|P(55),
 #define TI_TERNARY  (OC_TERNARY|Vx|P(64)|'?')
 #define TI_COLON    (OC_COLON|xx|P(67)|':')
-	/* || ? : */
 	OC_LOR|Vx|P(59),         TI_TERNARY,              TI_COLON,
 #define TI_IN       (OC_IN|SV|P(49))
 	TI_IN,
 #define TI_COMMA    (OC_COMMA|SS|P(80))
 	TI_COMMA,
 #define TI_PGETLINE (OC_PGETLINE|SV|P(37))
-	TI_PGETLINE, /* | */
-	/* + - ! */
+	TI_PGETLINE,
 	OC_UNARY|xV|P(19)|'+',   OC_UNARY|xV|P(19)|'-',   OC_UNARY|xV|P(19)|'!',
 	0, /* ] */
-	0, /* { */
-	0, /* } */
-	0, /* ; */
+	0,
+	0,
+	0,
 	0, /* \n */
 	ST_IF,        ST_DO,        ST_FOR,      OC_BREAK,
 	OC_CONTINUE,  OC_DELETE|Rx, OC_PRINT,
@@ -509,7 +495,7 @@ static const uint32_t tokeninfo[] ALIGN4 = {
 	OC_F|F_rn,          OC_F|F_si|Nx|Rx,    OC_F|F_sq|Nx|Rx,    OC_F|F_sr|Nx,       // rand   sin     sqrt     srand
 	OC_B|B_ge|_s_vv_|A3,OC_B|B_gs|ss_vv_|A2,OC_B|B_ix|_ss_vv|A2,                    // gensub gsub    index  /*length was here*/
 	OC_B|B_ma|__s__v|A2,OC_B|B_sp|__s_vv|A2,OC_SPRINTF,         OC_B|B_su|ss_vv_|A2,// match  split   sprintf  sub
-	OC_B|B_ss|__svvv|A2,OC_F|F_ti,          OC_B|B_ti|__s_vv,   OC_B|B_mt|__s_vv|A1,// substr systime strftime mktime
+	OC_B|B_ss|__svvv|A2,OC_F|F_ti,          OC_B|B_ti|__s_vv,   OC_B|B_mt|__s_vv,   // substr systime strftime mktime
 	OC_B|B_lo|__s__v|A1,OC_B|B_up|__s__v|A1,                                        // tolower toupper
 	OC_F|F_le|Sx,   // length
 	OC_GETLINE|SV,  // getline
@@ -522,38 +508,6 @@ static const uint32_t tokeninfo[] ALIGN4 = {
 #undef OC_B
 #undef OC_F
 };
-
-/* gawk 5.1.1 manpage says the precedence of comparisons and assignments are as follows:
- *  ......
- *  < > <= >= == !=
- *  ~ !~
- *  in
- *  &&
- *  ||
- *  ?:
- *  = += -= *= /= %= ^=
- * But there are some abnormalities:
- * awk 'BEGIN { print v=3==3,v }' - ok:
- * 1 1
- * awk 'BEGIN { print 3==v=3,v }' - wrong, (3==v)=3 is not a valid assignment:
- * 1 3
- * This also unexpectedly works: echo "foo" | awk '$1==$1="foo" {print $1}'
- * More than one comparison op fails to parse:
- * awk 'BEGIN { print 3==3==3 }' - syntax error (wrong, should work)
- * awk 'BEGIN { print 3==3!=3 }' - syntax error (wrong, should work)
- *
- * The ternary a?b:c works as follows in gawk: "a" can't be assignment
- * ("= has lower precedence than ?") but inside "b" or "c", assignment
- * is higher precedence:
- * awk 'BEGIN { u=v=w=1; print u=0?v=4:w=5; print u,v,w }'
- * 5
- * 5 1 5
- * This differs from C and shell's "test" rules for ?: which have implicit ()
- * around "b" in ?:, but not around "c" - they would barf on "w=5" above.
- * gawk allows nesting of ?: - this works:
- * u=0?v=4?5:6:w=7?8:9 means u=0?(v=4?5:6):(w=7?8:9)
- * bbox is buggy here, requires parens: "u=0?(v=4):(w=5)"
- */
 
 /* internal variable names and their initial values       */
 /* asterisk marks SPECIAL vars; $ is just no-named Field0 */
@@ -576,7 +530,6 @@ static const char vValues[] ALIGN1 =
 	"%.6g\0"    "%.6g\0"    " \0"       " \0"
 	"\n\0"      "\n\0"      "\0"        "\0"
 	"\034\0"    "\0"        "\377";
-#define str_percent_dot_6g vValues
 
 /* hash size may grow to these values */
 #define FIRST_PRIME 61
@@ -593,6 +546,7 @@ struct globals {
 	chain beginseq, mainseq, endseq;
 	chain *seq;
 	node *break_ptr, *continue_ptr;
+	rstream *iF;
 	xhash *ahash;  /* argument names, used only while parsing function bodies */
 	xhash *fnhash; /* function names, used only in parsing stage */
 	xhash *vhash;  /* variables and arrays */
@@ -600,13 +554,11 @@ struct globals {
 	//we are reusing ahash as fdhash, via define (see later)
 	const char *g_progname;
 	int g_lineno;
-	int num_fields;             /* number of existing $N's */
-	unsigned num_alloc_fields;  /* current size of Fields[] */
-	/* NB: Fields[0] corresponds to $1, not to $0 */
+	int nfields;
+	int maxfields; /* used in fsrealloc() only */
 	var *Fields;
 	char *g_pos;
 	char g_saved_ch;
-	smallint got_program;
 	smallint icase;
 	smallint exiting;
 	smallint nextrec;
@@ -627,13 +579,11 @@ struct globals2 {
 
 	var *intvar[NUM_INTERNAL_VARS]; /* often used */
 
-	rstream iF;
-
 	/* former statics from various functions */
 	char *split_f0__fstrings;
 
-	unsigned next_input_file__argind;
-	smallint next_input_file__input_file_seen;
+	rstream next_input_file__rsm;
+	smallint next_input_file__files_happen;
 
 	smalluint exitcode;
 
@@ -668,6 +618,7 @@ struct globals2 {
 #define seq          (G1.seq         )
 #define break_ptr    (G1.break_ptr   )
 #define continue_ptr (G1.continue_ptr)
+#define iF           (G1.iF          )
 #define ahash        (G1.ahash       )
 #define fnhash       (G1.fnhash      )
 #define vhash        (G1.vhash       )
@@ -677,12 +628,11 @@ struct globals2 {
 // for fdhash in execution stage.
 #define g_progname   (G1.g_progname  )
 #define g_lineno     (G1.g_lineno    )
-#define num_fields   (G1.num_fields  )
-#define num_alloc_fields (G1.num_alloc_fields)
+#define nfields      (G1.nfields     )
+#define maxfields    (G1.maxfields   )
 #define Fields       (G1.Fields      )
 #define g_pos        (G1.g_pos       )
 #define g_saved_ch   (G1.g_saved_ch  )
-#define got_program  (G1.got_program )
 #define icase        (G1.icase       )
 #define exiting      (G1.exiting     )
 #define nextrec      (G1.nextrec     )
@@ -694,7 +644,6 @@ struct globals2 {
 #define t_string     (G.t_string    )
 #define t_lineno     (G.t_lineno    )
 #define intvar       (G.intvar      )
-#define iF           (G.iF          )
 #define fsplitter    (G.fsplitter   )
 #define rsplitter    (G.rsplitter   )
 #define g_buf        (G.g_buf       )
@@ -967,7 +916,7 @@ static double my_strtod_or_hexoct(char **pp)
 
 /* -------- working with variables (set/get/copy/etc) -------- */
 
-static const char *fmt_num(const char *format, double n)
+static void fmt_num(const char *format, double n)
 {
 	if (n == (long long)n) {
 		snprintf(g_buf, MAXVARFMT, "%lld", (long long)n);
@@ -984,7 +933,6 @@ static const char *fmt_num(const char *format, double n)
 			syntax_error(EMSG_INV_FMT);
 		}
 	}
-	return g_buf;
 }
 
 static xhash *iamarray(var *a)
@@ -1030,11 +978,6 @@ static var *setvar_s(var *v, const char *value)
 	return setvar_p(v, (value && *value) ? xstrdup(value) : NULL);
 }
 
-static var *setvar_sn(var *v, const char *value, int len)
-{
-	return setvar_p(v, (value && *value && len > 0) ? xstrndup(value, len) : NULL);
-}
-
 /* same as setvar_s but sets USER flag */
 static var *setvar_u(var *v, const char *value)
 {
@@ -1062,24 +1005,12 @@ static var *setvar_i(var *v, double value)
 	return v;
 }
 
-static void setvar_ERRNO(void)
-{
-	setvar_i(intvar[ERRNO], errno);
-}
-
 static const char *getvar_s(var *v)
 {
 	/* if v is numeric and has no cached string, convert it to string */
 	if ((v->type & (VF_NUMBER | VF_CACHED)) == VF_NUMBER) {
-		const char *convfmt = str_percent_dot_6g; /* "%.6g" */
-		/* Get CONVFMT, unless we already recursed on it:
-		 * someone might try to cause stack overflow by setting
-		 * CONVFMT=9 (a numeric, not string, value)
-		 */
-		if (v != intvar[CONVFMT])
-			convfmt = getvar_s(intvar[CONVFMT]);
-		/* Convert the value */
-		v->string = xstrdup(fmt_num(convfmt, v->number));
+		fmt_num(getvar_s(intvar[CONVFMT]), v->number);
+		v->string = xstrdup(g_buf);
 		v->type |= VF_CACHED;
 	}
 	return (v->string == NULL) ? "" : v->string;
@@ -1359,7 +1290,7 @@ static uint32_t next_token(uint32_t expected)
 			save_tclass = tc;
 			save_info = t_info;
 			tc = TC_BINOPX;
-			t_info = OC_CONCAT | SS | PRECEDENCE(35);
+			t_info = OC_CONCAT | SS | P(35);
 		}
 
 		t_tclass = tc;
@@ -1400,6 +1331,7 @@ static void mk_re_node(const char *s, node *n, regex_t *re)
 {
 	n->info = TI_REGEXP;
 	n->l.re = re;
+	n->r.ire = re + 1;
 	xregcomp(re, s, REG_EXTENDED);
 	xregcomp(re + 1, s, REG_EXTENDED | REG_ICASE);
 }
@@ -1412,93 +1344,74 @@ static node *parse_lrparen_list(void)
 	return parse_expr(TC_RPAREN);
 }
 
-/* Parse expression terminated by given token, return ptr
+/* parse expression terminated by given argument, return ptr
  * to built subtree. Terminator is eaten by parse_expr */
 static node *parse_expr(uint32_t term_tc)
 {
 	node sn;
 	node *cn = &sn;
-	node *getline_node;
+	node *vn, *glptr;
 	uint32_t tc, expected_tc;
+	var *v;
 
 	debug_printf_parse("%s() term_tc(%x):", __func__, term_tc);
 	debug_parse_print_tc(term_tc);
 	debug_printf_parse("\n");
 
-	sn.info = LOWEST_PRECEDENCE;
-	sn.r.n = sn.a.n = getline_node = NULL;
+	sn.info = PRIMASK;
+	sn.r.n = sn.a.n = glptr = NULL;
 	expected_tc = TS_OPERAND | TS_UOPPRE | TC_REGEXP | term_tc;
 
 	while (!((tc = next_token(expected_tc)) & term_tc)) {
-		node *vn;
 
-		if (getline_node && (t_info == TI_LESS)) {
-			/* Attach input redirection (<) to getline node */
+		if (glptr && (t_info == TI_LESS)) {
+			/* input redirection (<) attached to glptr node */
 			debug_printf_parse("%s: input redir\n", __func__);
-			cn = getline_node->l.n = new_node(OC_CONCAT | SS | PRECEDENCE(37));
-			cn->a.n = getline_node;
+			cn = glptr->l.n = new_node(OC_CONCAT | SS | P(37));
+			cn->a.n = glptr;
 			expected_tc = TS_OPERAND | TS_UOPPRE;
-			getline_node = NULL;
+			glptr = NULL;
 			continue;
 		}
 		if (tc & (TS_BINOP | TC_UOPPOST)) {
 			debug_printf_parse("%s: TS_BINOP | TC_UOPPOST tc:%x\n", __func__, tc);
 			/* for binary and postfix-unary operators, jump back over
-			 * previous operators with higher precedence */
+			 * previous operators with higher priority */
 			vn = cn;
 			while (((t_info & PRIMASK) > (vn->a.n->info & PRIMASK2))
-			    || (t_info == vn->info && t_info == TI_COLON)
+			    || ((t_info == vn->info) && t_info == TI_COLON)
 			) {
 				vn = vn->a.n;
 				if (!vn->a.n) syntax_error(EMSG_UNEXP_TOKEN);
 			}
-			if (t_info == TI_TERNARY) /* "?" token */
+			if (t_info == TI_TERNARY)
 //TODO: why?
-				t_info += PRECEDENCE(6);
+				t_info += P(6);
 			cn = vn->a.n->r.n = new_node(t_info);
 			cn->a.n = vn->a.n;
 			if (tc & TS_BINOP) {
 				cn->l.n = vn;
-
-				/* Prevent:
-				 * awk 'BEGIN { "qwe" = 1 }'
-				 * awk 'BEGIN { 7 *= 7 }'
-				 * awk 'BEGIN { length("qwe") = 1 }'
-				 * awk 'BEGIN { (1+1) += 3 }'
-				 */
-				/* Assignment? (including *= and friends) */
-				if (((t_info & OPCLSMASK) == OC_MOVE)
-				 || ((t_info & OPCLSMASK) == OC_REPLACE)
-				) {
-					debug_printf_parse("%s: MOVE/REPLACE vn->info:%08x\n", __func__, vn->info);
-					/* Left side is a (variable or array element)
-					 * or function argument
-					 * or $FIELD ?
-					 */
-					if ((vn->info & OPCLSMASK) != OC_VAR
-					 && (vn->info & OPCLSMASK) != OC_FNARG
-					 && (vn->info & OPCLSMASK) != OC_FIELD
-					) {
-						syntax_error(EMSG_UNEXP_TOKEN); /* no. bad */
-					}
-				}
-
+//FIXME: this is the place to detect and reject assignments to non-lvalues.
+//Currently we allow "assignments" to consts and temporaries, nonsense like this:
+// awk 'BEGIN { "qwe" = 1 }'
+// awk 'BEGIN { 7 *= 7 }'
+// awk 'BEGIN { length("qwe") = 1 }'
+// awk 'BEGIN { (1+1) += 3 }'
 				expected_tc = TS_OPERAND | TS_UOPPRE | TC_REGEXP;
-				if (t_info == TI_PGETLINE) { /* "|" token */
-					next_token(TC_GETLINE); /* must be folowed by "getline" */
-					/* give maximum precedence to this pipe */
-					cn->info &= ~PRIMASK; /* sets PRECEDENCE(0) */
+				if (t_info == TI_PGETLINE) {
+					/* it's a pipe */
+					next_token(TC_GETLINE);
+					/* give maximum priority to this pipe */
+					cn->info &= ~PRIMASK;
 					expected_tc = TS_OPERAND | TS_UOPPRE | TS_BINOP | term_tc;
 				}
 			} else {
-				/* It was an unary postfix operator */
 				cn->r.n = vn;
 				expected_tc = TS_OPERAND | TS_UOPPRE | TS_BINOP | term_tc;
 			}
 			vn->a.n = cn;
 			continue;
 		}
-		/* It wasn't a binary or postfix-unary operator */
 
 		debug_printf_parse("%s: other, t_info:%x\n", __func__, t_info);
 		/* for operands and prefix-unary operators, attach them
@@ -1519,8 +1432,6 @@ static node *parse_expr(uint32_t term_tc)
 		/* one should be very careful with switch on tclass -
 		 * only simple tclasses should be used (TC_xyz, not TS_xyz) */
 		switch (tc) {
-			var *v;
-
 		case TC_VARIABLE:
 		case TC_ARRAY:
 			debug_printf_parse("%s: TC_VARIABLE | TC_ARRAY\n", __func__);
@@ -1541,14 +1452,14 @@ static node *parse_expr(uint32_t term_tc)
 		case TC_NUMBER:
 		case TC_STRING:
 			debug_printf_parse("%s: TC_NUMBER | TC_STRING\n", __func__);
-			cn->info = OC_CONST;
+			cn->info = OC_VAR;
 			v = cn->l.v = xzalloc(sizeof(var));
-			if (tc & TC_NUMBER) {
+			if (tc & TC_NUMBER)
 				setvar_i(v, t_double);
-			 } else {
+			else {
 				setvar_s(v, t_string);
+				expected_tc &= ~TC_UOPPOST; /* "str"++ is not allowed */
 			}
-			expected_tc &= ~TC_UOPPOST; /* NUM++, "str"++ not allowed */
 			break;
 
 		case TC_REGEXP:
@@ -1572,15 +1483,8 @@ static node *parse_expr(uint32_t term_tc)
 			break;
 
 		case TC_GETLINE:
-			/* "getline" is a function, not a statement.
-			 * Works in gawk:
-			 *  r = ["SHELL CMD" | ] getline [VAR] [<"FILE"]
-			 *  if (getline <"FILE" < 0) print "Can't read FILE"
-			 *  while ("SHELL CMD" | getline > 0) ...
-			 * Returns: 1 successful read, 0 EOF, -1 error (sets ERRNO)
-			 */
 			debug_printf_parse("%s: TC_GETLINE\n", __func__);
-			getline_node = cn;
+			glptr = cn;
 			expected_tc = TS_OPERAND | TS_UOPPRE | TS_BINOP | term_tc;
 			break;
 
@@ -1952,14 +1856,15 @@ static void nvfree(var *v, int sz)
 
 static node *mk_splitter(const char *s, tsplitter *spl)
 {
-	regex_t *re;
+	regex_t *re, *ire;
 	node *n;
 
-	re = spl->re;
+	re = &spl->re[0];
+	ire = &spl->re[1];
 	n = &spl->n;
 	if (n->info == TI_REGEXP) {
 		regfree(re);
-		regfree(re + 1);
+		regfree(ire); // TODO: nuke ire, use re+1?
 	}
 	if (s[0] && s[1]) { /* strlen(s) > 1 */
 		mk_re_node(s, n, re);
@@ -1982,7 +1887,7 @@ static regex_t *as_regex(node *op, regex_t *preg)
 	const char *s;
 
 	if (op->info == TI_REGEXP) {
-		return &op->l.re[icase];
+		return icase ? op->r.ire : op->l.re;
 	}
 
 	//tmpvar = nvalloc(1);
@@ -2026,30 +1931,30 @@ static void fsrealloc(int size)
 {
 	int i, newsize;
 
-	if ((unsigned)size >= num_alloc_fields) {
-		/* Sanity cap, easier than catering for over/underflows */
-		if ((unsigned)size > 0xffffff)
+	if (size >= maxfields) {
+		/* Sanity cap, easier than catering for overflows */
+		if (size > 0xffffff)
 			bb_die_memory_exhausted();
 
-		i = num_alloc_fields;
-		num_alloc_fields = size + 16;
+		i = maxfields;
+		maxfields = size + 16;
 
-		newsize = num_alloc_fields * sizeof(Fields[0]);
+		newsize = maxfields * sizeof(Fields[0]);
 		debug_printf_eval("fsrealloc: xrealloc(%p, %u)\n", Fields, newsize);
 		Fields = xrealloc(Fields, newsize);
 		debug_printf_eval("fsrealloc: Fields=%p..%p\n", Fields, (char*)Fields + newsize - 1);
 		/* ^^^ did Fields[] move? debug aid for L.v getting "upstaged" by R.v in evaluate() */
 
-		for (; i < num_alloc_fields; i++) {
-			Fields[i].type = VF_SPECIAL | VF_DIRTY;
+		for (; i < maxfields; i++) {
+			Fields[i].type = VF_SPECIAL;
 			Fields[i].string = NULL;
 		}
 	}
-	/* if size < num_fields, clear extra field variables */
-	for (i = size; i < num_fields; i++) {
+	/* if size < nfields, clear extra field variables */
+	for (i = size; i < nfields; i++) {
 		clrvar(Fields + i);
 	}
-	num_fields = size;
+	nfields = size;
 }
 
 static int regexec1_nonempty(const regex_t *preg, const char *s, regmatch_t pmatch[])
@@ -2100,7 +2005,7 @@ static int awk_split(const char *s, node *spl, char **slist)
 			regmatch_t pmatch[1];
 
 			l = strcspn(s, c+2); /* len till next NUL or \n */
-			if (regexec1_nonempty(&spl->l.re[icase], s, pmatch) == 0
+			if (regexec1_nonempty(icase ? spl->r.ire : spl->l.re, s, pmatch) == 0
 			 && pmatch[0].rm_so <= l
 			) {
 				/* if (pmatch[0].rm_eo == 0) ... - impossible */
@@ -2144,17 +2049,13 @@ static int awk_split(const char *s, node *spl, char **slist)
 		}
 		return n;
 	}
-	/* space split: "In the special case that FS is a single space,
-	 * fields are separated by runs of spaces and/or tabs and/or newlines"
-	 */
+	/* space split */
 	while (*s) {
-		/* s = skip_whitespace(s); -- WRONG (also skips \v \f \r) */
-		while (*s == ' ' || *s == '\t' || *s == '\n')
-			s++;
+		s = skip_whitespace(s);
 		if (!*s)
 			break;
 		n++;
-		while (*s && !(*s == ' ' || *s == '\t' || *s == '\n'))
+		while (*s && !isspace(*s))
 			*s1++ = *s++;
 		*s1++ = '\0';
 	}
@@ -2186,7 +2087,7 @@ static void split_f0(void)
 	/* set NF manually to avoid side effects */
 	clrvar(intvar[NF]);
 	intvar[NF]->type = VF_NUMBER | VF_SPECIAL;
-	intvar[NF]->number = num_fields;
+	intvar[NF]->number = nfields;
 #undef fstrings
 }
 
@@ -2331,9 +2232,9 @@ static int awk_getline(rstream *rsm, var *v)
 {
 	char *b;
 	regmatch_t pmatch[1];
-	int p, pp;
-	int fd, so, eo, retval, rp;
-	char *m, *s;
+	int size, a, p, pp = 0;
+	int fd, so, eo, r, rp;
+	char c, *m, *s;
 
 	debug_printf_eval("entered %s()\n", __func__);
 
@@ -2342,22 +2243,23 @@ static int awk_getline(rstream *rsm, var *v)
 	 */
 	fd = fileno(rsm->F);
 	m = rsm->buffer;
-	if (!m)
-		m = qrealloc(m, 256, &rsm->size);
+	a = rsm->adv;
 	p = rsm->pos;
+	size = rsm->size;
+	c = (char) rsplitter.n.info;
 	rp = 0;
-	pp = 0;
+
+	if (!m)
+		m = qrealloc(m, 256, &size);
 
 	do {
-		b = m + rsm->adv;
+		b = m + a;
 		so = eo = p;
-		retval = 1;
+		r = 1;
 		if (p > 0) {
-			char c = (char) rsplitter.n.info;
 			if (rsplitter.n.info == TI_REGEXP) {
-				if (regexec(&rsplitter.n.l.re[icase],
-							b, 1, pmatch, 0) == 0
-				) {
+				if (regexec(icase ? rsplitter.n.r.ire : rsplitter.n.l.re,
+							b, 1, pmatch, 0) == 0) {
 					so = pmatch[0].rm_so;
 					eo = pmatch[0].rm_eo;
 					if (b[eo] != '\0')
@@ -2386,38 +2288,45 @@ static int awk_getline(rstream *rsm, var *v)
 			}
 		}
 
-		if (rsm->adv > 0) {
-			memmove(m, m+rsm->adv, p+1);
+		if (a > 0) {
+			memmove(m, m+a, p+1);
 			b = m;
-			rsm->adv = 0;
+			a = 0;
 		}
 
-		b = m = qrealloc(m, p+128, &rsm->size);
+		m = qrealloc(m, a+p+128, &size);
+		b = m + a;
 		pp = p;
-		p += safe_read(fd, b+p, rsm->size - p - 1);
+		p += safe_read(fd, b+p, size-p-1);
 		if (p < pp) {
 			p = 0;
-			retval = 0;
-			setvar_ERRNO();
+			r = 0;
+			setvar_i(intvar[ERRNO], errno);
 		}
 		b[p] = '\0';
+
 	} while (p > pp);
 
 	if (p == 0) {
-		retval--;
+		r--;
 	} else {
-		setvar_sn(v, b+rp, so-rp);
+		c = b[so]; b[so] = '\0';
+		setvar_s(v, b+rp);
 		v->type |= VF_USER;
-		setvar_sn(intvar[RT], b+so, eo-so);
+		b[so] = c;
+		c = b[eo]; b[eo] = '\0';
+		setvar_s(intvar[RT], b+so);
+		b[eo] = c;
 	}
 
 	rsm->buffer = m;
-	rsm->adv += eo;
+	rsm->adv = a + eo;
 	rsm->pos = p - eo;
+	rsm->size = size;
 
-	debug_printf_eval("returning from %s(): %d\n", __func__, retval);
+	debug_printf_eval("returning from %s(): %d\n", __func__, r);
 
-	return retval;
+	return r;
 }
 
 /* formatted output into an allocated buffer, return ptr to buffer */
@@ -2473,7 +2382,7 @@ static char *awk_printf(node *n, size_t *len)
 		while (1) {
 			if (isalpha(c))
 				break;
-			if (c == '*') /* gawk supports %*d and %*.*f, we don't... */
+			if (c == '*')
 				syntax_error("%*x formats are not supported");
 			c = *++f;
 			if (!c) { /* "....%...." and no letter found after % */
@@ -2506,18 +2415,12 @@ static char *awk_printf(node *n, size_t *len)
 				double d = getvar_i(arg);
 				if (strchr("diouxX", c)) {
 //TODO: make it wider here (%x -> %llx etc)?
-//Can even print the value into a temp string with %.0f,
-//then replace diouxX with s and print that string.
-//This will correctly print even very large numbers,
-//but some replacements are not equivalent:
-//%09d -> %09s: breaks zero-padding;
-//%+d -> %+s: won't prepend +; etc
 					s = xasprintf(s, (int)d);
 				} else if (strchr("eEfFgGaA", c)) {
 					s = xasprintf(s, d);
 				} else {
-					/* gawk 5.1.1 printf("%W") prints "%W", does not error out */
-					s = xstrndup(s, f - s);
+//TODO: GNU Awk 5.0.1: printf "%W" prints "%W", does not error out
+					syntax_error(EMSG_INV_FMT);
 				}
 			}
 			slen = strlen(s);
@@ -2554,9 +2457,9 @@ static char *awk_printf(node *n, size_t *len)
  * store result into (dest), return number of substitutions.
  * If nm = 0, replace all matches.
  * If src or dst is NULL, use $0.
- * If subexp != 0, enable subexpression matching (\0-\9).
+ * If subexp != 0, enable subexpression matching (\1-\9).
  */
-static int awk_sub(node *rn, const char *repl, int nm, var *src, var *dest /*,int subexp*/)
+static int awk_sub(node *rn, const char *repl, int nm, var *src, var *dest, int subexp)
 {
 	char *resbuf;
 	const char *sp;
@@ -2564,48 +2467,17 @@ static int awk_sub(node *rn, const char *repl, int nm, var *src, var *dest /*,in
 	int regexec_flags;
 	regmatch_t pmatch[10];
 	regex_t sreg, *regex;
-	/* True only if called to implement gensub(): */
-	int subexp = (src != dest);
-#if defined(REG_STARTEND)
-	const char *src_string;
-	size_t src_strlen;
-	regexec_flags = REG_STARTEND;
-#else
-	regexec_flags = 0;
-#endif
+
 	resbuf = NULL;
 	residx = 0;
 	match_no = 0;
+	regexec_flags = 0;
 	regex = as_regex(rn, &sreg);
 	sp = getvar_s(src ? src : intvar[F0]);
-#if defined(REG_STARTEND)
-	src_string = sp;
-	src_strlen = strlen(src_string);
-#endif
 	replen = strlen(repl);
-	for (;;) {
-		int so, eo;
-
-#if defined(REG_STARTEND)
-// REG_STARTEND: "This flag is a BSD extension, not present in POSIX"
-		size_t start_ofs = sp - src_string;
-		pmatch[0].rm_so = start_ofs;
-		pmatch[0].rm_eo = src_strlen;
-		if (regexec(regex, src_string, 10, pmatch, regexec_flags) != 0)
-			break;
-		eo = pmatch[0].rm_eo - start_ofs;
-		so = pmatch[0].rm_so - start_ofs;
-#else
-// BUG:
-// gsub(/\<b*/,"") on "abc" matches empty string at "a...",
-// advances sp one char (see "Empty match" comment later) to "bc"
-// ... and erroneously matches "b" even though it is NOT at the word start.
-		enum { start_ofs = 0 };
-		if (regexec(regex, sp, 10, pmatch, regexec_flags) != 0)
-			break;
-		so = pmatch[0].rm_so;
-		eo = pmatch[0].rm_eo;
-#endif
+	while (regexec(regex, sp, 10, pmatch, regexec_flags) == 0) {
+		int so = pmatch[0].rm_so;
+		int eo = pmatch[0].rm_eo;
 
 		//bb_error_msg("match %u: [%u,%u] '%s'%p", match_no+1, so, eo, sp,sp);
 		resbuf = qrealloc(resbuf, residx + eo + replen, &resbufsize);
@@ -2613,41 +2485,51 @@ static int awk_sub(node *rn, const char *repl, int nm, var *src, var *dest /*,in
 		residx += eo;
 		if (++match_no >= nm) {
 			const char *s;
-			int bslash;
+			int nbs;
 
 			/* replace */
 			residx -= (eo - so);
-			bslash = 0;
+			nbs = 0;
 			for (s = repl; *s; s++) {
-				char c = *s;
-				if (c == '\\' && s[1]) {
-					bslash ^= 1;
-					if (bslash)
-						continue;
+				char c = resbuf[residx++] = *s;
+				if (c == '\\') {
+					nbs++;
+					continue;
 				}
-				if ((!bslash && c == '&')
-				 || (subexp && bslash && c >= '0' && c <= '9')
-				) {
-					int n, j = 0;
+				if (c == '&' || (subexp && c >= '0' && c <= '9')) {
+					int j;
+					residx -= ((nbs + 3) >> 1);
+					j = 0;
 					if (c != '&') {
 						j = c - '0';
+						nbs++;
 					}
-					n = pmatch[j].rm_eo - pmatch[j].rm_so;
-					resbuf = qrealloc(resbuf, residx + replen + n, &resbufsize);
-					memcpy(resbuf + residx, sp + pmatch[j].rm_so - start_ofs, n);
-					residx += n;
-				} else
-					resbuf[residx++] = c;
-				bslash = 0;
+					if (nbs % 2) {
+						resbuf[residx++] = c;
+					} else {
+						int n = pmatch[j].rm_eo - pmatch[j].rm_so;
+						resbuf = qrealloc(resbuf, residx + replen + n, &resbufsize);
+						memcpy(resbuf + residx, sp + pmatch[j].rm_so, n);
+						residx += n;
+					}
+				}
+				nbs = 0;
 			}
 		}
 
+		regexec_flags = REG_NOTBOL;
 		sp += eo;
 		if (match_no == nm)
 			break;
 		if (eo == so) {
 			/* Empty match (e.g. "b*" will match anywhere).
 			 * Advance by one char. */
+//BUG (bug 1333):
+//gsub(/\<b*/,"") on "abc" will reach this point, advance to "bc"
+//... and will erroneously match "b" even though it is NOT at the word start.
+//we need REG_NOTBOW but it does not exist...
+//TODO: if EXTRA_COMPAT=y, use GNU matching and re_search,
+//it should be able to do it correctly.
 			/* Subtle: this is safe only because
 			 * qrealloc allocated at least one extra byte */
 			resbuf[residx] = *sp;
@@ -2656,7 +2538,6 @@ static int awk_sub(node *rn, const char *repl, int nm, var *src, var *dest /*,in
 			sp++;
 			residx++;
 		}
-		regexec_flags |= REG_NOTBOL;
 	}
 
 	resbuf = qrealloc(resbuf, residx + strlen(sp), &resbufsize);
@@ -2788,6 +2669,8 @@ static NOINLINE var *exec_builtin(node *op, var *res)
 	}
 
 	case B_ss: {
+		char *s;
+
 		l = strlen(as[0]);
 		i = getvar_i(av[1]) - 1;
 		if (i > l)
@@ -2797,7 +2680,8 @@ static NOINLINE var *exec_builtin(node *op, var *res)
 		n = (nargs > 2) ? getvar_i(av[2]) : l-i;
 		if (n < 0)
 			n = 0;
-		setvar_sn(res, as[0]+i, n);
+		s = xstrndup(as[0]+i, n);
+		setvar_p(res, s);
 		break;
 	}
 
@@ -2870,10 +2754,12 @@ static NOINLINE var *exec_builtin(node *op, var *res)
 			tt = getvar_i(av[1]);
 		else
 			time(&tt);
+		//s = (nargs > 0) ? as[0] : "%a %b %d %H:%M:%S %Z %Y";
 		i = strftime(g_buf, MAXVARFMT,
 			((nargs > 0) ? as[0] : "%a %b %d %H:%M:%S %Z %Y"),
 			localtime(&tt));
-		setvar_sn(res, g_buf, i);
+		g_buf[i] = '\0';
+		setvar_s(res, g_buf);
 		break;
 
 	case B_mt:
@@ -2884,16 +2770,16 @@ static NOINLINE var *exec_builtin(node *op, var *res)
 		res = do_match(an[1], as[0]);
 		break;
 
-	case B_ge: /* gensub(regex, repl, matchnum, string) */
-		awk_sub(an[0], as[1], /*matchnum:*/getvar_i(av[2]), /*src:*/av[3], /*dst:*/res/*, TRUE*/);
+	case B_ge:
+		awk_sub(an[0], as[1], getvar_i(av[2]), av[3], res, TRUE);
 		break;
 
-	case B_gs: /* gsub(regex, repl, string) */
-		setvar_i(res, awk_sub(an[0], as[1], /*matchnum:all*/0, /*src:*/av[2], /*dst:*/av[2]/*, FALSE*/));
+	case B_gs:
+		setvar_i(res, awk_sub(an[0], as[1], 0, av[2], av[2], FALSE));
 		break;
 
-	case B_su: /* sub(regex, repl, string) */
-		setvar_i(res, awk_sub(an[0], as[1], /*matchnum:first*/1, /*src:*/av[2], /*dst:*/av[2]/*, FALSE*/));
+	case B_su:
+		setvar_i(res, awk_sub(an[0], as[1], 1, av[2], av[2], FALSE));
 		break;
 	}
 
@@ -2910,7 +2796,7 @@ static NOINLINE var *exec_builtin(node *op, var *res)
 
 /* if expr looks like "var=value", perform assignment and return 1,
  * otherwise return 0 */
-static int try_to_assign(const char *expr)
+static int is_assignment(const char *expr)
 {
 	char *exprc, *val;
 
@@ -2930,54 +2816,39 @@ static int try_to_assign(const char *expr)
 }
 
 /* switch to next input file */
-static int next_input_file(void)
+static rstream *next_input_file(void)
 {
-#define input_file_seen (G.next_input_file__input_file_seen)
-#define argind (G.next_input_file__argind)
-	const char *fname;
+#define rsm          (G.next_input_file__rsm)
+#define files_happen (G.next_input_file__files_happen)
 
-	if (iF.F) {
-		fclose(iF.F);
-		iF.F = NULL;
-		iF.pos = iF.adv = 0;
-	}
+	const char *fname, *ind;
+
+	if (rsm.F)
+		fclose(rsm.F);
+	rsm.F = NULL;
+	rsm.pos = rsm.adv = 0;
 
 	for (;;) {
-		/* GNU Awk 5.1.1 does not _read_ ARGIND (but does read ARGC).
-		 * It only sets ARGIND to 1, 2, 3... for every command-line filename
-		 * (VAR=VAL params cause a gap in numbering).
-		 * If there are none and stdin is used, then ARGIND is not modified:
-		 * if it is set by e.g. 'BEGIN { ARGIND="foo" }', that value will
-		 * still be there.
-		 */
-		argind++;
-		if (argind >= getvar_i(intvar[ARGC])) {
-			if (input_file_seen)
-				return FALSE;
+		if (getvar_i(intvar[ARGIND])+1 >= getvar_i(intvar[ARGC])) {
+			if (files_happen)
+				return NULL;
 			fname = "-";
-			iF.F = stdin;
+			rsm.F = stdin;
 			break;
 		}
-		fname = getvar_s(findvar(iamarray(intvar[ARGV]), utoa(argind)));
-		if (fname && *fname) {
-			if (got_program != 2) { /* there was no -E option */
-				/* "If a filename on the command line has the form
-				 * var=val it is treated as a variable assignment"
-				 */
-				if (try_to_assign(fname))
-					continue;
-			}
-			iF.F = xfopen_stdin(fname);
-			setvar_i(intvar[ARGIND], argind);
+		ind = getvar_s(incvar(intvar[ARGIND]));
+		fname = getvar_s(findvar(iamarray(intvar[ARGV]), ind));
+		if (fname && *fname && !is_assignment(fname)) {
+			rsm.F = xfopen_stdin(fname);
 			break;
 		}
 	}
 
+	files_happen = TRUE;
 	setvar_s(intvar[FILENAME], fname);
-	input_file_seen = TRUE;
-	return TRUE;
-#undef argind
-#undef input_file_seen
+	return &rsm;
+#undef rsm
+#undef files_happen
 }
 
 /*
@@ -3020,7 +2891,6 @@ static var *evaluate(node *op, var *res)
 		uint32_t opinfo;
 		int opn;
 		node *op1;
-		var *old_Fields_ptr;
 
 		opinfo = op->info;
 		opn = (opinfo & OPNMASK);
@@ -3029,51 +2899,33 @@ static var *evaluate(node *op, var *res)
 		debug_printf_eval("opinfo:%08x opn:%08x\n", opinfo, opn);
 
 		/* execute inevitable things */
-		old_Fields_ptr = NULL;
 		if (opinfo & OF_RES1) {
 			if ((opinfo & OF_REQUIRED) && !op1)
 				syntax_error(EMSG_TOO_FEW_ARGS);
 			L.v = evaluate(op1, TMPVAR0);
-			/* Does L.v point to $n variable? */
-			if ((size_t)(L.v - Fields) < num_alloc_fields) {
-				/* yes, remember where Fields[] is */
-				old_Fields_ptr = Fields;
+			if (opinfo & OF_STR1) {
+				L.s = getvar_s(L.v);
+				debug_printf_eval("L.s:'%s'\n", L.s);
 			}
 			if (opinfo & OF_NUM1) {
 				L_d = getvar_i(L.v);
 				debug_printf_eval("L_d:%f\n", L_d);
 			}
 		}
-		/* NB: if both L and R are $NNNs, and right one is large,
-		 * then at this pint L.v points to Fields[NNN1], second
-		 * evaluate() below reallocates and moves (!) Fields[],
+		/* NB: Must get string/numeric values of L (done above)
+		 * _before_ evaluate()'ing R.v: if both L and R are $NNNs,
+		 * and right one is large, then L.v points to Fields[NNN1],
+		 * second evaluate() reallocates and moves (!) Fields[],
 		 * R.v points to Fields[NNN2] but L.v now points to freed mem!
 		 * (Seen trying to evaluate "$444 $44444")
 		 */
 		if (opinfo & OF_RES2) {
 			R.v = evaluate(op->r.n, TMPVAR1);
-			/* Seen in $5=$$5=$0:
-			 * Evaluation of R.v ($$5=$0 expression)
-			 * made L.v ($5) invalid. It's detected here.
-			 */
-			if (old_Fields_ptr) {
-				//if (old_Fields_ptr != Fields)
-				//	debug_printf_eval("L.v moved\n");
-				L.v = Fields + (L.v - old_Fields_ptr);
-			}
+			//TODO: L.v may be invalid now, set L.v to NULL to catch bugs?
+			//L.v = NULL;
 			if (opinfo & OF_STR2) {
 				R.s = getvar_s(R.v);
 				debug_printf_eval("R.s:'%s'\n", R.s);
-			}
-		}
-		/* Get L.s _after_ R.v is evaluated: it may have realloc'd L.v
-		 * so we must get the string after "old_Fields_ptr" correction
-		 * above. Testcase: x = (v = "abc", gsub("b", "X", v));
-		 */
-		if (opinfo & OF_RES1) {
-			if (opinfo & OF_STR1) {
-				L.s = getvar_s(L.v);
-				debug_printf_eval("L.s:'%s'\n", L.s);
 			}
 		}
 
@@ -3155,8 +3007,9 @@ static var *evaluate(node *op, var *res)
 					for (;;) {
 						var *v = evaluate(nextarg(&op1), TMPVAR0);
 						if (v->type & VF_NUMBER) {
-							fputs(fmt_num(getvar_s(intvar[OFMT]), getvar_i(v)),
-								F);
+							fmt_num(getvar_s(intvar[OFMT]),
+									getvar_i(v));
+							fputs(g_buf, F);
 						} else {
 							fputs(getvar_s(v), F);
 						}
@@ -3235,8 +3088,6 @@ static var *evaluate(node *op, var *res)
 
 		/* -- recursive node type -- */
 
-		case XC( OC_CONST ):
-			debug_printf_eval("CONST ");
 		case XC( OC_VAR ):
 			debug_printf_eval("VAR\n");
 			L.v = op->l.v;
@@ -3280,7 +3131,7 @@ static var *evaluate(node *op, var *res)
 			/* make sure that we never return a temp var */
 			if (L.v == TMPVAR0)
 				L.v = res;
-			/* if source is a temporary string, just relink it to dest */
+			/* if source is a temporary string, jusk relink it to dest */
 			if (R.v == TMPVAR1
 			 && !(R.v->type & VF_NUMBER)
 				/* Why check !NUMBER? if R.v is a number but has cached R.v->string,
@@ -3363,13 +3214,13 @@ static var *evaluate(node *op, var *res)
 					}
 				}
 			} else {
-				if (!iF.F)
-					next_input_file();
-				rsm = &iF;
+				if (!iF)
+					iF = next_input_file();
+				rsm = iF;
 			}
 
-			if (!rsm->F) {
-				setvar_ERRNO();
+			if (!rsm || !rsm->F) {
+				setvar_i(intvar[ERRNO], errno);
 				setvar_i(res, -1);
 				break;
 			}
@@ -3508,18 +3359,16 @@ static var *evaluate(node *op, var *res)
 					 */
 					if (rsm->F)
 						err = rsm->is_pipe ? pclose(rsm->F) : fclose(rsm->F);
+//TODO: fix this case:
+// $ awk 'BEGIN { print close(""); print ERRNO }'
+// -1
+// close of redirection that was never opened
+// (we print 0, 0)
 					free(rsm->buffer);
 					hash_remove(fdhash, L.s);
-				} else {
-					err = -1;
-					/* gawk 'BEGIN { print close(""); print ERRNO }'
-					 * -1
-					 * close of redirection that was never opened
-					 */
-					errno = ENOENT;
 				}
 				if (err)
-					setvar_ERRNO();
+					setvar_i(intvar[ERRNO], errno);
 				R_d = (double)err;
 				break;
 			}
@@ -3580,7 +3429,7 @@ static var *evaluate(node *op, var *res)
 				res = intvar[F0];
 			} else {
 				split_f0();
-				if (i > num_fields)
+				if (i > nfields)
 					fsrealloc(i);
 				res = &Fields[i - 1];
 			}
@@ -3699,6 +3548,8 @@ static var *evaluate(node *op, var *res)
 #undef sreg
 }
 
+/* -------- main & co. -------- */
+
 static int awk_exit(void)
 {
 	unsigned i;
@@ -3726,7 +3577,13 @@ static int awk_exit(void)
 int awk_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int awk_main(int argc UNUSED_PARAM, char **argv)
 {
-	int ch;
+	unsigned opt;
+	char *opt_F;
+	llist_t *list_v = NULL;
+	llist_t *list_f = NULL;
+#if ENABLE_FEATURE_AWK_GNU_EXTENSIONS
+	llist_t *list_e = NULL;
+#endif
 	int i;
 
 	INIT_G();
@@ -3775,68 +3632,47 @@ int awk_main(int argc UNUSED_PARAM, char **argv)
 			}
 		}
 	}
-
-	fnhash = hash_init();
-	ahash = hash_init();
-
-	/* Cannot use getopt32: need to preserve order of -e / -f / -E / -i */
-	while ((ch = getopt(argc, argv, OPTSTR_AWK)) >= 0) {
-		switch (ch) {
-		case 'F':
-			unescape_string_in_place(optarg);
-			setvar_s(intvar[FS], optarg);
-			break;
-		case 'v':
-			if (!try_to_assign(optarg))
-				bb_show_usage();
-			break;
-//TODO: implement -i LIBRARY, it is easy-ish
-		case 'E':
-		case 'f':  {
-			int fd;
-			char *s;
-			g_progname = optarg;
-			fd = xopen_stdin(g_progname);
-			s = xmalloc_read(fd, NULL); /* it's NUL-terminated */
-			if (!s)
-				bb_perror_msg_and_die("read error from '%s'", g_progname);
-			close(fd);
-			parse_program(s);
-			free(s);
-			got_program = 1;
-			if (ch == 'E') {
-				got_program = 2;
-				goto stop_option_parsing;
-			}
-			break;
-		}
-#if ENABLE_FEATURE_AWK_GNU_EXTENSIONS
-		case 'e':
-			g_progname = "cmd. line";
-			parse_program(optarg);
-			got_program = 1;
-			break;
-#endif
-		case 'W':
-			bb_simple_error_msg("warning: option -W is ignored");
-			break;
-		default:
-//bb_error_msg("ch:%d", ch);
-			bb_show_usage();
-		}
-	}
- stop_option_parsing:
-
+	opt = getopt32(argv, OPTSTR_AWK, &opt_F, &list_v, &list_f, IF_FEATURE_AWK_GNU_EXTENSIONS(&list_e,) NULL);
 	argv += optind;
 	//argc -= optind;
-
-	if (!got_program) {
-		if (!*argv)
+	if (opt & OPT_W)
+		bb_simple_error_msg("warning: option -W is ignored");
+	if (opt & OPT_F) {
+		unescape_string_in_place(opt_F);
+		setvar_s(intvar[FS], opt_F);
+	}
+	while (list_v) {
+		if (!is_assignment(llist_pop(&list_v)))
 			bb_show_usage();
-		g_progname = "cmd. line";
-		parse_program(*argv++);
 	}
 
+	/* Parse all supplied programs */
+	fnhash = hash_init();
+	ahash = hash_init();
+	while (list_f) {
+		int fd;
+		char *s;
+
+		g_progname = llist_pop(&list_f);
+		fd = xopen_stdin(g_progname);
+		s = xmalloc_read(fd, NULL); /* it's NUL-terminated */
+		close(fd);
+		parse_program(s);
+		free(s);
+	}
+	g_progname = "cmd. line";
+#if ENABLE_FEATURE_AWK_GNU_EXTENSIONS
+	while (list_e) {
+		parse_program(llist_pop(&list_e));
+	}
+#endif
+//FIXME: preserve order of -e and -f
+//TODO: implement -i LIBRARY and -E FILE too, they are easy-ish
+	if (!(opt & (OPT_f | OPT_e))) {
+		if (!*argv)
+			bb_show_usage();
+		parse_program(*argv++);
+	}
 	/* Free unused parse structures */
 	//hash_free(fnhash); // ~250 bytes when empty, used only for function names
 	//^^^^^^^^^^^^^^^^^ does not work, hash_clear() inside SEGVs
@@ -3865,14 +3701,15 @@ int awk_main(int argc UNUSED_PARAM, char **argv)
 		awk_exit();
 
 	/* input file could already be opened in BEGIN block */
-	if (!iF.F)
-		goto next_file; /* no, it wasn't, go try opening */
-	/* Iterate over input files */
-	for (;;) {
+	if (!iF)
+		iF = next_input_file();
+
+	/* passing through input files */
+	while (iF) {
 		nextfile = FALSE;
 		setvar_i(intvar[FNR], 0);
 
-		while ((i = awk_getline(&iF, intvar[F0])) > 0) {
+		while ((i = awk_getline(iF, intvar[F0])) > 0) {
 			nextrec = FALSE;
 			incvar(intvar[NR]);
 			incvar(intvar[FNR]);
@@ -3881,11 +3718,11 @@ int awk_main(int argc UNUSED_PARAM, char **argv)
 			if (nextfile)
 				break;
 		}
+
 		if (i < 0)
 			syntax_error(strerror(errno));
- next_file:
-		if (!next_input_file())
-			break;
+
+		iF = next_input_file();
 	}
 
 	awk_exit();

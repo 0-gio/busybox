@@ -268,12 +268,10 @@ pid_t FAST_FUNC fork_or_rexec(char **argv)
 	/* fflush_all(); ? - so far all callers had no buffered output to flush */
 
 	pid = xvfork();
-	if (pid == 0) /* child - re-exec ourself */
-		re_exec(argv); /* NORETURN */
-
-	/* parent */
-	argv[0][0] &= 0x7f; /* undo re_rexec() damage */
-	return pid;
+	if (pid) /* parent */
+		return pid;
+	/* child - re-exec ourself */
+	re_exec(argv);
 }
 #endif
 
@@ -296,12 +294,9 @@ void FAST_FUNC bb_daemonize_or_rexec(int flags, char **argv)
 	}
 
 	if (flags & DAEMON_DEVNULL_STDIO) {
-		if (flags & DAEMON_DEVNULL_STDIN)
-			xdup2(fd, 0);
-		if (flags & DAEMON_DEVNULL_OUTERR) {
-			xdup2(fd, 1);
-			xdup2(fd, 2);
-		}
+		xdup2(fd, 0);
+		xdup2(fd, 1);
+		xdup2(fd, 2);
 	} else {
 		/* have 0,1,2 open at least to /dev/null */
 		while ((unsigned)fd < 2)
