@@ -1,51 +1,19 @@
 /* vi: set sw=4 ts=4: */
 /*
- * Licensed under GPLv2 or later, see file LICENSE in this source tree.
+ * Licensed under GPLv2 or later, see file LICENSE in this tarball for details.
  */
 
 #include "libbb.h"
 #include <math.h>
 
-//usage:#define dc_trivial_usage
-//usage:       "EXPRESSION..."
-//usage:
-//usage:#define dc_full_usage "\n\n"
-//usage:       "Tiny RPN calculator. Operations:\n"
-//usage:       "+, add, -, sub, *, mul, /, div, %, mod, **, exp, and, or, not, eor,\n"
-//usage:       "p - print top of the stack (without popping),\n"
-//usage:       "f - print entire stack,\n"
-//usage:       "o - pop the value and set output radix (must be 10, 16, 8 or 2).\n"
-//usage:       "Examples: 'dc 2 2 add' -> 4, 'dc 8 8 * 2 2 + /' -> 16"
-//usage:
-//usage:#define dc_example_usage
-//usage:       "$ dc 2 2 + p\n"
-//usage:       "4\n"
-//usage:       "$ dc 8 8 \\* 2 2 + / p\n"
-//usage:       "16\n"
-//usage:       "$ dc 0 1 and p\n"
-//usage:       "0\n"
-//usage:       "$ dc 0 1 or p\n"
-//usage:       "1\n"
-//usage:       "$ echo 72 9 div 8 mul p | dc\n"
-//usage:       "64\n"
-
-#if 0
-typedef unsigned data_t;
-#define DATA_FMT ""
-#elif 0
-typedef unsigned long data_t;
-#define DATA_FMT "l"
-#else
-typedef unsigned long long data_t;
-#define DATA_FMT "ll"
-#endif
+/* Tiny RPN calculator, because "expr" didn't give me bitwise operations. */
 
 
 struct globals {
 	unsigned pointer;
 	unsigned base;
 	double stack[1];
-} FIX_ALIASING;
+};
 enum { STACK_SIZE = (COMMON_BUFSIZE - offsetof(struct globals, stack)) / sizeof(double) };
 #define G (*(struct globals*)&bb_common_bufsiz1)
 #define pointer   (G.pointer   )
@@ -105,29 +73,29 @@ static void divide(void)
 
 static void mod(void)
 {
-	data_t d = pop();
+	unsigned d = pop();
 
-	push((data_t) pop() % d);
+	push((unsigned) pop() % d);
 }
 
 static void and(void)
 {
-	push((data_t) pop() & (data_t) pop());
+	push((unsigned) pop() & (unsigned) pop());
 }
 
 static void or(void)
 {
-	push((data_t) pop() | (data_t) pop());
+	push((unsigned) pop() | (unsigned) pop());
 }
 
 static void eor(void)
 {
-	push((data_t) pop() ^ (data_t) pop());
+	push((unsigned) pop() ^ (unsigned) pop());
 }
 
 static void not(void)
 {
-	push(~(data_t) pop());
+	push(~(unsigned) pop());
 }
 
 static void set_output_base(void)
@@ -144,30 +112,25 @@ static void set_output_base(void)
 
 static void print_base(double print)
 {
-	data_t x, i;
+	unsigned x, i;
 
-	x = (data_t) print;
 	if (base == 10) {
-		if (x == print) /* exactly representable as unsigned integer */
-			printf("%"DATA_FMT"u\n", x);
-		else
-			printf("%g\n", print);
+		printf("%g\n", print);
 		return;
 	}
 
+	x = (unsigned)print;
 	switch (base) {
 	case 16:
-		printf("%"DATA_FMT"x\n", x);
+		printf("%x\n", x);
 		break;
 	case 8:
-		printf("%"DATA_FMT"o\n", x);
+		printf("%o\n", x);
 		break;
 	default: /* base 2 */
-		i = MAXINT(data_t) - (MAXINT(data_t) >> 1);
-		/* i is 100000...00000 */
+		i = (unsigned)INT_MAX + 1;
 		do {
-			if (x & i)
-				break;
+			if (x & i) break;
 			i >>= 1;
 		} while (i > 1);
 		do {
