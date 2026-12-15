@@ -27,10 +27,6 @@
 #include <unistd.h>
 #include <locale.h>
 
-#ifndef SIGWINCH
-#define SIGWINCH 28
-#endif
-
 #define LKC_DIRECT_LINK
 #include "lkc.h"
 

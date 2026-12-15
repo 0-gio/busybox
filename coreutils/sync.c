@@ -7,24 +7,23 @@
  *
  * Licensed under GPLv2 or later, see file LICENSE in this source tree.
  */
+
+/* BB_AUDIT SUSv3 N/A -- Matches GNU behavior. */
 //config:config SYNC
-//config:	bool "sync (769 bytes)"
+//config:	bool "sync"
 //config:	default y
 //config:	help
-//config:	sync is used to flush filesystem buffers.
+//config:	  sync is used to flush filesystem buffers.
 //config:config FEATURE_SYNC_FANCY
-//config:	bool "Enable -d and -f flags (requires syncfs(2) in libc)"
+//config:	bool "Enable -d and -f flags (requres syncfs(2) in libc)"
 //config:	default y
 //config:	depends on SYNC
 //config:	help
-//config:	sync -d FILE... executes fdatasync() on each FILE.
-//config:	sync -f FILE... executes syncfs() on each FILE.
-
-//applet:IF_SYNC(APPLET_NOFORK(sync, sync, BB_DIR_BIN, BB_SUID_DROP, sync))
+//config:	  sync -d FILE... executes fdatasync() on each FILE.
+//config:	  sync -f FILE... executes syncfs() on each FILE.
 
 //kbuild:lib-$(CONFIG_SYNC) += sync.o
-
-/* BB_AUDIT SUSv3 N/A -- Matches GNU behavior. */
+//applet:IF_SYNC(APPLET_NOFORK(sync, sync, BB_DIR_BIN, BB_SUID_DROP, sync))
 
 //usage:#define sync_trivial_usage
 //usage:       ""IF_FEATURE_SYNC_FANCY("[-df] [FILE]...")
@@ -59,7 +58,8 @@ int sync_main(int argc UNUSED_PARAM, char **argv IF_NOT_DESKTOP(UNUSED_PARAM))
 		OPT_SYNCFS   = (1 << 1),
 	};
 
-	opts = getopt32(argv, "^" "df" "\0" "d--f:f--d");
+	opt_complementary = "d--f:f--d";
+	opts = getopt32(argv, "df");
 	argv += optind;
 
 	/* Handle the no-argument case. */

@@ -20,9 +20,7 @@ chk() { status "CHK" "$@"; }
 generate()
 {
 	# NB: data to be inserted at INSERT line is coming on stdin
-	src="$1"
-	dst="$2"
-	header="$3"
+	local src="$1" dst="$2" header="$3"
 	#chk "${dst}"
 	{
 		# Need to use printf: different shells have inconsistent

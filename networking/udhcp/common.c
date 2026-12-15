@@ -14,7 +14,6 @@ const uint8_t MAC_BCAST_ADDR[6] ALIGN2 = {
 	0xff, 0xff, 0xff, 0xff, 0xff, 0xff
 };
 
-#if ENABLE_UDHCPC || ENABLE_UDHCPD
 /* Supported options are easily added here.
  * See RFC2132 for more options.
  * OPTION_REQ: these options are requested by udhcpc (unless -o).
@@ -87,7 +86,7 @@ const struct dhcp_optflag dhcp_optflags[] = {
 };
 
 /* Used for converting options from incoming packets to env variables
- * for udhcpc script, and for setting options for udhcpd via
+ * for udhcpc stript, and for setting options for udhcpd via
  * "opt OPTION_NAME OPTION_VALUE" directives in udhcpd.conf file.
  */
 /* Must match dhcp_optflags[] order */
@@ -137,14 +136,13 @@ const char dhcp_option_strings[] ALIGN1 =
 	"msstaticroutes""\0"/* DHCP_MS_STATIC_ROUTES */
 	"wpad" "\0"        /* DHCP_WPAD           */
 	;
-#endif
 
 /* Lengths of the option types in binary form.
  * Used by:
  * udhcp_str2optset: to determine how many bytes to allocate.
  * xmalloc_optname_optval: to estimate string length
  * from binary option length: (option[LEN] / dhcp_option_lengths[opt_type])
- * is the number of elements, multiply it by one element's string width
+ * is the number of elements, multiply in by one element's string width
  * (len_of_option_as_string[opt_type]) and you know how wide string you need.
  */
 const uint8_t dhcp_option_lengths[] ALIGN1 = {
@@ -164,18 +162,7 @@ const uint8_t dhcp_option_lengths[] ALIGN1 = {
 	[OPTION_S32] =     4,
 	/* Just like OPTION_STRING, we use minimum length here */
 	[OPTION_STATIC_ROUTES] = 5,
-	[OPTION_6RD] =    12,  /* ignored by udhcp_str2optset */
-	/* The above value was chosen as follows:
-	 * len_of_option_as_string[] for this option is >60: it's a string of the form
-	 * "32 128 ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 255.255.255.255 ".
-	 * Each additional ipv4 address takes 4 bytes in binary option and appends
-	 * another "255.255.255.255 " 16-byte string. We can set [OPTION_6RD] = 4
-	 * but this severely overestimates string length: instead of 16 bytes,
-	 * it adds >60 for every 4 bytes in binary option.
-	 * We cheat and declare here that option is in units of 12 bytes.
-	 * This adds more than 60 bytes for every three ipv4 addresses - more than enough.
-	 * (Even 16 instead of 12 should work, but let's be paranoid).
-	 */
+	[OPTION_6RD] =    22,  /* ignored by udhcp_str2optset */
 };
 
 
@@ -185,33 +172,28 @@ static void log_option(const char *pfx, const uint8_t *opt)
 	if (dhcp_verbose >= 2) {
 		char buf[256 * 2 + 2];
 		*bin2hex(buf, (void*) (opt + OPT_DATA), opt[OPT_LEN]) = '\0';
-		bb_error_msg("%s: 0x%02x %s", pfx, opt[OPT_CODE], buf);
+		bb_info_msg("%s: 0x%02x %s", pfx, opt[OPT_CODE], buf);
 	}
 }
 #else
 # define log_option(pfx, opt) ((void)0)
 #endif
 
-unsigned FAST_FUNC udhcp_option_idx(const char *name, const char *option_strings)
+unsigned FAST_FUNC udhcp_option_idx(const char *name)
 {
-	int n = index_in_strings(option_strings, name);
+	int n = index_in_strings(dhcp_option_strings, name);
 	if (n >= 0)
 		return n;
 
 	{
-		char *buf, *d;
-		const char *s;
-
-		s = option_strings;
-		while (*s)
-			s += strlen(s) + 1;
-
-		d = buf = xzalloc(s - option_strings);
-		s = option_strings;
-		while (!(*s == '\0' && s[1] == '\0')) {
+		char buf[sizeof(dhcp_option_strings)];
+		char *d = buf;
+		const char *s = dhcp_option_strings;
+		while (s < dhcp_option_strings + sizeof(dhcp_option_strings) - 2) {
 			*d++ = (*s == '\0' ? ' ' : *s);
 			s++;
 		}
+		*d = '\0';
 		bb_error_msg_and_die("unknown option '%s', known options: %s", name, buf);
 	}
 }
@@ -233,12 +215,9 @@ uint8_t* FAST_FUNC udhcp_get_option(struct dhcp_packet *packet, int code)
 	rem = sizeof(packet->options);
 	while (1) {
 		if (rem <= 0) {
- complain:
 			bb_error_msg("bad packet, malformed option field");
 			return NULL;
 		}
-
-		/* DHCP_PADDING and DHCP_END have no [len] byte */
 		if (optionptr[OPT_CODE] == DHCP_PADDING) {
 			rem--;
 			optionptr++;
@@ -261,29 +240,25 @@ uint8_t* FAST_FUNC udhcp_get_option(struct dhcp_packet *packet, int code)
 			}
 			break;
 		}
-
-		if (rem <= OPT_LEN)
-			goto complain; /* complain and return NULL */
 		len = 2 + optionptr[OPT_LEN];
 		rem -= len;
 		if (rem < 0)
-			goto complain; /* complain and return NULL */
+			continue; /* complain and return NULL */
 
 		if (optionptr[OPT_CODE] == code) {
-			log_option("option found", optionptr);
+			log_option("Option found", optionptr);
 			return optionptr + OPT_DATA;
 		}
 
 		if (optionptr[OPT_CODE] == DHCP_OPTION_OVERLOAD) {
-			if (len >= 3)
-				overload |= optionptr[OPT_DATA];
+			overload |= optionptr[OPT_DATA];
 			/* fall through */
 		}
 		optionptr += len;
 	}
 
 	/* log3 because udhcpc uses it a lot - very noisy */
-	log3("option 0x%02x not found", code);
+	log3("Option 0x%02x not found", code);
 	return NULL;
 }
 
@@ -317,12 +292,11 @@ void FAST_FUNC udhcp_add_binary_option(struct dhcp_packet *packet, uint8_t *addo
 				addopt[OPT_CODE]);
 		return;
 	}
-	log_option("adding option", addopt);
+	log_option("Adding option", addopt);
 	memcpy(optionptr + end, addopt, len);
 	optionptr[end + len] = DHCP_END;
 }
 
-#if ENABLE_UDHCPC || ENABLE_UDHCPD
 /* Add an one to four byte option to a packet */
 void FAST_FUNC udhcp_add_simple_option(struct dhcp_packet *packet, uint8_t code, uint32_t data)
 {
@@ -346,7 +320,6 @@ void FAST_FUNC udhcp_add_simple_option(struct dhcp_packet *packet, uint8_t code,
 
 	bb_error_msg("can't add option 0x%02x", code);
 }
-#endif
 
 /* Find option 'code' in opt_list */
 struct option_set* FAST_FUNC udhcp_find_option(struct option_set *opt_list, uint8_t code)
@@ -378,30 +351,34 @@ int FAST_FUNC udhcp_str2nip(const char *str, void *arg)
  * Called to parse "udhcpc -x OPTNAME:OPTVAL"
  * and to parse udhcpd.conf's "opt OPTNAME OPTVAL" directives.
  */
-/* helper: add an option to the opt_list */
-#if !ENABLE_UDHCPC6
-#define attach_option(opt_list, optflag, buffer, length, dhcpv6) \
-	attach_option(opt_list, optflag, buffer, length)
-#endif
-static NOINLINE void attach_option(
-		struct option_set **opt_list,
+/* helper for the helper */
+static char *allocate_tempopt_if_needed(
 		const struct dhcp_optflag *optflag,
 		char *buffer,
-		int length,
-		bool dhcpv6)
+		int *length_p)
 {
-	IF_NOT_UDHCPC6(bool dhcpv6 = 0;)
-	struct option_set *existing;
 	char *allocated = NULL;
-
 	if ((optflag->flags & OPTION_TYPE_MASK) == OPTION_BIN) {
 		const char *end;
 		allocated = xstrdup(buffer); /* more than enough */
 		end = hex2bin(allocated, buffer, 255);
 		if (errno)
 			bb_error_msg_and_die("malformed hex string '%s'", buffer);
-		length = end - allocated;
+		*length_p = end - allocated;
 	}
+	return allocated;
+}
+/* helper: add an option to the opt_list */
+static NOINLINE void attach_option(
+		struct option_set **opt_list,
+		const struct dhcp_optflag *optflag,
+		char *buffer,
+		int length)
+{
+	struct option_set *existing;
+	char *allocated;
+
+	allocated = allocate_tempopt_if_needed(optflag, buffer, &length);
 #if ENABLE_FEATURE_UDHCP_RFC3397
 	if ((optflag->flags & OPTION_TYPE_MASK) == OPTION_DNS_STRING) {
 		/* reuse buffer and length for RFC1035-formatted string */
@@ -414,23 +391,12 @@ static NOINLINE void attach_option(
 		struct option_set *new, **curr;
 
 		/* make a new option */
-		log2("attaching option %02x to list", optflag->code);
+		log2("Attaching option %02x to list", optflag->code);
 		new = xmalloc(sizeof(*new));
-		if (!dhcpv6) {
-			new->data = xmalloc(length + OPT_DATA);
-			new->data[OPT_CODE] = optflag->code;
-			new->data[OPT_LEN] = length;
-			memcpy(new->data + OPT_DATA, (allocated ? allocated : buffer),
-					length);
-		} else {
-			new->data = xmalloc(length + D6_OPT_DATA);
-			new->data[D6_OPT_CODE] = optflag->code >> 8;
-			new->data[D6_OPT_CODE + 1] = optflag->code & 0xff;
-			new->data[D6_OPT_LEN] = length >> 8;
-			new->data[D6_OPT_LEN + 1] = length & 0xff;
-			memcpy(new->data + D6_OPT_DATA, (allocated ? allocated : buffer),
-					length);
-		}
+		new->data = xmalloc(length + OPT_DATA);
+		new->data[OPT_CODE] = optflag->code;
+		new->data[OPT_LEN] = length;
+		memcpy(new->data + OPT_DATA, (allocated ? allocated : buffer), length);
 
 		curr = opt_list;
 		while (*curr && (*curr)->data[OPT_CODE] < optflag->code)
@@ -445,7 +411,7 @@ static NOINLINE void attach_option(
 		unsigned old_len;
 
 		/* add it to an existing option */
-		log2("attaching option %02x to existing member of list", optflag->code);
+		log2("Attaching option %02x to existing member of list", optflag->code);
 		old_len = existing->data[OPT_LEN];
 		if (old_len + length < 255) {
 			/* actually 255 is ok too, but adding a space can overlow it */
@@ -467,17 +433,15 @@ static NOINLINE void attach_option(
 	free(allocated);
 }
 
-int FAST_FUNC udhcp_str2optset(const char *const_str, void *arg,
-		const struct dhcp_optflag *optflags, const char *option_strings,
-		bool dhcpv6)
+int FAST_FUNC udhcp_str2optset(const char *const_str, void *arg)
 {
 	struct option_set **opt_list = arg;
-	char *opt;
+	char *opt, *val;
 	char *str;
 	const struct dhcp_optflag *optflag;
-	struct dhcp_optflag userdef_optflag;
+	struct dhcp_optflag bin_optflag;
 	unsigned optcode;
-	int retval;
+	int retval, length;
 	/* IP_PAIR needs 8 bytes, STATIC_ROUTES needs 9 max */
 	char buffer[9] ALIGNED(4);
 	uint16_t *result_u16 = (uint16_t *) buffer;
@@ -485,41 +449,28 @@ int FAST_FUNC udhcp_str2optset(const char *const_str, void *arg,
 
 	/* Cheat, the only *const* str possible is "" */
 	str = (char *) const_str;
-	opt = strtok(str, " \t=:");
+	opt = strtok(str, " \t=");
 	if (!opt)
 		return 0;
 
 	optcode = bb_strtou(opt, NULL, 0);
 	if (!errno && optcode < 255) {
-		/* Raw (numeric) option code.
-		 * Initially assume binary (hex-str), but if "str" or 'str'
-		 * is seen later, switch to STRING.
-		 */
-		userdef_optflag.flags = OPTION_BIN;
-		userdef_optflag.code = optcode;
-		optflag = &userdef_optflag;
+		/* Raw (numeric) option code */
+		bin_optflag.flags = OPTION_BIN;
+		bin_optflag.code = optcode;
+		optflag = &bin_optflag;
 	} else {
-		optflag = &optflags[udhcp_option_idx(opt, option_strings)];
+		optflag = &dhcp_optflags[udhcp_option_idx(opt)];
 	}
 
-	/* Loop to handle OPTION_LIST case, else execute just once */
 	retval = 0;
 	do {
-		int length;
-		char *val;
-
-		if (optflag->flags == OPTION_BIN) {
-			val = strtok(NULL, ""); /* do not split "'q w e'" */
-			trim(val);
-		} else
-			val = strtok(NULL, ", \t");
+		val = strtok(NULL, ", \t");
 		if (!val)
 			break;
-
 		length = dhcp_option_lengths[optflag->flags & OPTION_TYPE_MASK];
 		retval = 0;
 		opt = buffer; /* new meaning for variable opt */
-
 		switch (optflag->flags & OPTION_TYPE_MASK) {
 		case OPTION_IP:
 			retval = udhcp_str2nip(val, buffer);
@@ -532,7 +483,6 @@ int FAST_FUNC udhcp_str2optset(const char *const_str, void *arg,
 			if (retval)
 				retval = udhcp_str2nip(val, buffer + 4);
 			break;
-case_OPTION_STRING:
 		case OPTION_STRING:
 		case OPTION_STRING_HOST:
 #if ENABLE_FEATURE_UDHCP_RFC3397
@@ -600,28 +550,14 @@ case_OPTION_STRING:
 			}
 			break;
 		}
-		case OPTION_BIN:
-			/* Raw (numeric) option code. Is it a string? */
-			if (val[0] == '"' || val[0] == '\'') {
-				char delim = val[0];
-				char *end = last_char_is(val + 1, delim);
-				if (end) {
-					*end = '\0';
-					val++;
-					userdef_optflag.flags = OPTION_STRING;
-					goto case_OPTION_STRING;
-				}
-			}
-			/* No: hex-str option, handled in attach_option() */
+		case OPTION_BIN: /* handled in attach_option() */
 			opt = val;
 			retval = 1;
-			break;
 		default:
 			break;
 		}
-
 		if (retval)
-			attach_option(opt_list, optflag, opt, length, dhcpv6);
+			attach_option(opt_list, optflag, opt, length);
 	} while (retval && (optflag->flags & OPTION_LIST));
 
 	return retval;
