@@ -26,7 +26,11 @@
 //usage:#define du_trivial_usage
 //usage:       "[-aHLdclsx" IF_FEATURE_HUMAN_READABLE("hm") "k] [FILE]..."
 //usage:#define du_full_usage "\n\n"
-//usage:       "Summarize disk space used for each FILE and/or directory\n"
+//usage:       "Summarize disk space used for each FILE and/or directory.\n"
+//usage:       "Disk space is printed in units of "
+//usage:	IF_FEATURE_DU_DEFAULT_BLOCKSIZE_1K("1024")
+//usage:	IF_NOT_FEATURE_DU_DEFAULT_BLOCKSIZE_1K("512")
+//usage:       " bytes.\n"
 //usage:     "\n	-a	Show file sizes too"
 //usage:     "\n	-L	Follow all symlinks"
 //usage:     "\n	-H	Follow symlinks on command line"
@@ -36,13 +40,11 @@
 //usage:     "\n	-s	Display only a total for each argument"
 //usage:     "\n	-x	Skip directories on different filesystems"
 //usage:	IF_FEATURE_HUMAN_READABLE(
-//usage:     "\n	-h	Sizes in human readable format (e.g., 1K 243M 2G)"
+//usage:     "\n	-h	Sizes in human readable format (e.g., 1K 243M 2G )"
 //usage:     "\n	-m	Sizes in megabytes"
 //usage:	)
-//usage:     "\n	-k	Sizes in kilobytes" IF_FEATURE_DU_DEFAULT_BLOCKSIZE_1K(" (default)")
-//usage:	IF_NOT_FEATURE_DU_DEFAULT_BLOCKSIZE_1K(
-//usage:     "\n		Default unit is 512 bytes"
-//usage:	)
+//usage:     "\n	-k	Sizes in kilobytes"
+//usage:			IF_FEATURE_DU_DEFAULT_BLOCKSIZE_1K(" (default)")
 //usage:
 //usage:#define du_example_usage
 //usage:       "$ du\n"
@@ -58,7 +60,6 @@
 //usage:       "2417    .\n"
 
 #include "libbb.h"
-#include "common_bufsiz.h"
 
 enum {
 	OPT_a_files_too    = (1 << 0),
@@ -76,7 +77,7 @@ enum {
 
 struct globals {
 #if ENABLE_FEATURE_HUMAN_READABLE
-	unsigned long disp_unit;
+	unsigned long disp_hr;
 #else
 	unsigned disp_k;
 #endif
@@ -86,46 +87,32 @@ struct globals {
 	int du_depth;
 	dev_t dir_dev;
 } FIX_ALIASING;
-#define G (*(struct globals*)bb_common_bufsiz1)
-#define INIT_G() do { setup_common_bufsiz(); } while (0)
+#define G (*(struct globals*)&bb_common_bufsiz1)
 
 
-static void print(unsigned long long size, const char *filename)
+static void print(unsigned long size, const char *filename)
 {
 	/* TODO - May not want to defer error checking here. */
 #if ENABLE_FEATURE_HUMAN_READABLE
-# if ENABLE_DESKTOP
-	/* ~30 bytes of code for extra comtat:
-	 * coreutils' du rounds sizes up:
-	 * for example,  1025k file is shown as "2" by du -m.
-	 * We round to nearest if human-readable [too hard to fix],
-	 * else (fixed scale such as -m), we round up. To that end,
-	 * add yet another half of the unit before displaying:
-	 */
-	if (G.disp_unit)
-		size += (G.disp_unit-1) / (unsigned)(512 * 2);
-# endif
 	printf("%s\t%s\n",
-			/* size x 512 / G.disp_unit.
-			 * If G.disp_unit == 0, show one fractional
-			 * and use suffixes
-			 */
-			make_human_readable_str(size, 512, G.disp_unit),
+			/* size x 512 / G.disp_hr, show one fractional,
+			 * use suffixes if G.disp_hr == 0 */
+			make_human_readable_str(size, 512, G.disp_hr),
 			filename);
 #else
 	if (G.disp_k) {
 		size++;
 		size >>= 1;
 	}
-	printf("%llu\t%s\n", size, filename);
+	printf("%lu\t%s\n", size, filename);
 #endif
 }
 
 /* tiny recursive du */
-static unsigned long long du(const char *filename)
+static unsigned long du(const char *filename)
 {
 	struct stat statbuf;
-	unsigned long long sum;
+	unsigned long sum;
 
 	if (lstat(filename, &statbuf) != 0) {
 		bb_simple_perror_msg(filename);
@@ -202,17 +189,15 @@ static unsigned long long du(const char *filename)
 int du_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int du_main(int argc UNUSED_PARAM, char **argv)
 {
-	unsigned long long total;
+	unsigned long total;
 	int slink_depth_save;
 	unsigned opt;
 
-	INIT_G();
-
 #if ENABLE_FEATURE_HUMAN_READABLE
-	IF_FEATURE_DU_DEFAULT_BLOCKSIZE_1K(G.disp_unit = 1024;)
-	IF_NOT_FEATURE_DU_DEFAULT_BLOCKSIZE_1K(G.disp_unit = 512;)
+	IF_FEATURE_DU_DEFAULT_BLOCKSIZE_1K(G.disp_hr = 1024;)
+	IF_NOT_FEATURE_DU_DEFAULT_BLOCKSIZE_1K(G.disp_hr = 512;)
 	if (getenv("POSIXLY_CORRECT"))  /* TODO - a new libbb function? */
-		G.disp_unit = 512;
+		G.disp_hr = 512;
 #else
 	IF_FEATURE_DU_DEFAULT_BLOCKSIZE_1K(G.disp_k = 1;)
 	/* IF_NOT_FEATURE_DU_DEFAULT_BLOCKSIZE_1K(G.disp_k = 0;) - G is pre-zeroed */
@@ -230,13 +215,13 @@ int du_main(int argc UNUSED_PARAM, char **argv)
 	opt = getopt32(argv, "aHkLsx" "d:" "lc" "hm", &G.max_print_depth);
 	argv += optind;
 	if (opt & OPT_h_for_humans) {
-		G.disp_unit = 0;
+		G.disp_hr = 0;
 	}
 	if (opt & OPT_m_mbytes) {
-		G.disp_unit = 1024*1024;
+		G.disp_hr = 1024*1024;
 	}
 	if (opt & OPT_k_kbytes) {
-		G.disp_unit = 1024;
+		G.disp_hr = 1024;
 	}
 #else
 	opt_complementary = "H-L:L-H:s-d:d-s:d+";

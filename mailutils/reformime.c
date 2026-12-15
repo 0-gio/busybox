@@ -1,5 +1,6 @@
 /* vi: set sw=4 ts=4: */
 /*
+ * makemime: create MIME-encoded message
  * reformime: parse MIME-encoded message
  *
  * Copyright (C) 2008 by Vladimir Dronnikov <dronnikov@gmail.com>
@@ -134,6 +135,7 @@ static int parse(const char *boundary, char **argv)
 			if (strcasecmp(type + 10, "mixed") != 0)
 				bb_error_msg_and_die("no support of content type '%s'", type);
 			parse(xfind_token(tokens, "boundary"), argv);
+
 		} else {
 			/* No, process one non-multipart section */
 			char *end;

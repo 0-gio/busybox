@@ -19,25 +19,25 @@ chk() { status "CHK" "$@"; }
 
 generate()
 {
-	# NB: data to be inserted at INSERT line is coming on stdin
-	local src="$1" dst="$2" header="$3"
+	local src="$1" dst="$2" header="$3" insert="$4"
 	#chk "${dst}"
-	{
+	(
 		# Need to use printf: different shells have inconsistent
-		# rules re handling of "\n" in echo params.
+		# rules re handling of "\n" in echo params,
+		# and ${insert} definitely contains "\n".
+		# Therefore, echo "${header}" would not work:
 		printf "%s\n" "${header}"
-		# print everything up to INSERT line
-		sed -n '/^INSERT$/ q; p' "${src}"
-		# copy stdin to stdout
-		cat
-		# print everything after INSERT line
-		sed -n '/^INSERT$/ {
-		:l
-		    n
-		    p
-		    bl
-		}' "${src}"
-	} >"${dst}.tmp"
+		if grep -qs '^INSERT$' "${src}"; then
+			sed -n '1,/^INSERT$/p' "${src}"
+			printf "%s\n" "${insert}"
+			sed -n '/^INSERT$/,$p' "${src}"
+		else
+			if [ -n "${insert}" ]; then
+				printf "%s\n" "ERROR: INSERT line missing in: ${src}" 1>&2
+			fi
+			cat "${src}"
+		fi
+	) | sed '/^INSERT$/d' > "${dst}.tmp"
 	if ! cmp -s "${dst}" "${dst}.tmp"; then
 		gen "${dst}"
 		mv "${dst}.tmp" "${dst}"
@@ -47,32 +47,27 @@ generate()
 }
 
 # (Re)generate include/applets.h
-sed -n 's@^//applet:@@p' "$srctree"/*/*.c "$srctree"/*/*/*.c \
-| generate \
+s=`sed -n 's@^//applet:@@p' "$srctree"/*/*.c "$srctree"/*/*/*.c`
+generate \
 	"$srctree/include/applets.src.h" \
 	"include/applets.h" \
-	"/* DO NOT EDIT. This file is generated from applets.src.h */"
+	"/* DO NOT EDIT. This file is generated from applets.src.h */" \
+	"${s}"
 
 # (Re)generate include/usage.h
 # We add line continuation backslash after each line,
 # and insert empty line before each line which doesn't start
 # with space or tab
-TAB="$(printf '\tX')"
-TAB="${TAB%X}"
-LF="$(printf '\nX')"
-LF="${LF%X}"
-sed -n -e 's@^//usage:\([ '"$TAB"'].*\)$@\1 \\@p' \
-       -e 's@^//usage:\([^ '"$TAB"'].*\)$@\'"$LF"'\1 \\@p' \
-	"$srctree"/*/*.c "$srctree"/*/*/*.c \
-| generate \
+# (note: we need to use \\\\ because of ``)
+s=`sed -n -e 's@^//usage:\([ \t].*\)$@\1 \\\\@p' -e 's@^//usage:\([^ \t].*\)$@\n\1 \\\\@p' "$srctree"/*/*.c "$srctree"/*/*/*.c`
+generate \
 	"$srctree/include/usage.src.h" \
 	"include/usage.h" \
-	"/* DO NOT EDIT. This file is generated from usage.src.h */"
+	"/* DO NOT EDIT. This file is generated from usage.src.h */" \
+	"${s}"
 
 # (Re)generate */Kbuild and */Config.in
-# We skip .dotdirs - makes git/svn/etc users happier
-{ cd -- "$srctree" && find . -type d ! '(' -name '.?*' -prune ')'; } \
-| while read -r d; do
+{ cd -- "$srctree" && find . -type d; } | while read -r d; do
 	d="${d#./}"
 
 	src="$srctree/$d/Kbuild.src"
@@ -80,10 +75,11 @@ sed -n -e 's@^//usage:\([ '"$TAB"'].*\)$@\1 \\@p' \
 	if test -f "$src"; then
 		mkdir -p -- "$d" 2>/dev/null
 
-		sed -n 's@^//kbuild:@@p' "$srctree/$d"/*.c \
-		| generate \
+		s=`sed -n 's@^//kbuild:@@p' "$srctree/$d"/*.c`
+		generate \
 			"${src}" "${dst}" \
-			"# DO NOT EDIT. This file is generated from Kbuild.src"
+			"# DO NOT EDIT. This file is generated from Kbuild.src" \
+			"${s}"
 	fi
 
 	src="$srctree/$d/Config.src"
@@ -91,10 +87,11 @@ sed -n -e 's@^//usage:\([ '"$TAB"'].*\)$@\1 \\@p' \
 	if test -f "$src"; then
 		mkdir -p -- "$d" 2>/dev/null
 
-		sed -n 's@^//config:@@p' "$srctree/$d"/*.c \
-		| generate \
+		s=`sed -n 's@^//config:@@p' "$srctree/$d"/*.c`
+		generate \
 			"${src}" "${dst}" \
-			"# DO NOT EDIT. This file is generated from Config.src"
+			"# DO NOT EDIT. This file is generated from Config.src" \
+			"${s}"
 	fi
 done
 

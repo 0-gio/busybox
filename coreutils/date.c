@@ -129,16 +129,12 @@
 //usage:     "\n	[YYYY.]MM.DD-hh:mm[:ss]"
 //usage:     "\n	YYYY-MM-DD hh:mm[:ss]"
 //usage:     "\n	[[[[[YY]YY]MM]DD]hh]mm[.ss]"
-//usage:	IF_FEATURE_DATE_COMPAT(
-//usage:     "\n	'date TIME' form accepts MMDDhhmm[[YY]YY][.ss] instead"
-//usage:	)
 //usage:
 //usage:#define date_example_usage
 //usage:       "$ date\n"
 //usage:       "Wed Apr 12 18:52:41 MDT 2000\n"
 
 #include "libbb.h"
-#include "common_bufsiz.h"
 #if ENABLE_FEATURE_DATE_NANO
 # include <sys/syscall.h>
 #endif
@@ -369,17 +365,16 @@ int date_main(int argc UNUSED_PARAM, char **argv)
 #endif
 
 #define date_buf bb_common_bufsiz1
-	setup_common_bufsiz();
 	if (*fmt_dt2str == '\0') {
 		/* With no format string, just print a blank line */
 		date_buf[0] = '\0';
 	} else {
 		/* Handle special conversions */
-		if (is_prefixed_with(fmt_dt2str, "%f")) {
+		if (strncmp(fmt_dt2str, "%f", 2) == 0) {
 			fmt_dt2str = (char*)"%Y.%m.%d-%H:%M:%S";
 		}
 		/* Generate output string */
-		strftime(date_buf, COMMON_BUFSIZE, fmt_dt2str, &tm_time);
+		strftime(date_buf, sizeof(date_buf), fmt_dt2str, &tm_time);
 	}
 	puts(date_buf);
 

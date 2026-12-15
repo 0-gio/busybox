@@ -60,6 +60,7 @@
 
 #include "libbb.h"
 #include "modutils.h"
+#include <libgen.h>
 #include <sys/utsname.h>
 
 #if ENABLE_FEATURE_INSMOD_LOADINKMEM
@@ -2255,7 +2256,7 @@ static int add_symbols_from(struct obj_file *f,
 		 * symbols so they cannot fudge it by adding the prefix on
 		 * their references.
 		 */
-		if (is_prefixed_with((char *)s->name, "GPLONLY_")) {
+		if (strncmp((char *)s->name, "GPLONLY_", 8) == 0) {
 #if ENABLE_FEATURE_CHECK_TAINTED_MODULE
 			if (gpl)
 				s->name += 8;

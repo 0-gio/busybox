@@ -18,7 +18,6 @@
  */
 #include "libbb.h"
 #include "shell_common.h"
-#include <sys/resource.h> /* getrlimit */
 
 const char defifsvar[] ALIGN1 = "IFS= \t\n";
 
@@ -37,7 +36,7 @@ int FAST_FUNC is_well_formed_var_name(const char *s, char terminator)
 
 /* read builtin */
 
-/* Needs to be interruptible: shell must handle traps and shell-special signals
+/* Needs to be interruptible: shell mush handle traps and shell-special signals
  * while inside read. To implement this, be sure to not loop on EINTR
  * and return errno == EINTR reliably.
  */
@@ -139,13 +138,7 @@ shell_builtin_read(void FAST_FUNC (*setvar)(const char *name, const char *val),
 		old_tty = tty;
 		if (nchars) {
 			tty.c_lflag &= ~ICANON;
-			// Setting it to more than 1 breaks poll():
-			// it blocks even if there's data. !??
-			//tty.c_cc[VMIN] = nchars < 256 ? nchars : 255;
-			/* reads would block only if < 1 char is available */
-			tty.c_cc[VMIN] = 1;
-			/* no timeout (reads block forever) */
-			tty.c_cc[VTIME] = 0;
+			tty.c_cc[VMIN] = nchars < 256 ? nchars : 255;
 		}
 		if (read_flags & BUILTIN_READ_SILENT) {
 			tty.c_lflag &= ~(ECHO | ECHOK | ECHONL);
@@ -170,7 +163,7 @@ shell_builtin_read(void FAST_FUNC (*setvar)(const char *name, const char *val),
 		int timeout;
 
 		if ((bufpos & 0xff) == 0)
-			buffer = xrealloc(buffer, bufpos + 0x101);
+			buffer = xrealloc(buffer, bufpos + 0x100);
 
 		timeout = -1;
 		if (end_ms) {
@@ -328,7 +321,7 @@ enum {
 };
 
 /* "-": treat args as parameters of option with ASCII code 1 */
-static const char ulimit_opt_string[] ALIGN1 = "-HSa"
+static const char ulimit_opt_string[] = "-HSa"
 #ifdef RLIMIT_FSIZE
 			"f::"
 #endif
@@ -380,7 +373,7 @@ static void printlim(unsigned opts, const struct rlimit *limit,
 		val = limit->rlim_cur;
 
 	if (val == RLIM_INFINITY)
-		puts("unlimited");
+		printf("unlimited\n");
 	else {
 		val >>= l->factor_shift;
 		printf("%llu\n", (long long) val);
@@ -493,6 +486,7 @@ shell_builtin_ulimit(char **argv)
 			/* bad option. getopt already complained. */
 			break;
 		}
+
 	} /* while (there are options) */
 
 	return 0;

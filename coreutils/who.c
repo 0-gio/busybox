@@ -48,7 +48,6 @@
 //usage:#define who_full_usage "\n\n"
 //usage:       "Show who is logged on\n"
 //usage:     "\n	-a	Show all"
-//usage:     "\n	-H	Print column headers"
 
 #include "libbb.h"
 
@@ -73,7 +72,7 @@ static void idle_string(char *str6, time_t t)
 int who_main(int argc, char **argv) MAIN_EXTERNALLY_VISIBLE;
 int who_main(int argc UNUSED_PARAM, char **argv)
 {
-	struct utmpx *ut;
+	struct utmp *ut;
 	unsigned opt;
 	int do_users = (ENABLE_USERS && (!ENABLE_WHO || applet_name[0] == 'u'));
 	const char *fmt = "%s";
@@ -81,10 +80,10 @@ int who_main(int argc UNUSED_PARAM, char **argv)
 	opt_complementary = "=0";
 	opt = getopt32(argv, do_users ? "" : "aH");
 	if (opt & 2) // -H
-		puts("USER\t\tTTY\t\tIDLE\tTIME\t\t HOST");
+		printf("USER\t\tTTY\t\tIDLE\tTIME\t\t HOST\n");
 
-	setutxent();
-	while ((ut = getutxent()) != NULL) {
+	setutent();
+	while ((ut = getutent()) != NULL) {
 		if (ut->ut_user[0]
 		 && ((opt & 1) || ut->ut_type == USER_PROCESS)
 		) {
@@ -126,6 +125,6 @@ int who_main(int argc UNUSED_PARAM, char **argv)
 	if (do_users)
 		bb_putchar('\n');
 	if (ENABLE_FEATURE_CLEAN_UP)
-		endutxent();
+		endutent();
 	return EXIT_SUCCESS;
 }

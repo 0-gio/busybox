@@ -33,7 +33,6 @@
 //usage:       "Run PROG on filesystem changes."
 //usage:     "\nWhen a filesystem event matching MASK occurs on FILEn,"
 //usage:     "\nPROG ACTUAL_EVENTS FILEn [SUBFILE] is run."
-//usage:     "\nIf PROG is -, events are sent to stdout."
 //usage:     "\nEvents:"
 //usage:     "\n	a	File is accessed"
 //usage:     "\n	c	File is modified"
@@ -47,8 +46,8 @@
 //usage:     "\n	o	Event queue overflowed"
 //usage:     "\n	x	File can't be watched anymore"
 //usage:     "\nIf watching a directory:"
-//usage:     "\n	y	Subfile is moved into dir"
-//usage:     "\n	m	Subfile is moved out of dir"
+//usage:     "\n	m	Subfile is moved into dir"
+//usage:     "\n	y	Subfile is moved out of dir"
 //usage:     "\n	n	Subfile is created"
 //usage:     "\n	d	Subfile is deleted"
 //usage:     "\n"
@@ -56,7 +55,6 @@
 //usage:     "\nWhen x event happens for all FILEs, inotifyd exits."
 
 #include "libbb.h"
-#include "common_bufsiz.h"
 #include <sys/inotify.h>
 
 static const char mask_names[] ALIGN1 =
@@ -162,10 +160,9 @@ int inotifyd_main(int argc, char **argv)
 
 		// read out all pending events
 		// (NB: len must be int, not ssize_t or long!)
-#define eventbuf bb_common_bufsiz1
-		setup_common_bufsiz();
 		xioctl(pfd.fd, FIONREAD, &len);
-		ie = buf = (len <= COMMON_BUFSIZE) ? eventbuf : xmalloc(len);
+#define eventbuf bb_common_bufsiz1
+		ie = buf = (len <= sizeof(eventbuf)) ? eventbuf : xmalloc(len);
 		len = full_read(pfd.fd, buf, len);
 		// process events. N.B. events may vary in length
 		while (len > 0) {
@@ -180,20 +177,12 @@ int inotifyd_main(int argc, char **argv)
 						*s++ = mask_names[i];
 				}
 				*s = '\0';
-				if (LONE_CHAR(args[0], '-')) {
-					/* "inotifyd - FILE": built-in echo */
-					printf(ie->len ? "%s\t%s\t%s\n" : "%s\t%s\n", events,
-							watches[ie->wd],
-							ie->name);
-					fflush(stdout);
-				} else {
-//					bb_error_msg("exec %s %08X\t%s\t%s\t%s", args[0],
-//						ie->mask, events, watches[ie->wd], ie->len ? ie->name : "");
-					args[1] = events;
-					args[2] = watches[ie->wd];
-					args[3] = ie->len ? ie->name : NULL;
-					spawn_and_wait((char **)args);
-				}
+//				bb_error_msg("exec %s %08X\t%s\t%s\t%s", args[0],
+//					ie->mask, events, watches[ie->wd], ie->len ? ie->name : "");
+				args[1] = events;
+				args[2] = watches[ie->wd];
+				args[3] = ie->len ? ie->name : NULL;
+				spawn_and_wait((char **)args);
 				// we are done if all files got final x event
 				if (ie->mask & 0x8000) {
 					if (--argc <= 0)
