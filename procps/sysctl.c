@@ -204,7 +204,14 @@ static int sysctl_act_on_setting(char *setting)
 		value = cptr = xmalloc_read(fd, NULL);
 		close(fd);
 		if (value == NULL) {
-			bb_perror_msg("error reading key '%s'", outname);
+			switch (errno) {
+				case EIO:
+					/* Ignore stable_secret below /proc/sys/net/ipv6/conf */
+					break;
+				default:
+					bb_perror_msg("error reading key '%s'", outname);
+					break;
+			}
 			retval = EXIT_FAILURE;
 			goto end;
 		}
