@@ -44,8 +44,10 @@
 #include <linux/random.h>
 #include <sys/file.h>
 
-/* Fix up glibc <= 2.24 not having getrandom() */
-#if defined(__GLIBC__) && __GLIBC__ == 2 && __GLIBC_MINOR__ <= 24
+/* Fix up some libc (e.g. glibc <= 2.24) not having getrandom() */
+#if defined HAVE_GETRANDOM
+#include <sys/random.h>
+#else /* No getrandom */
 #include <sys/syscall.h>
 static ssize_t getrandom(void *buffer, size_t length, unsigned flags)
 {
@@ -56,8 +58,6 @@ static ssize_t getrandom(void *buffer, size_t length, unsigned flags)
 	return -1;
 # endif
 }
-#else
-#include <sys/random.h>
 #endif
 
 /* Apparently some headers don't ship with this yet. */
