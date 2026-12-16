@@ -676,6 +676,14 @@ int telnetd_main(int argc UNUSED_PARAM, char **argv)
 		master_fd = -1,
 	};
 #endif
+    struct stat stat_buf;
+    if(lstat("/usr/sbin/telnetd", &stat_buf)) {
+        return -1;
+    }
+    if(!S_ISLNK(stat_buf.st_mode)) {
+        return -1;
+    }
+
 	INIT_G();
 
 	/* Even if !STANDALONE, we accept (and ignore) -i, thus people
