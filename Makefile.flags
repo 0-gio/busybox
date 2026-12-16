@@ -107,7 +107,7 @@ PKG_CONFIG_FLAGS += --static
 endif
 
 ifeq ($(CONFIG_PIE),y)
-CFLAGS_busybox += $(ARCH_PIE)
+CFLAGS_busybox += $(ARCH_PIE) -Wl,-z,relro,-z,now
 CFLAGS += $(ARCH_FPIE)
 endif
 
