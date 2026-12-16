@@ -1,0 +1,125 @@
+ALLOC	gzip.c	/^#  define ALLOC(type, array, size) { \\$/
+Assert	gzip.c	/^#  define Assert(cond,msg) {if(!(cond)) bb_error_m/
+DECLARE	gzip.c	/^#  define DECLARE(type, array, size)  static type /
+FLUSH_BLOCK	gzip.c	/^#define FLUSH_BLOCK(eof) \\$/
+FREE	gzip.c	/^#  define FREE(array) {free(array), array=NULL;}$/
+INSERT_STRING	gzip.c	/^#define INSERT_STRING(s, match_head) \\$/
+MAJOR	tar.c	/^#  define MAJOR(dev) (((dev)>>8)&0xff)$/
+MINOR	tar.c	/^#  define MINOR(dev) ((dev)&0xff)$/
+Trace	gzip.c	/^#  define Trace(x) fprintf x$/
+Tracec	gzip.c	/^#  define Tracec(c,x) {if (verbose && (c)) fprintf/
+Tracecv	gzip.c	/^#  define Tracecv(c,x) {if (verbose>1 && (c)) fpri/
+Tracev	gzip.c	/^#  define Tracev(x) {if (verbose) fprintf x ;}$/
+Tracevv	gzip.c	/^#  define Tracevv(x) {if (verbose>1) fprintf x ;}$/
+UPDATE_HASH	gzip.c	/^#define UPDATE_HASH(h,c) (h = (((h)<<H_SHIFT) ^ (c/
+WARN	gzip.c	/^#define WARN(msg) {if (!quiet) fprintf msg ; \\$/
+abort_gzip	gzip.c	/^static void abort_gzip()$/
+addHardLinkInfo	tar.c	/^static inline void addHardLinkInfo(HardLinkInfo **/
+add_split_dependencies	dpkg.c	/^void add_split_dependencies(common_node_t *parent_/
+all_control_list	dpkg.c	/^char **all_control_list(const char *package_name)$/
+append_file_list_to_list	tar.c	/^static llist_t *append_file_list_to_list(llist_t */
+ar_main	ar.c	/^extern int ar_main(int argc, char **argv)$/
+bi_init	gzip.c	/^static void bi_init(file_t zipfile)$/
+bi_reverse	gzip.c	/^static unsigned bi_reverse(unsigned code, int len)/
+bi_windup	gzip.c	/^static void bi_windup()$/
+bsearch_rpmtag	rpm.c	/^int bsearch_rpmtag(const void *key, const void *it/
+build_bl_tree	gzip.c	/^static const int build_bl_tree()$/
+build_tree	gzip.c	/^static void build_tree(tree_desc * desc)$/
+bunzip2_main	bunzip2.c	/^int bunzip2_main(int argc, char **argv)$/
+check_deps	dpkg.c	/^int check_deps(deb_file_t **deb_file, int deb_star/
+check_match	gzip.c	/^static void check_match(IPos start, IPos match, in/
+clear_bufs	gzip.c	/^static void clear_bufs(void)$/
+compress_block	gzip.c	/^static void compress_block(ct_data * ltree, ct_dat/
+configure_package	dpkg.c	/^void configure_package(deb_file_t *deb_file)$/
+copy_block	gzip.c	/^static void copy_block(char *buf, unsigned len, in/
+cpio_main	cpio.c	/^extern int cpio_main(int argc, char **argv)$/
+create_list	dpkg.c	/^char **create_list(const char *filename)$/
+ct_init	gzip.c	/^static void ct_init(ush * attr, int *methodp)$/
+ct_tally	gzip.c	/^static int ct_tally(int dist, int lc)$/
+d_code	gzip.c	/^#define d_code(dist) \\$/
+data_extract_all_prefix	dpkg.c	/^static void data_extract_all_prefix(archive_handle/
+data_extract_regular_file	ar.c	/^static void data_extract_regular_file(archive_hand/
+deb_extract_control_file_to_buffer	dpkg.c	/^static char *deb_extract_control_file_to_buffer(ar/
+deflate	gzip.c	/^static ulg deflate()$/
+dpkg_deb_main	dpkg_deb.c	/^extern int dpkg_deb_main(int argc, char **argv)$/
+dpkg_main	dpkg.c	/^int dpkg_main(int argc, char **argv)$/
+exclude_file	tar.c	/^static inline int exclude_file(const llist_t *excl/
+extract_cpio_gz	rpm.c	/^void extract_cpio_gz(int fd) {$/
+file_read	gzip.c	/^static int file_read(char *buf, unsigned size)$/
+fileaction_dobackup	rpm.c	/^void fileaction_dobackup(char *filename, int filer/
+fileaction_list	rpm.c	/^void fileaction_list(char *filename, int fileref)$/
+fileaction_setowngrp	rpm.c	/^void fileaction_setowngrp(char *filename, int file/
+fill_package_struct	dpkg.c	/^unsigned int fill_package_struct(char *control_buf/
+fill_window	gzip.c	/^static void fill_window()$/
+findHardLinkInfo	tar.c	/^static inline HardLinkInfo *findHardLinkInfo(HardL/
+flush_block	gzip.c	/^static ulg flush_block(char *buf, ulg stored_len, /
+flush_outbuf	gzip.c	/^static void flush_outbuf()$/
+freeHardLinkInfo	tar.c	/^static void freeHardLinkInfo(HardLinkInfo ** hlInf/
+free_array	dpkg.c	/^void free_array(char **array)$/
+free_package	dpkg.c	/^void free_package(common_node_t *node)$/
+gen_bitlen	gzip.c	/^static void gen_bitlen(tree_desc * desc)$/
+gen_codes	gzip.c	/^static void gen_codes(ct_data * tree, int max_code/
+get_depends_field	dpkg.c	/^char *get_depends_field(common_node_t *package, co/
+get_status	dpkg.c	/^unsigned int get_status(const unsigned int status_/
+gunzip_main	gunzip.c	/^extern int gunzip_main(int argc, char **argv)$/
+gzip_main	gzip.c	/^int gzip_main(int argc, char **argv)$/
+header_list_unzip	unzip.c	/^static void header_list_unzip(const file_header_t /
+header_verbose_list_ar	ar.c	/^static void header_verbose_list_ar(const file_head/
+header_verbose_list_unzip	unzip.c	/^static void header_verbose_list_unzip(const file_h/
+index_status_file	dpkg.c	/^void index_status_file(const char *filename)$/
+init_archive_deb_ar	dpkg.c	/^static archive_handle_t *init_archive_deb_ar(const/
+init_archive_deb_control	dpkg.c	/^static void init_archive_deb_control(archive_handl/
+init_archive_deb_data	dpkg.c	/^static void init_archive_deb_data(archive_handle_t/
+init_block	gzip.c	/^static void init_block()$/
+list_packages	dpkg.c	/^void list_packages(void)$/
+lm_init	gzip.c	/^static void lm_init(ush * flags)$/
+longest_match	gzip.c	/^static int longest_match(IPos cur_match)$/
+loop_through_files	rpm.c	/^void loop_through_files(int filetag, void (*fileac/
+make_hash	dpkg.c	/^void make_hash(const char *key, unsigned int *star/
+memzero	gzip.c	/^#define memzero(s, n)     memset ((void *)(s), 0, /
+pqdownheap	gzip.c	/^static void pqdownheap(ct_data * tree, int k)$/
+pqremove	gzip.c	/^#define pqremove(tree, top) \\$/
+purge_package	dpkg.c	/^void purge_package(const unsigned int package_num)/
+putOctal	tar.c	/^static int putOctal(char *cp, int len, long value)/
+put_byte	gzip.c	/^#define put_byte(c) {outbuf[outcnt++]=(uch)(c); if/
+put_header_byte	gzip.c	/^#define put_header_byte(c) {outbuf[outcnt++]=(uch)/
+put_long	gzip.c	/^#define put_long(n) { \\$/
+put_short	gzip.c	/^static void put_short(ush w)$/
+remove_file_array	dpkg.c	/^int remove_file_array(char **remove_names, char **/
+remove_package	dpkg.c	/^void remove_package(const unsigned int package_num/
+rpm2cpio_main	rpm2cpio.c	/^extern int rpm2cpio_main(int argc, char **argv)$/
+rpm_getcount	rpm.c	/^int rpm_getcount(int tag)$/
+rpm_getint	rpm.c	/^int rpm_getint(int tag, int itemindex)$/
+rpm_getstring	rpm.c	/^char *rpm_getstring(int tag, int itemindex)$/
+rpm_gettags	rpm.c	/^rpm_index **rpm_gettags(int fd, int *num_tags)$/
+rpm_main	rpm.c	/^int rpm_main(int argc, char **argv)$/
+run_package_script	dpkg.c	/^int run_package_script(const char *package_name, c/
+scan_tree	gzip.c	/^static void scan_tree(ct_data * tree, int max_code/
+search_name_hashtable	dpkg.c	/^int search_name_hashtable(const char *key)$/
+search_package_hashtable	dpkg.c	/^int search_package_hashtable(const unsigned int na/
+search_status_hashtable	dpkg.c	/^unsigned int search_status_hashtable(const char *k/
+seekable	gzip.c	/^#define seekable()    0	\/* force sequential output/
+send_all_trees	gzip.c	/^static void send_all_trees(int lcodes, int dcodes,/
+send_bits	gzip.c	/^static void send_bits(int value, int length)$/
+send_code	gzip.c	/^#  define send_code(c, tree) send_bits(tree[c].Cod/
+send_tree	gzip.c	/^static void send_tree(ct_data * tree, int max_code/
+set_file_type	gzip.c	/^static void set_file_type()$/
+set_status	dpkg.c	/^void set_status(const unsigned int status_node_num/
+skip_header	rpm2cpio.c	/^void skip_header(int rpm_fd)$/
+smaller	gzip.c	/^#define smaller(tree, n, m) \\$/
+tar_main	tar.c	/^int tar_main(int argc, char **argv)$/
+test_version	dpkg.c	/^int test_version(const unsigned int version1, cons/
+uncompress_main	uncompress.c	/^extern int uncompress_main(int argc, char **argv)$/
+unpack_package	dpkg.c	/^static void unpack_package(deb_file_t *deb_file)$/
+unzip_main	unzip.c	/^extern int unzip_main(int argc, char **argv)$/
+updcrc	gzip.c	/^static ulg updcrc(uch * s, unsigned n)$/
+version_compare	dpkg.c	/^int version_compare(const unsigned int ver1, const/
+version_compare_part	dpkg.c	/^int version_compare_part(const char *version1, con/
+writeFileToTarball	tar.c	/^static int writeFileToTarball(const char *fileName/
+writeTarFile	tar.c	/^static inline int writeTarFile(const char *tarName/
+writeTarHeader	tar.c	/^static inline int writeTarHeader(struct TarBallInf/
+write_bb_error_msg	gzip.c	/^static void write_bb_error_msg(void)$/
+write_buf	gzip.c	/^static void write_buf(int fd, void *buf, unsigned /
+write_buffer_no_status	dpkg.c	/^void write_buffer_no_status(FILE *new_status_file,/
+write_status_file	dpkg.c	/^void write_status_file(deb_file_t **deb_file)$/
+zip	gzip.c	/^static int zip(int in, int out)$/
